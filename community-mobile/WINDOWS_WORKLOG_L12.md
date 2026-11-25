@@ -66,9 +66,13 @@ $target = (Resolve-Path '..\lib\main.dart').Path
 - 最终 Android debug APK 使用仓库 `gradle-mirrors.init.gradle` 构建成功，仍在 `community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`，服务地址为模拟器 `http://10.0.2.2:8000`。已停止临时 8000 服务并关闭 AVD。隔离测试库 `C:\Users\31168\AppData\Local\Temp\community-l12-final-32416.sqlite` 尚留在系统临时目录：尝试删除时 Codex 自动审批策略拒绝了 `Remove-Item`，按要求没有改用其他手段删除。该文件为本轮合成夹具 SQLite。
 - 本轮修改及验收文件经审查已同步至独立本地快照；随本地提交保存，不推送远端。服务器检出、正式研究库未改。
 
-## 尚待的 Windows 浏览器验收
+## W33 Windows 浏览器验收（2026-11-25）
 
-- 网站既有记录只覆盖了 360 CSS px 溢出、公式容器局部横滚，以及 Tab/Enter 的链接和搜索框；768/1440 截图对照和完整焦点顺序仍未补验，见 `community-web/docs/worklog/STATUS.md` 的 W33 状态。
-- 按要求使用 `browser-testing-with-devtools` 技能核查浏览器工具，但当前会话没有 Chrome DevTools MCP 工具；可用的 `node_repl` 动态导入 Playwright 也报 `./index.js` 没有 default export。虽然机器装有 Chrome/Edge，本轮未将它们的人工/旁路操作冒充 DevTools 验收。需要工具可用后继续测桌面/窄屏截图、Tab/Enter、焦点归位和浏览器控制台。
+- 从 C 盘共享 Node 环境运行本机全局 `chrome-devtools-mcp`，采用 isolated headless profile；未修改浏览器或 Codex 永久配置。站点为 `127.0.0.1:8000`，数据库为本轮合成测试 SQLite。
+- 首页和讨论 `102#3` 在 360×800、768×900、1440×1000 CSS px 下检查。三个尺寸的页面宽度都等于视口宽；首页新闻顺序和热帖排序一致。360/768 下新闻区在上、热帖在下，1440 下左右分栏。长矩阵公式的滚动仅发生在公式框内：内容宽 1735 px，公式视口 308/703/857 px；普通段落可折行。
+- 键盘检查：Tab 聚焦「跳到内容」并显示焦点框，Enter 跳到内容；继续 Tab/Enter 可从首页新闻进入新闻详情，再定位并打开讨论第 3 楼。问题档案 Q-A → 来源 `source-01` →「返回讨论第 3 楼」后，`#post-3` 在视口顶部。浏览器控制台无消息。
+- 页面模板没有 `<dialog>` 或 `<script>`，当前无模态框焦点归位或依赖脚本的交互可验；表单错误和空/撤下/重复提交由网站、小程序逻辑与 Flutter 回归测试覆盖。本轮浏览器 viewport/键盘操作为人工验收，尚未建设自动化 viewport E2E。
+- 1440 首页新闻的 ISO 时间曾被固定窄列拆行。模板现用 `<time datetime="完整 ISO 时间">YYYY-MM-DD</time>`。新增回归断言先在旧模板上失败，再通过。最终网站 `uv run --locked pytest -q`：30 passed，1 条既有 Starlette/httpx 弃用警告。
+- 六张验收截图保存在 `community-web/docs/worklog/l12-w33/`：首页和讨论页各有 360/768/1440 版本。
 - 产品/权限决定仍有一项：是否为社区工程创建私有远端 GitHub 仓库并确定协作成员；工作区不是 Git 仓库，未获决定前仅维护本地快照，不推送。
 - 外部验收分别依赖：Mac/Xcode 做 iOS；真实 Android 手机与微信设备/AppID/开发者工具做移动端实机；Discourse 测试论坛、邮件投递凭据；正式域名/HTTPS、服务器部署和备份恢复窗口。生产研究库、服务器源码检出未更改。

@@ -23,7 +23,7 @@
 
 - W05、W06、W15、W21、W32：没有 Discourse 测试实例、插件权限和邮件投递。
 - W31、W38–W40：没有可公开的真实批次、学院试用授权和正式域名。
-- W33 的键盘走查只覆盖了链接激活和搜索框；360 宽测了溢出，没有 768 和 1440 的截图对照。
+- W33 在这份 11/24 状态记录时尚缺 768/1440 与完整键盘走查；L12 已于 11/25 补验，详见本文末尾。
 - W34–W37：没有预发布主机和备份演练。
 - M07：微信开发者工具未安装，只有 Node 测试。
 - M08–M20：没有 AppID、HTTPS 域名和真机。
@@ -111,4 +111,13 @@
 - 验收站 `http://127.0.0.1:8000`；`scripts/cross_check.mjs` 核到热帖 / 102#3 / Q-A /「数论」与夹具一致。
 - App 搜索可读网站接口。`flutter test` widget 与小程序 `read_path`/`read_model` 通过。
 - 微信开发者工具 winget 安装因 UAC/取消失败（`0x800704c7`），仍无 AppID。目标未完成。
+
+## 2026-11-25 L12：W33 窄屏、桌面与键盘补验
+
+- Chrome DevTools MCP 在本机合成数据站点逐一检查 360、768、1440 CSS px 的首页新闻/热帖和讨论 102 第 3 楼。各页面 `document.documentElement.scrollWidth` 等于视口宽；首页新闻顺序和热帖排序一致。首页宽屏左右分栏，768/360 下新闻在前、热帖在后。
+- 三个视口的讨论长矩阵公式均只在 `.formula-scroll` 内横滚：公式内容 `scrollWidth=1735`；容器 `clientWidth` 分别为 308、703、857 px，页面本身无横向溢出。正文和代码不放进公式滚动区。
+- 键盘路径：首页 Tab 聚焦「跳到内容」（有可见焦点框），Enter 跳到 `#content`；再 Tab/Enter 打开新闻；文章按 Tab 到「进入讨论第 3 楼」，Enter 到 `/discussions/102#post-3`。问题 Q-A → `source-01` →「返回讨论第 3 楼」后，`#post-3` 位于视口顶部。控制台无消息。
+- 页面模板当前没有 `<dialog>` 或 `<script>`，因此模态框关闭后的焦点归位没有现存交互可验；浏览器表单错误仍由网站集成测试覆盖。本轮为 DevTools 人工浏览器验收，未建立自动化 viewport E2E。
+- 1440 首页时间戳曾被 7.2rem 网格列拆行。`home.html` 改用语义 `<time datetime=完整时间>` 并只显示日期；`test_w02_health_and_home` 的回归断言先失败后通过。最终 `uv run --locked pytest -q`：30 passed，1 条既有 Starlette/httpx 弃用警告。
+- 截图归档在 `docs/worklog/l12-w33/`：`home-360/768/1440.png` 与 `discussion-360/768/1440.png`。这些截图使用合成新闻、讨论和问题数据。
 

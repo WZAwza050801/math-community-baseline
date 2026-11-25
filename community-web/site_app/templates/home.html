@@ -10,7 +10,7 @@
         {% if item.imageUrl %}
         <img src="{{ item.imageUrl }}" alt="">
         {% endif %}
-        <p class="meta">{{ item.publishedAt }}</p>
+        <time class="meta" datetime="{{ item.publishedAt }}">{{ item.publishedAt[:10] }}</time>
         <div>
           <h2><a href="/news/{{ item.slug }}">{{ item.title }}</a></h2>
           <p>{{ item.summary }}</p>

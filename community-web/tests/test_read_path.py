@@ -47,6 +47,7 @@ def test_w02_health_and_home(client):
     assert page.status_code == 200
     assert "十大热帖" in page.text
     assert "学院简讯" in page.text
+    assert '<time class="meta" datetime="2026-11-20T08:00:00Z">2026-11-20</time>' in page.text
     assert "HIDDEN-TITLE-113" not in page.text
 
 
