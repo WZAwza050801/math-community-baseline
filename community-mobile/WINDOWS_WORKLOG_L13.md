@@ -29,7 +29,7 @@
 
 - 网站：`uv run --locked pytest -q`，30 passed；保留一条既有 Starlette/httpx 弃用警告。
 - Flutter：`flutter test --concurrency=1`，11 passed；`flutter analyze`，`No issues found!`。
-- Android：标准 `flutter build apk --debug --dart-define=COMMUNITY_ORIGIN=http://10.0.2.2:8000` 因 Google Maven 的 TLS 握手失败。此前设置 README 指定的 `FLUTTER_STORAGE_BASE_URL` 与 `PUB_HOSTED_URL` 后，`flutter pub get --enforce-lockfile` 成功；本轮在 `app/android` 设置 `ANDROID_HOME`，用 README 的镜像 init script 和 `-Pdart-defines`（Base64 编码的 `COMMUNITY_ORIGIN=http://10.0.2.2:8000`）执行 `gradlew.bat assembleDebug`，退出码 0。最新 APK 为 `app/build/app/outputs/flutter-apk/app-debug.apk`，182,581,376 字节。`pubspec.lock` 与独立基线一致。`adb devices -l` 无连接设备；本机列有 AVD `app01-poc`，本轮未启动，未新增 Android UI 验收。
+- Android：标准 `flutter build apk --debug --dart-define=COMMUNITY_ORIGIN=http://10.0.2.2:8000` 首次因 Google Maven 的 TLS 握手失败。设置 README 指定的 `FLUTTER_STORAGE_BASE_URL` 与 `PUB_HOSTED_URL` 后，`flutter pub get --enforce-lockfile` 成功；使用 `android/gradle-mirrors.init.gradle` 执行 Gradle `assembleDebug` 成功，退出码 0。产物 `app/build/app/outputs/flutter-apk/app-debug.apk`，182,581,392 字节。`pubspec.lock` 的 SHA-256 仍与独立基线一致。`adb devices` 当前无连接设备，本轮没有新增 Android 真机/模拟器验收。
 
 ## 待验收
 
@@ -40,3 +40,12 @@
 ## 同步状态
 
 本轮没有修改业务源码。L13 记录、Acceptance 和小程序 README 已同步到独立的 `community-local-baseline` 并作本地提交；原工作目录仍是日常开发目录，服务器检出未修改。生成的 APK 留在原工程 `community-mobile/app/build/` 下，不纳入基线。
+
+## 2026-11-26 复验增补
+
+- 网站回归：`uv run --locked pytest -q`，30 passed，1 条 Starlette/httpx 弃用警告。
+- 小程序：Node 22.23.2 下实站 `node --test`，18 passed、0 failed、0 skipped；`node community-mobile/scripts/cross_check.mjs` 返回 `ok: true`，热帖顺序 102、101、103–110，102#3、Q-A `pending_verification`、`source-01` 和搜索首项一致。
+- Flutter：`flutter test --concurrency=1`，11 passed；`flutter analyze` 无问题。
+- Android：Flutter CLI 构建因 Google Maven TLS 握手失败。按 README 使用 `gradle-mirrors.init.gradle`，并以 `-Pdart-defines` 传入 Base64 编码的 `COMMUNITY_ORIGIN=http://10.0.2.2:8000`，`gradlew.bat assembleDebug` 成功，退出码 0。最新模拟器 APK 为 `app/build/app/outputs/flutter-apk/app-debug.apk`，182,581,376 字节，SHA-256 `F552AD1240C316536D9572B633B524430669572734E9D355575102903C31DE91`。根目录与独立基线的 `pubspec.lock` SHA-256 同为 `2060DA422F76E8D10B703A9B8FB71E2A62172721AA976FC3821C935FB4CF8D56`。
+- AVD `app01-poc`（Android 35、x86_64、1080×2400）无窗口启动，安装最新 APK 成功。UI 树依次确认首页新闻与十大热帖、新闻详情、讨论 102#3、问题 Q-A（总体状态“待核验”及证据时间线）、来源 `source-01`，随后返回原 102#3。网站日志对应的新闻、讨论、问题、来源接口均为 HTTP 200。讨论页公式区是独立 `HorizontalScrollView`，视口 `[42,1884][1017,2042]`，宽 975 px，小于 1080 px 设备宽度。验收后通过 `adb emu kill` 关闭模拟器。
+- 这属于 Android 模拟器验收，不是实体手机验收。实体设备当前未连接；微信开发者工具导入/编译及微信真机仍待单独验收。

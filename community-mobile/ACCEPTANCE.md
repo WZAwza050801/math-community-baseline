@@ -66,5 +66,11 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - Node 22.23.2 下设置 `COMMUNITY_LIVE=1`、`COMMUNITY_ORIGIN=http://127.0.0.1:8000` 后运行 `node --test`：18 passed、0 failed、0 skipped。运行 `node community-mobile/scripts/cross_check.mjs`：`ok: true`；热帖顺序、102#3、Q-A 待核验状态、`source-01` 关联及搜索首项与合成网站一致。
 - DevTools CLI 的 `islogin` 不能读取状态，因为 IDE 服务端口关闭；工具提示需在设置中手动启用，本轮未启用。GUI 本地模拟器仍可继续验收。
 - 同轮回归：网站 `uv run --locked pytest -q` 为 30 passed、1 条既有 Starlette/httpx 弃用警告；Flutter `flutter test --concurrency=1` 为 11 passed，`flutter analyze` 无问题。
-- Android debug：标准 Flutter 构建因 Google Maven TLS 握手失败。此前 `flutter pub get --enforce-lockfile` 使用 README 指定的 Flutter 镜像成功；本轮用 `gradle-mirrors.init.gradle` 和 Base64 编码的模拟器 `COMMUNITY_ORIGIN=http://10.0.2.2:8000` 执行 `gradlew.bat assembleDebug` 成功，退出码 0，产物 `community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`（182,581,376 字节）。`pubspec.lock` 与独立基线 SHA-256 相同。`adb devices -l` 无连接设备；本机有未启动的 AVD `app01-poc`，本轮未新增 Android UI 验收。
+- Android debug：标准 Flutter 构建因 Google Maven TLS 握手失败。补齐 README 指定的 `FLUTTER_STORAGE_BASE_URL` 与 `PUB_HOSTED_URL` 后，`flutter pub get --enforce-lockfile` 成功；使用 `gradle-mirrors.init.gradle` 构建成功，退出码 0，产物 `community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`（182,581,392 字节）。`pubspec.lock` 与独立基线 SHA-256 相同。`adb devices` 当前没有连接设备，本轮未新增设备验收。
 - 待验：开发者工具导入 `community-mobile/miniprogram/`、编译及新闻→102#3→Q-A→source-01→原楼路径；微信真机、分享、正式 AppID 与网络域名另行记录。L13 的验收记录和小程序 README 已同步到独立 `community-local-baseline` 并作本地提交；服务器检出未修改。
+
+### 2026-11-26 复验增补
+
+- 网站：`uv run --locked pytest -q`，30 passed，1 条 Starlette/httpx 弃用警告；小程序实站 `node --test` 18 passed，跨端 `cross_check.mjs` 返回 `ok: true`；Flutter 测试 11 passed，`flutter analyze` 无问题。
+- Android 35 AVD `app01-poc` 安装最新 APK 成功，实测新闻 → 讨论 102#3 → 问题 Q-A（状态待核验）→ 来源 `source-01` → 返回原楼。对应 API 请求均为 HTTP 200；1080 px 屏上的公式独立横滚视口宽 975 px。模拟器验收后已关闭。
+- 最新 APK：`community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`，182,581,376 字节，构建时设置 `COMMUNITY_ORIGIN=http://10.0.2.2:8000`。标准 Flutter CLI 构建仍受 Google Maven TLS 握手影响，使用项目 Gradle 镜像脚本及 `-Pdart-defines` 后构建成功。没有实体 Android 手机连接；微信工具导入和编译仍待验。
