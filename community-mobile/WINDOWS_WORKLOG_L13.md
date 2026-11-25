@@ -50,3 +50,10 @@
 - AVD `app01-poc`（Android 35、x86_64、1080×2400）无窗口启动，安装最新 APK 成功。UI 树依次确认首页新闻与十大热帖、新闻详情、讨论 102#3、问题 Q-A（总体状态“待核验”及证据时间线）、来源 `source-01`，随后返回原 102#3。网站日志对应的新闻、讨论、问题、来源接口均为 HTTP 200。讨论页公式区是独立 `HorizontalScrollView`，视口 `[42,1884][1017,2042]`，宽 975 px，小于 1080 px 设备宽度。验收后通过 `adb emu kill` 关闭模拟器。
 - 这属于 Android 模拟器验收，不是实体手机验收。实体设备当前未连接；微信开发者工具导入/编译及微信真机仍待单独验收。
 - 本地基线复核：`community-web/`、`community-mobile/`、`community-design/`、公开试样及环境入口共 255 个已跟踪工程文件，与原工作目录 SHA-256 全部一致；基线在 `5637bfe` 清洁。根目录 `PROJECT_GOVERNANCE.md` 在快照中仍是较早的 L10 环境记录；此为既有顶层文档差异，不在 L13 写入范围，未改。快照自有 `.gitignore`、`BASELINE.md` 不属于原工作目录。未推送，服务器检出未改。
+
+## 2026-11-26 Mac 交接文档更新
+
+- 更新 `community-mobile/app/MAC_HANDOFF.md`：明确原工作目录与本地 Git 快照的关系、记录并传递同一 commit 的方法；网站使用 `uv sync --locked --python 3.12`，Flutter 使用 `flutter pub get --enforce-lockfile`，列出 Mac/iOS 模拟器和实体设备的验收顺序。
+- 更新 `community-web/README.md`：将旧的 `D:\flutter` 路径更正为 `C:\DevToolchain\Flutter`，列明 Flutter/Dart/Android SDK 基线及模拟器 APK 的 API 地址和产物归属。
+- 仅做文档静态核对：代码围栏成对、Mac 手册涉及的项目目录与 W07 公开试样在快照中存在。没有 Mac/Xcode，本轮未运行任何 iOS 构建或模拟器命令。
+- 两份文档已同步到 `community-local-baseline` 本地提交 `1675696`；未推送，服务器检出未改。
