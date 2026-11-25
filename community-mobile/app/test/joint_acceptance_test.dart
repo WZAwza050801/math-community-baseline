@@ -1,0 +1,88 @@
+import 'dart:io';
+
+import 'package:community_app/community_api.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _miniTitle = '小程序跨端验收证明';
+const _appTitle = 'Flutter 跨端验收证明';
+const _appIntentId = 'joint-app-proof-01';
+
+void main() {
+  final origin = Platform.environment['COMMUNITY_ORIGIN'] ?? '';
+  final miniTopicId =
+      int.tryParse(Platform.environment['COMMUNITY_MINI_TOPIC_ID'] ?? '') ?? -1;
+
+  test(
+    'Flutter reads the Mini Program post and writes a post the Mini Program can read',
+    () async {
+      final api = CommunityApi(origin: origin);
+      final login = await api.login(
+        'lin.an@campus.example',
+        'fixture-password',
+      );
+      expect((login['user'] as Map<String, dynamic>)['forumUserId'], 'user-a');
+
+      final home = await api.getPublic('/api/v1/home');
+      expect(
+        (home['topTopics'] as List)
+            .map((item) => (item as Map<String, dynamic>)['id'])
+            .take(10)
+            .toList(),
+        [102, 101, 103, 104, 105, 106, 107, 108, 109, 110],
+      );
+
+      final floor = await api.getPublic('/api/v1/discussions/102?postNumber=3');
+      expect(floor['targetPostNumber'], 3);
+      expect(floor['targetState'], 'visible');
+      final third = (floor['posts'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((post) => post['postNumber'] == 3);
+      expect((third['sourceMarkdown'] as String).contains('仍需紧性假设'), isTrue);
+
+      final problem = await api.getPublic('/api/v1/problems/Q-A');
+      expect(problem['problemUid'], 'Q-A');
+      expect(problem['overallStatus'], 'pending_verification');
+      final source = await api.getPublic('/api/v1/sources/source-01');
+      expect(source['id'], 'source-01');
+      expect(source['problemUid'], problem['problemUid']);
+
+      final mine = await api.getMine('/api/v1/me/posts');
+      final miniPost = (mine['topics'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((topic) => topic['topicId'] == miniTopicId);
+      expect(miniPost['title'], _miniTitle);
+
+      final first = await api.createProof(
+        title: _appTitle,
+        sourceMarkdown: '联合验收合成证明：由 Flutter API 客户端创建。',
+        problemUid: 'Q-A',
+        intentId: _appIntentId,
+      );
+      expect(first['state'], 'pending');
+      final retryApi = CommunityApi(origin: origin);
+      final retryLogin = await retryApi.login(
+        'lin.an@campus.example',
+        'fixture-password',
+      );
+      expect(
+        (retryLogin['user'] as Map<String, dynamic>)['forumUserId'],
+        'user-a',
+      );
+      final retry = await retryApi.createProof(
+        title: _appTitle,
+        sourceMarkdown: '联合验收合成证明：由 Flutter API 客户端创建。',
+        problemUid: 'Q-A',
+        intentId: _appIntentId,
+      );
+      expect(retry['topicId'], first['topicId']);
+      expect(
+        (await api.getPublic('/api/v1/problems/Q-A'))['overallStatus'],
+        'pending_verification',
+      );
+    },
+    skip: origin.isEmpty || miniTopicId < 1
+        ? 'Run via scripts/joint_acceptance.mjs with an isolated shared API.'
+        : false,
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
+}
