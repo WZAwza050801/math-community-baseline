@@ -1,10 +1,25 @@
 # 数学社区微信小程序
 
-工程根目录是本文件夹。用微信开发者工具导入 `community-mobile/miniprogram`。当前机器没有开发者工具，也没有 AppID，所以页面可以准备，工具走查还不能做。
+工程根目录是本文件夹。用微信开发者工具导入 `community-mobile/miniprogram`。Windows 已安装微信开发者工具 v2.01.2601082；`project.config.json` 当前使用 `touristappid`，可先做本地导入和编译。正式小程序 AppID 与工具首次编译结果仍待确认。
 
 `fixtures/demo.json` 与 `community-mobile/contracts/v1/demo.json` 相同，可在 `app.js` 将 `useFixture` 设为 `true` 做离线演示。默认使用本机网站接口 `http://127.0.0.1:8000` 读取首页、新闻、专题、讨论楼层、问题、来源和搜索；登录、验证、发表证明、引用质疑、修订、举报、本人风评和申诉也共用这些接口。问题和来源保留稳定 ID 与服务端状态；来源页会返回已打开的对应楼层，冷启动时用目标楼层替换来源页。讨论中的块级公式和代码分别在自身横向滚动容器中展示，正文可换行。没有调用 `wx.login`。
 
-本机尚无微信开发者工具和 AppID，不能把 Node 测试当作页面编译或真机走查。网站运行命令见 `community-web/README.md`；开发者工具导入 `community-mobile/miniprogram/` 后需在微信环境单独确认导航、视口和授权行为。
+Node 逻辑测试不等于页面编译或真机走查。网站运行命令见 `community-web/README.md`；开发者工具导入 `community-mobile/miniprogram/` 后仍需单独确认导航、视口、微信授权和真机网络。
+
+## 开发者工具本机预览
+
+小程序默认从 `http://127.0.0.1:8000` 读取网站演示 API。要在开发者工具模拟器查看真实接口数据，在项目根目录的 PowerShell 中启动一份隔离的合成数据网站：
+
+```powershell
+. .\enter-community-env.ps1
+Set-Location .\community-web
+$env:SITE_ENV='dev'
+$env:DEMO_FIXTURES='1'
+$env:COMMUNITY_DB = Join-Path $env:TEMP ("math-community-mini-" + [guid]::NewGuid().ToString("N") + ".sqlite")
+uv run --locked uvicorn site_app.main:app --host 127.0.0.1 --port 8000
+```
+
+在微信开发者工具中导入本目录并编译；暂时没有正式 AppID 时，保留项目配置里的 `touristappid`。该本机地址只用于开发工具模拟器；真机验收还需可从手机访问的开发机地址，并按微信后台配置合法域名与 HTTPS。
 
 ## 测试
 

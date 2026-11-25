@@ -1,0 +1,42 @@
+# Windows 微信开发者工具首轮验收（L13）
+
+日期：2026-11-25。范围：微信小程序现有工程导入与本机模拟器初验。使用本机合成数据，不使用正式研究库或服务器。
+
+## 已完成：准备本地演示服务
+
+- 核对 `community-mobile/miniprogram/README.md`、`project.config.json` 和 `app.js`。小程序工程目录为 `community-mobile/miniprogram/`；项目配置当前使用 `touristappid`，默认 API 地址是 `http://127.0.0.1:8000`，`useFixture` 为 `false`。
+- 为开发者工具预览启动隔离网站：`SITE_ENV=dev`、`DEMO_FIXTURES=1`，SQLite 位于系统临时目录 `math-community-mini-devtools-20261125.sqlite`，监听 `127.0.0.1:8000`。
+- 环境：Windows PowerShell，网站使用项目 `uv.lock` 管理的环境。启动命令：
+
+  ```powershell
+  $env:SITE_ENV='dev'
+  $env:DEMO_FIXTURES='1'
+  $env:COMMUNITY_DB="$env:TEMP\math-community-mini-devtools-20261125.sqlite"
+  uv run --locked uvicorn site_app.main:app --host 127.0.0.1 --port 8000
+  ```
+
+- 检查命令：`Invoke-RestMethod http://127.0.0.1:8000/health/live` 与 `Invoke-RestMethod http://127.0.0.1:8000/api/v1/home`。结果：健康状态 `live`；首页含 2 条新闻和 10 条热帖，首条为“学院简讯：数论讨论进入第三楼”。
+- 网站进程在本轮 Codex 命令会话中以前台方式运行，监听回环地址；结束本轮演示时通过该会话发送 Ctrl+C 停止。
+
+## 已完成：小程序实站逻辑复验
+
+- 从工作区根目录执行 `. .\enter-community-env.ps1` 后，在 Node 22.23.2 下运行 `node --test`，设置 `COMMUNITY_LIVE=1` 与 `COMMUNITY_ORIGIN=http://127.0.0.1:8000`：18 passed、0 failed、0 skipped。
+- 执行 `node community-mobile/scripts/cross_check.mjs`：`ok: true`；网站热帖顺序为 102、101、103–110，讨论为 102 第 3 楼，问题 Q-A 状态为 `pending_verification`，来源 `source-01` 关联 Q-A，搜索首项为 Q-A。
+- 微信开发者工具 Nightly v2.01.2601082 已安装并在本机运行；最近一次窗口检查显示主窗口已进入工具。项目导入和编译尚未验证。
+- 查询微信开发者工具 CLI 时，工具提示 IDE 服务端口已关闭，并要求在微信开发者工具设置中手动启用。未启用该端口，因此 CLI 登录状态和项目状态无法读取；可以继续通过 GUI 导入项目。
+
+## Windows 回归复核
+
+- 网站：`uv run --locked pytest -q`，30 passed；保留一条既有 Starlette/httpx 弃用警告。
+- Flutter：`flutter test --concurrency=1`，11 passed；`flutter analyze`，`No issues found!`。
+- Android：标准 `flutter build apk --debug --dart-define=COMMUNITY_ORIGIN=http://10.0.2.2:8000` 首次因 Google Maven 的 TLS 握手失败。设置 README 指定的 `FLUTTER_STORAGE_BASE_URL` 与 `PUB_HOSTED_URL` 后，`flutter pub get --enforce-lockfile` 成功；使用 `android/gradle-mirrors.init.gradle` 执行 Gradle `assembleDebug` 成功，退出码 0。产物 `app/build/app/outputs/flutter-apk/app-debug.apk`，182,581,392 字节。`pubspec.lock` 的 SHA-256 仍与独立基线一致。`adb devices` 当前无连接设备，本轮没有新增 Android 真机/模拟器验收。
+
+## 待验收
+
+- 用户已填写小程序基本信息；是否已提交以及正式 AppID 是否可用尚未确认。
+- 将开发者工具导入目录填写为 `D:\数学研究平台开发\community-mobile\miniprogram`。若尚无正式 AppID，工程中的 `touristappid` 用于本地初步导入；不要把此结果记为微信真机或体验版验收。
+- 等待首次编译与模拟器页面检查结果。检查新闻首页、讨论 102 第 3 楼、问题 Q-A、来源 `source-01` 和返回原楼；确认公式局部横向滚动、空/错误/撤下状态。微信工具操作、真机登录、分享、正式网络域名仍单独记录。
+
+## 同步状态
+
+本轮没有修改业务源码。L13 记录、Acceptance 和小程序 README 已同步到独立的 `community-local-baseline` 并作本地提交；原工作目录仍是日常开发目录，服务器检出未修改。生成的 APK 留在原工程 `community-mobile/app/build/` 下，不纳入基线。

@@ -58,3 +58,13 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - **服务器：**正式域名/HTTPS、服务器部署和备份恢复尚未执行；本阶段没有更改服务器检出或正式研究库。
 - **产品/权限决定：**确认是否建立私有 GitHub 社区仓库及其成员权限。当前根目录不是 Git 仓库，本地快照仅本机提交，未推送。
 - **Windows 浏览器验收：**主要阅读布局与键盘目标已手动核验，控制台无消息；后续若加入模态框或脚本交互，再验焦点归位和关闭脚本行为。自动 viewport E2E 未建立。
+
+## 2026-11-25 L13 微信开发者工具进度
+
+- Windows 已安装并启动微信开发者工具 v2.01.2601082。工程的 `project.config.json` 使用 `touristappid`；正式 AppID 是否已生成或可用尚未从后台确认，首轮导入和 GUI 编译尚未验收。
+- 网站使用临时 SQLite `math-community-mini-devtools-20261125.sqlite`，`SITE_ENV=dev`、`DEMO_FIXTURES=1`，只监听 `127.0.0.1:8000`。`GET /health/live` 返回 `live`，`GET /api/v1/home` 返回 2 条新闻和 10 条热帖。
+- Node 22.23.2 下设置 `COMMUNITY_LIVE=1`、`COMMUNITY_ORIGIN=http://127.0.0.1:8000` 后运行 `node --test`：18 passed、0 failed、0 skipped。运行 `node community-mobile/scripts/cross_check.mjs`：`ok: true`；热帖顺序、102#3、Q-A 待核验状态、`source-01` 关联及搜索首项与合成网站一致。
+- DevTools CLI 的 `islogin` 不能读取状态，因为 IDE 服务端口关闭；工具提示需在设置中手动启用，本轮未启用。GUI 本地模拟器仍可继续验收。
+- 同轮回归：网站 `uv run --locked pytest -q` 为 30 passed、1 条既有 Starlette/httpx 弃用警告；Flutter `flutter test --concurrency=1` 为 11 passed，`flutter analyze` 无问题。
+- Android debug：标准 Flutter 构建因 Google Maven TLS 握手失败。补齐 README 指定的 `FLUTTER_STORAGE_BASE_URL` 与 `PUB_HOSTED_URL` 后，`flutter pub get --enforce-lockfile` 成功；使用 `gradle-mirrors.init.gradle` 构建成功，退出码 0，产物 `community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`（182,581,392 字节）。`pubspec.lock` 与独立基线 SHA-256 相同。`adb devices` 当前没有连接设备，本轮未新增设备验收。
+- 待验：开发者工具导入 `community-mobile/miniprogram/`、编译及新闻→102#3→Q-A→source-01→原楼路径；微信真机、分享、正式 AppID 与网络域名另行记录。L13 的验收记录和小程序 README 已同步到独立 `community-local-baseline` 并作本地提交；服务器检出未修改。
