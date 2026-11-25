@@ -64,4 +64,4 @@ $target = (Resolve-Path '..\lib\main.dart').Path
 - 最终复验：`uv run --locked pytest -q` 30 passed（1 条既有弃用警告）；在 `community-mobile/miniprogram` 设置 `COMMUNITY_LIVE=1` 和 `COMMUNITY_ORIGIN=http://127.0.0.1:8000` 后 `node --test` 18 passed、0 skipped；`node community-mobile/scripts/cross_check.mjs` 通过，增加核对来源 `source-01` 关联 Q-A；`flutter test --concurrency=1` 11 passed；`flutter analyze` 无问题。
 - Flutter 组件测试测量块级公式横向视口宽度不超过设备宽度；Windows API 35 AVD `app01-poc` 重新强停并冷启动最终 APK，从首页新闻到 102#3、Q-A、`source-01`，再回原楼。UIAutomator 树显示公式单独处于约 975/1080 px 的水平滚动视口，普通正文和金额在视口外按段显示。这里仍只算 Android 虚拟设备验收。
 - 最终 Android debug APK 使用仓库 `gradle-mirrors.init.gradle` 构建成功，仍在 `community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`，服务地址为模拟器 `http://10.0.2.2:8000`。已停止临时 8000 服务并关闭 AVD。隔离测试库 `C:\Users\31168\AppData\Local\Temp\community-l12-final-32416.sqlite` 尚留在系统临时目录：尝试删除时 Codex 自动审批策略拒绝了 `Remove-Item`，按要求没有改用其他手段删除。该文件为本轮合成夹具 SQLite。
-- 修改及验收文件会复核后同步到本地独立快照并本地提交；不推送远端。服务器检出、正式研究库未改。
+- 本轮修改及验收文件经审查已同步至独立本地快照；随本地提交保存，不推送远端。服务器检出、正式研究库未改。
