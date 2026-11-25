@@ -70,3 +70,5 @@ $target = (Resolve-Path '..\lib\main.dart').Path
 
 - 网站既有记录只覆盖了 360 CSS px 溢出、公式容器局部横滚，以及 Tab/Enter 的链接和搜索框；768/1440 截图对照和完整焦点顺序仍未补验，见 `community-web/docs/worklog/STATUS.md` 的 W33 状态。
 - 按要求使用 `browser-testing-with-devtools` 技能核查浏览器工具，但当前会话没有 Chrome DevTools MCP 工具；可用的 `node_repl` 动态导入 Playwright 也报 `./index.js` 没有 default export。虽然机器装有 Chrome/Edge，本轮未将它们的人工/旁路操作冒充 DevTools 验收。需要工具可用后继续测桌面/窄屏截图、Tab/Enter、焦点归位和浏览器控制台。
+- 产品/权限决定仍有一项：是否为社区工程创建私有远端 GitHub 仓库并确定协作成员；工作区不是 Git 仓库，未获决定前仅维护本地快照，不推送。
+- 外部验收分别依赖：Mac/Xcode 做 iOS；真实 Android 手机与微信设备/AppID/开发者工具做移动端实机；Discourse 测试论坛、邮件投递凭据；正式域名/HTTPS、服务器部署和备份恢复窗口。生产研究库、服务器源码检出未更改。

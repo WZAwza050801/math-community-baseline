@@ -49,3 +49,12 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - 小程序与 Flutter 将 `$$...$$` 块级公式和 fenced code 拆成独立局部横向滚动区，普通正文按段落换行。Flutter widget 检查 `formula-block-0` 视口不超过设备宽；小程序 Node 检查公式/代码分块。微信页面布局仍待开发者工具验收。
 - 最终代码重新构建 Android debug APK 并在 API 35 AVD 强停后冷启动；UIAutomator 观察到首页新闻 → 102#3 → Q-A → source-01 → 原楼。公式水平滚动区为屏幕内局部视口，设备宽 1080 px、公式视口约 975 px。APK 使用模拟器地址 `10.0.2.2:8000`；真实 Android 手机待验。
 - 网站 W33 仍未完成 768/1440 视口截图和完整键盘焦点走查。既有 L9 记录仅覆盖 360 CSS px、链接/搜索框；当前会话未配置 Chrome DevTools MCP，Playwright 模块导入也失败，具体见 `WINDOWS_WORKLOG_L12.md`。
+
+## 后续验收与负责人决定
+
+- **Mac/iOS：**需 Mac、Xcode、签名与 iOS 设备/模拟器。
+- **真机：**需一台实体 Android 手机和微信 iOS/Android 设备；目前只有 Android API 35 AVD。
+- **平台凭据：**需微信 AppID/开发者工具、Discourse 测试论坛及邮件测试投递权限。
+- **服务器：**正式域名/HTTPS、服务器部署和备份恢复尚未执行；本阶段没有更改服务器检出或正式研究库。
+- **产品/权限决定：**确认是否建立私有 GitHub 社区仓库及其成员权限。当前根目录不是 Git 仓库，本地快照仅本机提交，未推送。
+- **Windows 浏览器验收：**需在 Chrome DevTools MCP 可用后补 768/1440 视口、完整键盘焦点和控制台检查。
