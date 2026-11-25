@@ -113,3 +113,10 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - 微信开发者工具 Nightly v2.01.2601082 CLI 登录状态为 true，工程已打开；项目安全提示要求本机确认“信任并运行”，因此未取得模拟器 GUI 编译通过回执。本轮未上传体验版。真实微信分享仍需设备验收。
 - 与现有 `community-mobile/miniprogram/README.md` 的 Service Port 说明有差异：README 写 CLI 操作前需手动开启；本轮 v2.01.2601082 的 `cli open` / `islogin` 实测在 IDE 端口关闭时自动启动仅监听 `127.0.0.1` 的服务。该 README 位于仍标记进行中的 L13 写入范围内，本轮未改；建议由 L13 收口时核对更新。
 - L17 源码、夹具、测试和工作日志已同步 `community-local-baseline`，代码与工作日志提交 `8bab143`。本验收页通过后续文档提交记录。未推送 GitHub，服务器检出未改。详细命令和限制见 `community-mobile/WINDOWS_WORKLOG_L17.md`。
+## 2026-11-26 L18 Android D03 与共用阅读链 AVD 复验
+
+- Android 35 AVD `app01-poc` 安装并启动最新 Flutter debug APK。搜索输入框聚焦时 `mInputShown=true`；第一次系统返回后为 `false` 且搜索页仍在；第二次返回才回首页，D03 的键盘/页面返回顺序通过。
+- 运行时走通合成新闻 → 102#3 → Q-A（仍为 `pending_verification`）→ `source-01` → 回 Q-A → 返回原讨论第 3 楼。UIAutomator 再次读到第 3 楼、关联问题和原讨论标题。
+- 长块公式局部滚动区域宽 975 px，小于 AVD 1080 px 屏幕宽；金额 `$100`、代码 `card_uid` 与正文可读。
+- APK 为 182,582,994 字节，SHA-256 `3B60954A2A3471BF34D5B91B14737ABEAD8A5E05BA5EE642C82CD0792C41FE3D`，使用 `COMMUNITY_ORIGIN=http://10.0.2.2:8000`。详见 `community-mobile/WINDOWS_WORKLOG_L18.md`。
+- AVD 验收后已关闭；无实体 Android 手机，厂商键盘/导航、TalkBack、进程回收和签名链接仍待真机或平台条件。
