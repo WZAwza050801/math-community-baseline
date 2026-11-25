@@ -29,7 +29,7 @@
 
 - 网站：`uv run --locked pytest -q`，30 passed；保留一条既有 Starlette/httpx 弃用警告。
 - Flutter：`flutter test --concurrency=1`，11 passed；`flutter analyze`，`No issues found!`。
-- Android：标准 `flutter build apk --debug --dart-define=COMMUNITY_ORIGIN=http://10.0.2.2:8000` 首次因 Google Maven 的 TLS 握手失败。设置 README 指定的 `FLUTTER_STORAGE_BASE_URL` 与 `PUB_HOSTED_URL` 后，`flutter pub get --enforce-lockfile` 成功；使用 `android/gradle-mirrors.init.gradle` 执行 Gradle `assembleDebug` 成功，退出码 0。产物 `app/build/app/outputs/flutter-apk/app-debug.apk`，182,581,392 字节。`pubspec.lock` 的 SHA-256 仍与独立基线一致。`adb devices` 当前无连接设备，本轮没有新增 Android 真机/模拟器验收。
+- Android：标准 `flutter build apk --debug --dart-define=COMMUNITY_ORIGIN=http://10.0.2.2:8000` 因 Google Maven 的 TLS 握手失败。此前设置 README 指定的 `FLUTTER_STORAGE_BASE_URL` 与 `PUB_HOSTED_URL` 后，`flutter pub get --enforce-lockfile` 成功；本轮在 `app/android` 设置 `ANDROID_HOME`，用 README 的镜像 init script 和 `-Pdart-defines`（Base64 编码的 `COMMUNITY_ORIGIN=http://10.0.2.2:8000`）执行 `gradlew.bat assembleDebug`，退出码 0。最新 APK 为 `app/build/app/outputs/flutter-apk/app-debug.apk`，182,581,376 字节。`pubspec.lock` 与独立基线一致。`adb devices -l` 无连接设备；本机列有 AVD `app01-poc`，本轮未启动，未新增 Android UI 验收。
 
 ## 待验收
 
