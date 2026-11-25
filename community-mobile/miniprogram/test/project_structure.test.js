@@ -32,6 +32,29 @@ test("app manifest routes and tab entries resolve to local page files", () => {
   }
 });
 
+test("internal Mini Program page targets are registered in app.json", () => {
+  const app = JSON.parse(fs.readFileSync(path.join(root, "app.json"), "utf8"));
+  const routes = new Set(app.pages);
+  const routePattern = /\/?pages\/([A-Za-z0-9_/-]+)(?=[?#"'`\s)}]|$)/g;
+  const invalid = [];
+
+  for (const file of files.filter((candidate) =>
+    /\.(js|json|wxml)$/.test(candidate)
+      && path.basename(candidate) !== "app.json"
+      && !candidate.split(path.sep).includes("test")
+  )) {
+    const source = fs.readFileSync(file, "utf8");
+    for (const match of source.matchAll(routePattern)) {
+      const target = `pages/${match[1].replace(/\/+$/, "")}`;
+      if (!routes.has(target)) {
+        invalid.push(`${path.relative(root, file)} -> ${target}`);
+      }
+    }
+  }
+
+  assert.deepEqual(invalid, [], `unregistered page targets:\n${invalid.join("\n")}`);
+});
+
 test("all Mini Program JSON files parse", () => {
   const jsonFiles = files.filter((file) => file.endsWith(".json"));
   assert.ok(jsonFiles.length > 0);

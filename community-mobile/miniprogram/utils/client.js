@@ -41,14 +41,17 @@ function isCurrent(requestGeneration, session) {
 
 function shareCard(entity) {
   if (!entity || entity.kind === "reputation" || entity.kind === "draft" || entity.kind === "appeal") return null;
-  if (entity.kind === "discussion" && entity.topicId && entity.postNumber) {
-    return { path: `pages/discussion/detail/index?topicId=${entity.topicId}&postNumber=${entity.postNumber}` };
+  if (entity.kind === "discussion") {
+    const topicId = Number(entity.topicId);
+    const postNumber = Number(entity.postNumber);
+    if (!Number.isSafeInteger(topicId) || topicId < 1 || !Number.isSafeInteger(postNumber) || postNumber < 1) return null;
+    return { path: `/pages/discussion/detail?topicId=${topicId}&postNumber=${postNumber}` };
   }
-  if (entity.kind === "problem" && entity.problemUid) {
-    return { path: `pages/problems/detail/index?uid=${entity.problemUid}` };
+  if (entity.kind === "problem" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(entity.problemUid || "")) {
+    return { path: `/pages/problems/detail?uid=${entity.problemUid}` };
   }
-  if (entity.kind === "news" && entity.slug) {
-    return { path: `pages/news/detail/index?slug=${entity.slug}` };
+  if (entity.kind === "news" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(entity.slug || "")) {
+    return { path: `/pages/news/detail?slug=${entity.slug}` };
   }
   return null;
 }
@@ -127,7 +130,7 @@ function memberRoutes() {
     register: "/pages/auth/register",
     verify: "/pages/auth/verify",
     proof: "/pages/composer/index?mode=proof&communityId=number-theory",
-    news: "/pages/news/submit/index",
+    news: "/pages/news/submit",
     question(topicId, postNumber) {
       return `/pages/composer/index?mode=question&topicId=${topicId}&postNumber=${postNumber}`;
     },

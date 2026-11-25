@@ -1,4 +1,5 @@
 const { request } = require("../../utils/net");
+const { shareCard } = require("../../utils/client");
 const { problemView } = require("../../utils/read_model");
 const { demo } = require("../../utils/logic");
 
@@ -8,10 +9,22 @@ function fixtureMode() {
 }
 
 Page({
-  data: { item: null, message: "", sourceId: "", floorTopic: null, floorPost: null },
+  data: { item: null, message: "", sourceId: "", floorTopic: null, floorPost: null, showNewsFallback: false },
   onLoad(query) {
     this.uid = query.uid || "Q-A";
-    this.reload();
+    this.setData({ showNewsFallback: getCurrentPages().length === 1 });
+    return this.reload();
+  },
+  onShareAppMessage() {
+    const card = shareCard({ kind: "problem", problemUid: this.uid });
+    if (!card) return { title: "数学社区", path: "/pages/news/index" };
+    const title = this.data.item && this.data.item.title
+      ? `${this.data.item.problemUid} ${this.data.item.title}`
+      : "数学社区开放问题";
+    return { title, ...card };
+  },
+  goNews() {
+    wx.switchTab({ url: "/pages/news/index" });
   },
   async reload() {
     if (fixtureMode()) {
@@ -30,6 +43,6 @@ Page({
   },
   openFloor() {
     if (!this.data.floorTopic) return;
-    wx.navigateTo({ url: `/pages/discussion/detail/index?topicId=${this.data.floorTopic}&postNumber=${this.data.floorPost}` });
+    wx.navigateTo({ url: `/pages/discussion/detail?topicId=${this.data.floorTopic}&postNumber=${this.data.floorPost}` });
   }
 });

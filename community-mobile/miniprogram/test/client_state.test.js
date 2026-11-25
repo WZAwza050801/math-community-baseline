@@ -40,11 +40,11 @@ test("share cards stay on public ids", () => {
   assert.equal(shareCard({ kind: "draft", id: "x" }), null);
   assert.equal(
     shareCard({ kind: "discussion", topicId: 102, postNumber: 3 }).path,
-    "pages/discussion/detail/index?topicId=102&postNumber=3"
+    "/pages/discussion/detail?topicId=102&postNumber=3"
   );
   assert.equal(memberRoutes().question(102, 3), "/pages/composer/index?mode=question&topicId=102&postNumber=3");
   assert.deepEqual(shareCard({ kind: "problem", problemUid: "Q-A" }), {
-    path: "pages/problems/detail/index?uid=Q-A"
+    path: "/pages/problems/detail?uid=Q-A"
   });
 });
 
@@ -84,5 +84,5 @@ test("proof and question bodies keep stable ids", () => {
     sourceUrl: "https://example.test/lead",
     intentId: "news-1"
   }).sourceUrl, "https://example.test/lead");
-  assert.equal(memberRoutes().news, "/pages/news/submit/index");
+  assert.equal(memberRoutes().news, "/pages/news/submit");
 });

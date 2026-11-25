@@ -25,6 +25,6 @@ Page({
     this.setData({ groups, state: groups.length ? "ok" : "empty", message: "" });
   },
   open(event) {
-    wx.navigateTo({ url: `/pages/community/detail/index?slug=${event.currentTarget.dataset.slug}` });
+    wx.navigateTo({ url: `/pages/community/detail?slug=${event.currentTarget.dataset.slug}` });
   }
 });

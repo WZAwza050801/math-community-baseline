@@ -37,7 +37,7 @@ Page({
       for (let index = pages.length - 2; index >= 0; index -= 1) {
         const page = pages[index];
         const query = page.query || {};
-        if (page.route === "pages/discussion/detail/index"
+        if (page.route === "pages/discussion/detail"
           && Number(page.topicId || query.topicId) === this.returnTopicId
           && Number(query.postNumber) === this.returnPostNumber) {
           targetIndex = index;
@@ -49,7 +49,7 @@ Page({
         return;
       }
       if (pages.length === 1) {
-        wx.redirectTo({ url: `/pages/discussion/detail/index?topicId=${this.returnTopicId}&postNumber=${this.returnPostNumber}` });
+        wx.redirectTo({ url: `/pages/discussion/detail?topicId=${this.returnTopicId}&postNumber=${this.returnPostNumber}` });
         return;
       }
     }

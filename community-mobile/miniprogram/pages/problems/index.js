@@ -32,6 +32,6 @@ Page({
     this.setData({ items, state: items.length ? "ok" : "empty", message: "" });
   },
   open(event) {
-    wx.navigateTo({ url: `/pages/problems/detail/index?uid=${event.currentTarget.dataset.uid}` });
+    wx.navigateTo({ url: `/pages/problems/detail?uid=${event.currentTarget.dataset.uid}` });
   }
 });

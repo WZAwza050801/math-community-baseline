@@ -31,8 +31,8 @@ Page({
   open(event) {
     const kind = event.currentTarget.dataset.kind;
     const id = event.currentTarget.dataset.id;
-    if (kind === "problem") wx.navigateTo({ url: `/pages/problems/detail/index?uid=${id}` });
-    if (kind === "discussion") wx.navigateTo({ url: `/pages/discussion/detail/index?topicId=${id}&postNumber=1` });
-    if (kind === "news") wx.navigateTo({ url: `/pages/news/detail/index?slug=${id}` });
+    if (kind === "problem") wx.navigateTo({ url: `/pages/problems/detail?uid=${id}` });
+    if (kind === "discussion") wx.navigateTo({ url: `/pages/discussion/detail?topicId=${id}&postNumber=1` });
+    if (kind === "news") wx.navigateTo({ url: `/pages/news/detail?slug=${id}` });
   }
 });

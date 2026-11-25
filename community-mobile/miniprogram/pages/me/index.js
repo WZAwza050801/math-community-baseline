@@ -119,7 +119,7 @@ Page({
     wx.navigateTo({ url: "/pages/composer/index?mode=proof&communityId=number-theory&problemUid=Q-A" });
   },
   submitNews() {
-    wx.navigateTo({ url: "/pages/news/submit/index" });
+    wx.navigateTo({ url: "/pages/news/submit" });
   },
   revise(event) {
     const topic = event.currentTarget.dataset;

@@ -48,13 +48,13 @@ test("cold-start source return replaces the page with its associated floor", asy
 
   assert.deepEqual(mounted.navigation, [{
     type: "redirect",
-    url: "/pages/discussion/detail/index?topicId=102&postNumber=3"
+    url: "/pages/discussion/detail?topicId=102&postNumber=3"
   }]);
 });
 
 test("source return pops to the already-open matching floor", async () => {
   const source = { id: "source-01", title: "合成讲义", locator: "第 2 节", problemUid: "Q-A", note: "合成来源" };
-  const discussion = { route: "pages/discussion/detail/index", query: { topicId: "102", postNumber: "3" } };
+  const discussion = { route: "pages/discussion/detail", query: { topicId: "102", postNumber: "3" } };
   const mounted = mountSourcePage({ stack: [{}, discussion, {}, {}], source });
   await mounted.definition.onLoad.call(mounted.page, { id: "source-01", topicId: "102", postNumber: "3" });
   mounted.definition.back.call(mounted.page);

@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const { demo, floorRoute, canApplyPage, mergeById, topTopicIds, findFloor } = require("../utils/logic");
 
 test("T01 floor route and problem stay on the shared ids", () => {
-  assert.equal(floorRoute(102, 3), "/pages/discussion/detail/index?topicId=102&postNumber=3");
-  assert.equal(demo.routes.wechat, "pages/discussion/detail/index?topicId=102&postNumber=3");
+  assert.equal(floorRoute(102, 3), "/pages/discussion/detail?topicId=102&postNumber=3");
+  assert.equal(demo.routes.wechat, "pages/discussion/detail?topicId=102&postNumber=3");
   assert.equal(demo.floor.problemUid, "Q-A");
   assert.equal(findFloor(102, 3).postNumber, 3);
   assert.equal(demo.problemQA.overallStatus, "pending_verification");

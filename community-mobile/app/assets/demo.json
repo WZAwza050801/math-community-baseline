@@ -707,7 +707,7 @@
   },
   "routes": {
     "web": "/discussions/102#post-3",
-    "wechat": "pages/discussion/detail/index?topicId=102&postNumber=3",
+    "wechat": "pages/discussion/detail?topicId=102&postNumber=3",
     "app": "/topics/102/posts/3"
   },
   "accounts": [

@@ -12,7 +12,7 @@ Page({
   async submit() {
     const session = loadSession();
     if (!session.user) {
-      wx.navigateTo({ url: "/pages/auth/index?next=" + encodeURIComponent("/pages/news/submit/index") });
+      wx.navigateTo({ url: "/pages/auth/index?next=" + encodeURIComponent("/pages/news/submit") });
       return;
     }
     if (!session.user.emailVerified) {

@@ -1,7 +1,7 @@
 const demo = require("../fixtures/demo.json");
 
 function floorRoute(topicId, postNumber) {
-  return `/pages/discussion/detail/index?topicId=${topicId}&postNumber=${postNumber}`;
+  return `/pages/discussion/detail?topicId=${topicId}&postNumber=${postNumber}`;
 }
 
 function canApplyPage(request, current) {

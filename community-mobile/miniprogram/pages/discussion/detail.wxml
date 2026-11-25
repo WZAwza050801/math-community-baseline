@@ -1,4 +1,5 @@
 <view class="wrap">
+  <view wx:if="{{showNewsFallback}}" class="row" bindtap="goNews">去新闻首页</view>
   <view wx:if="{{targetState === 'error' || targetState === 'withdrawn' || targetState === 'missing' && !title}}" class="state">
     {{message || '这个讨论已经撤下或不存在。'}}
     <button wx:if="{{targetState === 'error'}}" size="mini" bindtap="reload">重试</button>

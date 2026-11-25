@@ -1,4 +1,5 @@
 <view class="wrap">
+  <view wx:if="{{showNewsFallback}}" class="row" bindtap="goNews">去新闻首页</view>
   <view wx:if="{{!item}}" class="state">{{message || '没有这个公开问题。'}}</view>
   <block wx:else>
     <view class="title">{{item.problemUid}} {{item.title}}</view>
