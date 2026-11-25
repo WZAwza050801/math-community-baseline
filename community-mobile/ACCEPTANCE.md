@@ -82,3 +82,9 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - Flutter `flutter test --concurrency=1`：11 passed；`flutter analyze`：No issues found。
 - Android 在 `community-mobile/app/android` 执行 `gradlew.bat assembleDebug --init-script gradle-mirrors.init.gradle "-Pdart-defines=Q09NTVVOSVRZX09SSUdJTj1odHRwOi8vMTAuMC4yLjI6ODAwMA=="`，`BUILD SUCCESSFUL`。当前 APK 为 182,580,750 字节，SHA-256 `F552AD1240C316536D9572B633B524430669572734E9D355575102903C31DE91`；使用模拟器 API origin `http://10.0.2.2:8000`。`adb devices -l` 无连接设备；此前 Android 35 AVD 路径记录是虚拟设备验收，不是实体手机验收。
 - 微信开发者工具进程在本机运行。`cli.bat islogin` 再次提示 IDE Service Port 关闭并等待手动确认；本轮取消查询，没有开启端口。用户已填基本信息，但提交结果与正式 AppID 尚未确认；工程导入、GUI 编译与页面路径仍待验。
+
+### 2026-11-26 后续复跑
+
+- 网站测试 30 passed，1 条既有弃用警告；小程序实站 Node 测试 21 passed、0 skipped，`cross_check.mjs` 返回 `ok: true`；Flutter 测试 11 passed、`flutter analyze` 无问题。
+- Android 使用项目 Gradle 镜像脚本构建，`BUILD SUCCESSFUL`。APK 为 182,580,750 字节，SHA-256 `F552AD1240C316536D9572B633B524430669572734E9D355575102903C31DE91`，配置 `http://10.0.2.2:8000`。`adb devices -l` 当前没有连接设备；此前 Android 35 AVD 验收仅是模拟器验收。
+- 本机微信开发者工具进程仍在，但当前标题窗口显示“下载进度提示”，未观察到项目编辑窗口；因此尚未导入、编译或走查小程序。基本信息提交状态和正式 AppID 未确认。手动 GUI 导入不需要启用 IDE Service Port。

@@ -66,3 +66,13 @@
 - Android 在 `community-mobile/app/android` 运行 `gradlew.bat assembleDebug --init-script gradle-mirrors.init.gradle "-Pdart-defines=Q09NTVVOSVRZX09SSUdJTj1odHRwOi8vMTAuMC4yLjI6ODAwMA=="`，`BUILD SUCCESSFUL`。当前 APK `community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk` 为 182,580,750 字节，SHA-256 `F552AD1240C316536D9572B633B524430669572734E9D355575102903C31DE91`，API origin 是 `http://10.0.2.2:8000`。`adb devices -l` 无连接设备；既有 Android 35 AVD 验收不等于实体手机验收。
 - 微信开发者工具进程仍在运行。`cli.bat islogin` 确认 IDE Service Port 关闭并要求在 GUI 中手动确认；本轮取消，没有更改安全设置。基本信息是否已提交和正式 AppID 尚未确认，项目导入、GUI 编译和页面验收待后续执行。
 - 网站、小程序逻辑、Flutter/Android 代码没有因本轮复核而改动。下一步需用户确认基本信息已提交，然后可在开发者工具 GUI 导入 `community-mobile/miniprogram/`，以 `touristappid` 做本机编译；Service Port 只影响 CLI 自动化，手动 GUI 操作不依赖它。本轮未开启该端口。
+
+### 2026-11-26 本轮复验
+
+- 环境：工作区根目录 dot-source `enter-community-env.ps1`；网站使用 `uv.lock` 的 Python 3.12 环境，Node 22 与 Flutter 3.50.1 使用 C 盘共享工具。
+- 网站：`uv run --locked pytest -q`，30 passed，1 条既有 Starlette/httpx 弃用警告。
+- 小程序：在 `community-mobile/miniprogram` 设置 `COMMUNITY_LIVE=1`、`COMMUNITY_ORIGIN=http://127.0.0.1:8000` 后 `node --test`，21 passed、0 failed、0 skipped；`node community-mobile/scripts/cross_check.mjs` 返回 `ok: true`，十条热帖顺序、102#3、Q-A `pending_verification`、`source-01` 关联和搜索首项一致。测试只使用本机合成演示服务。
+- Flutter：`flutter test --concurrency=1`，11 passed；`flutter analyze`，`No issues found!`。Live API 测试在隔离临时 SQLite 上验证同一社区 UID、证明幂等重试、引用与通知、举报/申诉、屏蔽和注销。
+- Android：在 `community-mobile/app/android` 执行 `gradlew.bat assembleDebug --init-script gradle-mirrors.init.gradle "-Pdart-defines=Q09NTVVOSVRZX09SSUdJTj1odHRwOi8vMTAuMC4yLjI6ODAwMA=="`，`BUILD SUCCESSFUL`。APK：`community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`，182,580,750 字节，SHA-256 `F552AD1240C316536D9572B633B524430669572734E9D355575102903C31DE91`，API origin 为模拟器地址 `http://10.0.2.2:8000`。
+- 当前设备检查：`adb devices -l` 没有连接设备；既有 Android 35 AVD 阅读路径可作模拟器证据，不算实体手机验收。微信开发者工具进程仍在，但当前标题窗口为“下载进度提示”，没有观察到项目编辑窗口；本轮未操作用户微信后台、未开启 Service Port、未导入或编译小程序。
+- 本轮未改业务源码。开发者工具导入/编译与模拟器页面检查、基本信息是否已提交、正式 AppID 及微信真机仍待确认；网站/小程序逻辑/Flutter 测试与 Android debug 构建已复跑通过。
