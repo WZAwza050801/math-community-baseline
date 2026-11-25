@@ -111,4 +111,5 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - 同轮回归：网站 30 passed，1 条既有 Starlette/httpx 弃用警告；Flutter 12 passed、1 个同库联合测试按设计跳过；`flutter analyze` 无问题。
 - Android debug 在 `app/android` 使用 Gradle 镜像脚本及 `COMMUNITY_ORIGIN=http://10.0.2.2:8000` 成功构建。APK 182,582,994 字节，SHA-256 `3B60954A2A3471BF34D5B91B14737ABEAD8A5E05BA5EE642C82CD0792C41FE3D`。Android 35 AVD 安装启动，UIAutomator 观察到首页合成新闻、十大热帖和四个导航入口；没有实体 Android 手机。
 - 微信开发者工具 Nightly v2.01.2601082 CLI 登录状态为 true，工程已打开；项目安全提示要求本机确认“信任并运行”，因此未取得模拟器 GUI 编译通过回执。本轮未上传体验版。真实微信分享仍需设备验收。
+- 与现有 `community-mobile/miniprogram/README.md` 的 Service Port 说明有差异：README 写 CLI 操作前需手动开启；本轮 v2.01.2601082 的 `cli open` / `islogin` 实测在 IDE 端口关闭时自动启动仅监听 `127.0.0.1` 的服务。该 README 位于仍标记进行中的 L13 写入范围内，本轮未改；建议由 L13 收口时核对更新。
 - L17 源码、夹具、测试和工作日志已同步 `community-local-baseline`，代码与工作日志提交 `8bab143`。本验收页通过后续文档提交记录。未推送 GitHub，服务器检出未改。详细命令和限制见 `community-mobile/WINDOWS_WORKLOG_L17.md`。

@@ -27,6 +27,7 @@
 - Android 在 `community-mobile/app/android` 执行 `gradlew.bat assembleDebug --init-script gradle-mirrors.init.gradle "-Pdart-defines=Q09NTVVOSVRZX09SSUdJTj1odHRwOi8vMTAuMC4yLjI6ODAwMA=="`，`BUILD SUCCESSFUL`。该 define 解码为 `COMMUNITY_ORIGIN=http://10.0.2.2:8000`。APK：`community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`，182,582,994 字节，SHA-256 `3B60954A2A3471BF34D5B91B14737ABEAD8A5E05BA5EE642C82CD0792C41FE3D`。
 - Android 35 AVD `app01-poc` 安装并启动该 APK；UIAutomator 读到“已与网站首页对齐”、合成新闻“学院简讯：数论讨论进入第三楼”、十大热帖和新闻/社区/开放问题/我的四个入口。AVD 已发出退出命令。没有实体 Android 手机。
 - 微信开发者工具 Nightly v2.01.2601082 已登录（CLI `islogin` 返回 `true`），CLI 成功打开 `community-mobile/miniprogram/`。当前工程仍用 `touristappid`。IDE 弹出“信任此项目并运行”安全提示，阻挡模拟器实际运行；尚未得到 GUI 编译通过证据。本轮未预览、上传体验版或改账号信息。CLI 自动启动的 IDE 服务仅监听 `127.0.0.1:35542`。
+- 与现有 `community-mobile/miniprogram/README.md` 的 Service Port 说明有差异：README 写 CLI 操作前需手动开启；本轮 v2.01.2601082 的 `cli open` / `islogin` 实测在 IDE 端口关闭时自动启动仅监听 `127.0.0.1` 的服务。该 README 位于仍标记进行中的 L13 写入范围内，本轮未改；建议由 L13 收口时核对更新。
 - 微信分享回调依据官方小程序 API 类型定义：<https://github.com/wechat-miniprogram/api-typings/blob/master/types/wx/lib.wx.page.d.ts>。定义要求分享返回的 path 以 `/` 开始；本地测试检查本项目注册路径。
 
 ## 下一步与限制
