@@ -95,3 +95,10 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - 小程序新建主题后 Flutter 读回；Flutter 新建主题后小程序与网站“我的发表”读回。主题 ID 分别为 117、118，重复提交保持幂等；Q-A 状态仍为 `pending_verification`。临时服务与数据库在脚本结束后清理。
 - Flutter 常规测试 11 passed、1 个联合用例按设计单独运行；`flutter analyze` 无问题。联合 Flutter 用例由上述脚本通过。详见 `community-mobile/WINDOWS_WORKLOG_L15.md`。
 - 本验收只覆盖本机合成数据和客户端/API 共享数据库路径，不代表微信开发者工具 GUI 编译、真机微信或正式平台账号验收。脚本与回执此前已同步至本地快照 `1f63473`；本次总验收页同步后再登记新的快照提交。未推送 GitHub，服务器检出未改。
+
+### 2026-11-26 L16 Flutter 证明发表幂等性
+
+- Flutter「我的」页不再让独立证明共用固定 `intentId`。提交中锁定输入和重复按钮；错误后保留标识供同稿重试；提交成功后重复点击不再发请求，编辑标题或正文后才开始新提交并换新标识。
+- widget 测试覆盖延迟失败后的同标识重试、提交中的输入锁定、成功后重复点击，以及编辑新证明后标识变化。先在旧行为上复现失败，修复后通过。
+- Flutter 全量测试 12 passed、1 个由 L15 联验脚本单独运行的用例 skipped；`flutter analyze` 无问题。Android debug `assembleDebug` 成功；API 35 AVD 安装启动最新 APK，UIAutomator 看到首页、新闻、热帖和四个导航入口。实体 Android 手机未连接。
+- APK SHA-256 `9DCB2227076B938BFE2525E18E3F57DF732A27FA898E3018B4A2FF30DED401AD`。完整命令和限制见 `community-mobile/WINDOWS_WORKLOG_L16.md`。代码与验收页待同步至本地快照；未推送或改服务器。

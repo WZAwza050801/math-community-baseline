@@ -1094,6 +1094,11 @@ class ProblemTab extends StatelessWidget {
   }
 }
 
+int _proofIntentCounter = 0;
+
+String _newProofIntent() =>
+    'app-proof-${DateTime.now().microsecondsSinceEpoch}-${_proofIntentCounter++}';
+
 class AccountTab extends StatefulWidget {
   const AccountTab({super.key, this.api});
 
@@ -1116,7 +1121,9 @@ class _AccountTabState extends State<AccountTab> {
   final appealDecisionId = TextEditingController();
   final appealReason = TextEditingController();
   String message = '发表证明需要验证邮箱。';
-  String intentId = 'app-proof-01';
+  String intentId = _newProofIntent();
+  bool publishingProof = false;
+  bool proofSubmitted = false;
   bool campusBadgeVisible = false;
   List<Map<String, dynamic>> notifications = const [];
   List<Map<String, dynamic>> reputationEntries = const [];
@@ -1219,11 +1226,13 @@ class _AccountTabState extends State<AccountTab> {
   }
 
   Future<void> publish() async {
+    if (publishingProof || proofSubmitted) return;
     final api = widget.api;
     if (api == null || api.token == null) {
       setState(() => message = '请先登录。');
       return;
     }
+    setState(() => publishingProof = true);
     try {
       final result = await api.createProof(
         title: title.text.trim(),
@@ -1231,10 +1240,29 @@ class _AccountTabState extends State<AccountTab> {
         intentId: intentId,
         problemUid: 'Q-A',
       );
-      setState(() => message = '主题 ${result['topicId']} ${result['state']}');
+      if (!mounted) return;
+      setState(() {
+        message = '主题 ${result['topicId']} ${result['state']}';
+        proofSubmitted = true;
+      });
     } on ApiException catch (error) {
-      setState(() => message = error.message);
+      if (mounted) setState(() => message = error.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => message = '提交遇到网络错误。请保持内容不变后重试。');
+      }
+    } finally {
+      if (mounted) setState(() => publishingProof = false);
     }
+  }
+
+  void proofDraftChanged() {
+    if (!proofSubmitted) return;
+    setState(() {
+      proofSubmitted = false;
+      intentId = _newProofIntent();
+      message = '证明内容已更改，可以作为新的提交发送。';
+    });
   }
 
   Future<void> logout() async {
@@ -1356,17 +1384,27 @@ class _AccountTabState extends State<AccountTab> {
         TextField(
           key: const Key('proof-title'),
           controller: title,
+          enabled: !publishingProof,
           decoration: const InputDecoration(labelText: '证明标题'),
+          onChanged: (_) => proofDraftChanged(),
         ),
         TextField(
           key: const Key('proof-body'),
           controller: body,
+          enabled: !publishingProof,
           decoration: const InputDecoration(labelText: '证明正文'),
+          onChanged: (_) => proofDraftChanged(),
         ),
         ListTile(
           key: const Key('publish-proof'),
-          title: const Text('发表证明'),
-          onTap: publish,
+          title: Text(
+            publishingProof
+                ? '提交中…'
+                : proofSubmitted
+                ? '已提交；修改后可再发'
+                : '发表证明',
+          ),
+          onTap: publishingProof || proofSubmitted ? null : publish,
         ),
         TextField(
           key: const Key('profile-nickname'),

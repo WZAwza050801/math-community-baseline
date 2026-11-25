@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
 import 'package:community_app/read_path.dart';
@@ -464,4 +466,97 @@ void main() {
     expect(calls, contains('POST /api/v1/account/closure'));
     expect(api.token, isNull);
   });
+
+  testWidgets(
+    'proof submit retries one intent and starts a new intent after editing',
+    (WidgetTester tester) async {
+      final requests = <Map<String, dynamic>>[];
+      final firstResponse = Completer<Map<String, dynamic>>();
+      final api = CommunityApi(
+        origin: 'http://127.0.0.1',
+        send: (method, path, json, token) async {
+          if (path == '/api/v1/home') {
+            return {
+              'news': bundle.news,
+              'topTopics': bundle.topTopics,
+              'topicsState': 'ok',
+            };
+          }
+          if (path == '/api/v1/discussions' && method == 'POST') {
+            requests.add(Map<String, dynamic>.from(json!));
+            if (requests.length == 1) {
+              return firstResponse.future;
+            }
+            return {'topicId': 116 + requests.length, 'state': 'pending'};
+          }
+          return {};
+        },
+      )..token = 'session-token';
+
+      await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('我的'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('proof-title')));
+      await tester.enterText(find.byKey(const Key('proof-title')), '第一份证明');
+      await tester.ensureVisible(find.byKey(const Key('proof-body')));
+      await tester.enterText(find.byKey(const Key('proof-body')), '证明正文一');
+      await tester.ensureVisible(find.byKey(const Key('publish-proof')));
+      final accountScroll = find.descendant(
+        of: find.byType(AccountTab),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      );
+      await tester.tap(find.byKey(const Key('publish-proof')));
+      await tester.pump();
+      await tester.drag(accountScroll, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('proof-title')));
+      expect(
+        tester
+                .widget<TextField>(find.byKey(const Key('proof-title')))
+                .enabled ??
+            true,
+        isFalse,
+      );
+      expect(
+        tester.widget<ListTile>(find.byKey(const Key('publish-proof'))).onTap,
+        isNull,
+      );
+      firstResponse.completeError(ApiException(503, '临时失败，请重试。'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('publish-proof')),
+        200,
+        scrollable: accountScroll,
+      );
+      await tester.tap(find.byKey(const Key('publish-proof')));
+      await tester.pumpAndSettle();
+
+      expect(requests, hasLength(2));
+      expect(requests[1]['intentId'], requests[0]['intentId']);
+      expect(
+        tester.widget<ListTile>(find.byKey(const Key('publish-proof'))).onTap,
+        isNull,
+      );
+
+      tester.testTextInput.hide();
+      await tester.pumpAndSettle();
+      await tester.drag(accountScroll, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('proof-title')));
+      await tester.enterText(find.byKey(const Key('proof-title')), '第二份证明');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('publish-proof')));
+      await tester.tap(find.byKey(const Key('publish-proof')));
+      await tester.pumpAndSettle();
+
+      expect(requests, hasLength(3));
+      expect(requests[2]['intentId'], isNot(requests[0]['intentId']));
+      expect(requests[2]['title'], '第二份证明');
+    },
+  );
 }
