@@ -88,3 +88,10 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - 网站测试 30 passed，1 条既有弃用警告；小程序实站 Node 测试 21 passed、0 skipped，`cross_check.mjs` 返回 `ok: true`；Flutter 测试 11 passed、`flutter analyze` 无问题。
 - Android 使用项目 Gradle 镜像脚本构建，`BUILD SUCCESSFUL`。APK 为 182,580,750 字节，SHA-256 `F552AD1240C316536D9572B633B524430669572734E9D355575102903C31DE91`，配置 `http://10.0.2.2:8000`。`adb devices -l` 当前没有连接设备；此前 Android 35 AVD 验收仅是模拟器验收。
 - 本机微信开发者工具进程仍在，但当前标题窗口显示“下载进度提示”，未观察到项目编辑窗口；因此尚未导入、编译或走查小程序。基本信息提交状态和正式 AppID 未确认。手动 GUI 导入不需要启用 IDE Service Port。
+
+### 2026-11-26 L15 同库跨端联合验收
+
+- 执行 `. .\enter-community-env.ps1` 后运行 `node .\community-mobile\scripts\joint_acceptance.mjs`，在隔离 loopback 网站和临时 SQLite 上通过：网站 Cookie、小程序客户端、Flutter 客户端都解析为同一演示 UID `user-a`；网页热帖、102#3 → Q-A → `source-01` 关联通过。
+- 小程序新建主题后 Flutter 读回；Flutter 新建主题后小程序与网站“我的发表”读回。主题 ID 分别为 117、118，重复提交保持幂等；Q-A 状态仍为 `pending_verification`。临时服务与数据库在脚本结束后清理。
+- Flutter 常规测试 11 passed、1 个联合用例按设计单独运行；`flutter analyze` 无问题。联合 Flutter 用例由上述脚本通过。详见 `community-mobile/WINDOWS_WORKLOG_L15.md`。
+- 本验收只覆盖本机合成数据和客户端/API 共享数据库路径，不代表微信开发者工具 GUI 编译、真机微信或正式平台账号验收。脚本与回执此前已同步至本地快照 `1f63473`；本次总验收页同步后再登记新的快照提交。未推送 GitHub，服务器检出未改。
