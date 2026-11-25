@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}屏蔽 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <p class="crumb"><a href="/account">我的</a></p>
+  <h1>屏蔽管理</h1>
+  <p>屏蔽只影响你自己的个人流。公开讨论页仍可阅读，也不会改变对方的风评。</p>
+  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
+  {% for item in items %}
+  <form method="post" action="/account/blocks/remove">
+    <input type="hidden" name="handle" value="{{ item.handle }}">
+    <button type="submit">解除屏蔽 {{ item.nickname }}</button>
+  </form>
+  {% else %}
+  <p class="empty">还没有屏蔽任何人。</p>
+  {% endfor %}
+</article>
+{% endblock %}

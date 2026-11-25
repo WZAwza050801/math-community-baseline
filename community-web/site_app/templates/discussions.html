@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}最新讨论 · 数学社区{% endblock %}
+{% block body %}
+<div class="wrap reading">
+  <p class="crumb"><a href="/">首页</a> / 最新讨论</p>
+  <h1>讨论</h1>
+  <p class="mode">
+    <a href="/discussions?sort=new" {% if sort == "new" %}aria-current="page"{% endif %}>最新</a>
+    <a href="/discussions?sort=activity" {% if sort == "activity" %}aria-current="page"{% endif %}>最近活动</a>
+  </p>
+  {% if listing.topicsState != "ok" %}
+  <p class="state error">讨论暂时不能核对。</p>
+  {% elif not listing["items"] %}
+  <p class="state empty">没有公开讨论。</p>
+  {% else %}
+  <div class="topic-table">
+    {% for topic in listing["items"] %}
+    <div class="topic-row">
+      <a class="title-link" href="/discussions/{{ topic.id }}">{{ topic.title }}</a>
+      <a class="side" href="/communities/{{ topic.communitySlug }}">{{ topic.communityName }}</a>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

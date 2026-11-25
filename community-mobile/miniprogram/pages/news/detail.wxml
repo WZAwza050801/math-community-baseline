@@ -1,0 +1,10 @@
+<view class="wrap">
+  <view wx:if="{{missing}}" class="state">{{message}}</view>
+  <block wx:else>
+    <view class="title">{{item.title}}</view>
+    <view>{{item.summary}}</view>
+    <view class="meta">{{item.sourceName}}</view>
+    <view wx:if="{{problemUid}}" class="row" bindtap="openProblem">查看相关问题 {{problemUid}}</view>
+    <view wx:if="{{floorTopic}}" class="row" bindtap="openFloor">进入讨论第 {{floorPost}} 楼</view>
+  </block>
+</view>

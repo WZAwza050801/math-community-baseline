@@ -1,0 +1,21 @@
+<view class="wrap">
+  <view wx:if="{{targetState === 'error' || targetState === 'missing' && !title}}" class="state">{{message || '这个讨论已经撤下或不存在。'}}</view>
+  <block wx:else>
+    <view class="title">{{title}}</view>
+    <view wx:if="{{targetState === 'missing'}}" class="state">没有第 {{targetPostNumber}} 楼。</view>
+    <view class="floor" wx:for="{{posts}}" wx:key="postId" id="post-{{item.postNumber}}">
+      <view class="author">{{item.author.nickname}}</view>
+      <view class="body">
+        <view>第 {{item.postNumber}} 楼</view>
+        <view class="formula">{{item.sourceMarkdown}}</view>
+      </view>
+      <view class="floor-no">{{item.postNumber}}</view>
+      <view class="meta">赞同 {{item.likeCount || 0}}</view>
+      <view class="meta" data-number="{{item.postNumber}}" bindtap="likeFloor">赞同这一楼</view>
+      <view class="meta" data-number="{{item.postNumber}}" data-excerpt="{{item.excerpt}}" bindtap="question">提出质疑</view>
+      <view class="meta" data-number="{{item.postNumber}}" bindtap="report">举报这一楼</view>
+      <view class="meta" data-handle="{{item.author.handle}}" bindtap="blockAuthor">屏蔽作者</view>
+      <view wx:if="{{notice}}" class="meta">{{notice}}</view>
+    </view>
+  </block>
+</view>

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}注册 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <h1>注册</h1>
+  <p>邮箱只接受 campus.example 或 outside.example。验证之后才能发表证明。</p>
+  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
+  <form class="stack" method="post" action="/register">
+    <label>邮箱 <input name="email" type="email" required></label>
+    <label>用户名 <input name="handle" required></label>
+    <label>昵称 <input name="nickname" required></label>
+    <label>密码 <input name="password" type="password" required></label>
+    <button type="submit">注册</button>
+  </form>
+</article>
+{% endblock %}

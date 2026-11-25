@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}登录 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <h1>登录</h1>
+  <p>使用已经验证的社区邮箱。演示账号的口令是 fixture-password。</p>
+  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
+  <form class="stack" method="post" action="/login">
+    <label>邮箱 <input name="email" type="email" autocomplete="username" required></label>
+    <label>密码 <input name="password" type="password" autocomplete="current-password" required></label>
+    <input type="hidden" name="next" value="{{ next }}">
+    <button type="submit">登录</button>
+  </form>
+  <p><a href="/register">还没有账号，去注册</a></p>
+</article>
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ item.title }} · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <h1>{{ item.title }}</h1>
+  <p>{{ item.locator }}</p>
+  <p>{{ item.note }}</p>
+  {% if item.problemUid %}
+  <p><a href="/problems/{{ item.problemUid }}">返回问题 {{ item.problemUid }}</a></p>
+  {% endif %}
+  {% if item.id == "source-01" %}
+  <p><a href="/discussions/102#post-3">返回讨论第 3 楼</a></p>
+  {% endif %}
+</article>
+{% endblock %}

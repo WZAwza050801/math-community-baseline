@@ -1,0 +1,20 @@
+<view class="wrap">
+  <view class="title">{{heading}}</view>
+  <view class="meta">{{hint}}</view>
+  <view wx:if="{{message}}" class="{{ok ? 'meta' : 'state'}}">{{message}}</view>
+  <view wx:if="{{mode === 'proof'}}" class="field">
+    <view class="meta">标题</view>
+    <input value="{{title}}" data-field="title" bindinput="edit" />
+  </view>
+  <view wx:if="{{mode === 'proof'}}" class="field">
+    <view class="meta">问题编号，可留空</view>
+    <input value="{{problemUid}}" data-field="problemUid" bindinput="edit" />
+  </view>
+  <view wx:if="{{mode === 'question'}}" class="meta">引用 {{topicId}} 第 {{postNumber}} 楼：{{excerpt}}</view>
+  <view class="field">
+    <view class="meta">正文</view>
+    <textarea value="{{sourceMarkdown}}" data-field="sourceMarkdown" bindinput="edit" />
+  </view>
+  <view class="formula">{{sourceMarkdown}}</view>
+  <view class="row" bindtap="submit">{{submitting ? '提交中' : '提交'}}</view>
+</view>

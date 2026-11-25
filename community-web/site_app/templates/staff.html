@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}审核 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <h1>主题审核</h1>
+  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
+  {% for topic in items %}
+  <section>
+    <h2>{{ topic.title }}</h2>
+    <p>{{ topic.state }}，版本 {{ topic.version }}</p>
+    <form class="stack" method="post" action="/staff/topics/{{ topic.id }}/decision">
+      <input type="hidden" name="expectedVersion" value="{{ topic.version }}">
+      <input type="hidden" name="intentId" value="{{ intent }}-{{ topic.id }}">
+      <label>理由 <textarea name="reason" required></textarea></label>
+      <button type="submit" name="action" value="approve">通过</button>
+      <button type="submit" name="action" value="return">退回修改</button>
+    </form>
+  </section>
+  {% else %}
+  <p class="empty">没有待审主题。</p>
+  {% endfor %}
+</article>
+{% endblock %}

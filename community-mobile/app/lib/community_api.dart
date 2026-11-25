@@ -1,0 +1,244 @@
+import 'dart:convert';
+import 'dart:io';
+
+typedef ApiSend = Future<Map<String, dynamic>> Function(
+  String method,
+  String path,
+  Map<String, dynamic>? json,
+  String? token,
+);
+
+class CommunityApi {
+  CommunityApi({required this.origin, ApiSend? send})
+      : _send = send ?? ((method, path, json, token) => _httpSend(origin, method, path, json, token));
+
+  final String origin;
+  final ApiSend _send;
+  String? token;
+  Map<String, dynamic>? user;
+
+  Future<Map<String, dynamic>> getPublic(String path) {
+    return _send('GET', path, null, null);
+  }
+
+  Future<Map<String, dynamic>> register({
+    required String email,
+    required String handle,
+    required String nickname,
+    required String password,
+  }) {
+    return _send('POST', '/api/v1/auth/register', {
+      'email': email,
+      'handle': handle,
+      'nickname': nickname,
+      'password': password,
+    }, null);
+  }
+
+  Future<Map<String, dynamic>> login(String email, String password) async {
+    final body = await _send('POST', '/api/v1/auth/login', {
+      'email': email,
+      'password': password,
+    }, null);
+    token = body['token'] as String?;
+    user = body['user'] as Map<String, dynamic>?;
+    return body;
+  }
+
+  Future<Map<String, dynamic>> logout() async {
+    final body = await _send('POST', '/api/v1/auth/logout', null, token);
+    token = null;
+    user = null;
+    return body;
+  }
+
+  Future<Map<String, dynamic>> createProof({
+    required String title,
+    required String sourceMarkdown,
+    required String intentId,
+    String communityId = 'number-theory',
+    String? problemUid,
+  }) {
+    return _send('POST', '/api/v1/discussions', {
+      'communityId': communityId,
+      'title': title,
+      'sourceMarkdown': sourceMarkdown,
+      'problemUid': problemUid,
+      'intentId': intentId,
+    }, token);
+  }
+
+  Future<Map<String, dynamic>> quoteFloor({
+    required int topicId,
+    required int postNumber,
+    required String excerpt,
+    required String sourceMarkdown,
+    required String intentId,
+  }) {
+    return _send('POST', '/api/v1/discussions/$topicId/replies', {
+      'sourceMarkdown': sourceMarkdown,
+      'quoteRef': {
+        'topicId': topicId,
+        'postNumber': postNumber,
+        'excerpt': excerpt,
+      },
+      'intentId': intentId,
+    }, token);
+  }
+
+  Future<Map<String, dynamic>> getMine(String path) {
+    return _send('GET', path, null, token);
+  }
+
+  Future<Map<String, dynamic>> updateProfile({
+    required String nickname,
+    required String bio,
+    required List<String> researchAreas,
+    required bool campusBadgeVisible,
+  }) {
+    return _send('PUT', '/api/v1/me', {
+      'nickname': nickname,
+      'bio': bio,
+      'researchAreas': researchAreas,
+      'campusBadgeVisible': campusBadgeVisible,
+    }, token);
+  }
+
+  Future<Map<String, dynamic>> markNotificationRead(String notificationId) {
+    return _send('POST', '/api/v1/me/notifications/$notificationId/read', null, token);
+  }
+
+  Future<Map<String, dynamic>> blockUser(String handle) {
+    return _send('PUT', '/api/v1/me/blocks/$handle', null, token);
+  }
+
+  Future<Map<String, dynamic>> unblockUser(String handle) {
+    return _send('DELETE', '/api/v1/me/blocks/$handle', null, token);
+  }
+
+  Future<Map<String, dynamic>> closeAccount({
+    required String email,
+    required String password,
+    required String confirmation,
+    required String intentId,
+  }) async {
+    final body = await _send('POST', '/api/v1/account/closure', {
+      'email': email,
+      'password': password,
+      'confirmation': confirmation,
+      'intentId': intentId,
+    }, token);
+    token = null;
+    user = null;
+    return body;
+  }
+
+  Future<Map<String, dynamic>> reportFloor({
+    required int topicId,
+    required int postNumber,
+    required String note,
+    required String intentId,
+    String ruleCode = 'abuse',
+  }) {
+    return _send('POST', '/api/v1/reports', {
+      'topicId': topicId,
+      'postNumber': postNumber,
+      'ruleCode': ruleCode,
+      'note': note,
+      'intentId': intentId,
+    }, token);
+  }
+
+  Future<Map<String, dynamic>> likeFloor({
+    required int topicId,
+    required int postNumber,
+    bool desired = true,
+  }) {
+    return _send('POST', '/api/v1/discussions/$topicId/posts/$postNumber/like', {
+      'desired': desired,
+    }, token);
+  }
+
+  Future<Map<String, dynamic>> decideReport({
+    required String reportId,
+    required String reason,
+    required int expectedVersion,
+    required String intentId,
+    String action = 'uphold',
+    int pointsDelta = -3,
+  }) {
+    return _send('POST', '/api/v1/staff/decisions', {
+      'reportId': reportId,
+      'action': action,
+      'pointsDelta': pointsDelta,
+      'reason': reason,
+      'expectedVersion': expectedVersion,
+      'intentId': intentId,
+    }, token);
+  }
+
+  Future<Map<String, dynamic>> appeal({required String decisionId, required String reason}) {
+    return _send('POST', '/api/v1/me/appeals', {
+      'decisionId': decisionId,
+      'reason': reason,
+    }, token);
+  }
+
+  Future<Map<String, dynamic>> reviewAppeal({
+    required String appealId,
+    required String outcome,
+    required String reason,
+    required int expectedVersion,
+    required String intentId,
+  }) {
+    return _send('POST', '/api/v1/staff/appeals/$appealId/decisions', {
+      'outcome': outcome,
+      'reason': reason,
+      'expectedVersion': expectedVersion,
+      'intentId': intentId,
+    }, token);
+  }
+
+  static Future<Map<String, dynamic>> _httpSend(
+    String origin,
+    String method,
+    String path,
+    Map<String, dynamic>? jsonBody,
+    String? token,
+  ) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    try {
+      final request = await client.openUrl(method, Uri.parse('$origin$path'));
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (token != null) {
+        request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
+      if (jsonBody != null) {
+        final bytes = utf8.encode(jsonEncode(jsonBody));
+        request.headers.set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8');
+        request.contentLength = bytes.length;
+        request.add(bytes);
+      } else if (method != 'GET' && method != 'HEAD') {
+        request.contentLength = 0;
+      }
+      final response = await request.close();
+      final text = await utf8.decodeStream(response);
+      final decoded = text.isEmpty ? <String, dynamic>{} : jsonDecode(text) as Map<String, dynamic>;
+      if (response.statusCode >= 400) {
+        final error = decoded['error'];
+        final message = error is Map ? error['message'] as String? : null;
+        throw ApiException(response.statusCode, message ?? '请求失败');
+      }
+      return decoded;
+    } finally {
+      client.close();
+    }
+  }
+}
+
+class ApiException implements Exception {
+  ApiException(this.status, this.message);
+
+  final int status;
+  final String message;
+}

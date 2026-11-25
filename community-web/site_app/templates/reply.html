@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}引用回复 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <h1>引用第 {{ postNumber }} 楼</h1>
+  <p>质疑会回到 <a href="/discussions/{{ topicId }}#post-{{ postNumber }}">原楼</a>。</p>
+  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
+  <form class="stack" method="post" action="/discussions/{{ topicId }}/reply">
+    <input type="hidden" name="intentId" value="{{ intent }}">
+    <input type="hidden" name="postNumber" value="{{ postNumber }}">
+    <label>引用片段 <textarea name="excerpt">{{ excerpt }}</textarea></label>
+    <label>你的回复 <textarea name="sourceMarkdown" required></textarea></label>
+    <button type="submit">发表引用</button>
+  </form>
+  <form class="stack" method="post" action="/discussions/{{ topicId }}/report">
+    <input type="hidden" name="intentId" value="report-{{ intent }}">
+    <input type="hidden" name="postNumber" value="{{ postNumber }}">
+    <label>举报理由
+      <select name="ruleCode">
+        <option value="abuse">辱骂或人身攻击</option>
+        <option value="spam">刷屏</option>
+        <option value="unverified-batch">成批未经核查的内容</option>
+      </select>
+    </label>
+    <label>说明 <textarea name="note" required></textarea></label>
+    <button type="submit">提交举报</button>
+  </form>
+</article>
+{% endblock %}

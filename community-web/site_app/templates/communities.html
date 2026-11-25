@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}专题 · 数学社区{% endblock %}
+{% block body %}
+<div class="wrap reading">
+  <p class="crumb"><a href="/">首页</a> / 专题</p>
+  <h1>专题</h1>
+  {% for group in index.groups %}
+  <section class="group">
+    <details open>
+      <summary class="group-bar">{{ group.name }}</summary>
+      <div class="board-grid">
+        {% for community in group.communities %}
+        <div>
+          <a href="/communities/{{ community.slug }}">{{ community.name }}</a>
+          <p>{{ community.description }}</p>
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

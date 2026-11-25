@@ -1,0 +1,10 @@
+<view class="wrap">
+  <view class="title">搜索</view>
+  <view class="field">
+    <input value="{{query}}" bindinput="edit" placeholder="问题、新闻或讨论" />
+  </view>
+  <view class="row" bindtap="submit">搜索</view>
+  <view wx:if="{{state === 'error'}}" class="state">{{message}}</view>
+  <view wx:elif="{{state === 'empty'}}" class="empty">{{message}}</view>
+  <view wx:else class="row" wx:for="{{items}}" wx:key="id" data-kind="{{item.kind}}" data-id="{{item.id}}" bindtap="open">{{item.title}}</view>
+</view>

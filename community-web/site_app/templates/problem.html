@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ item.problemUid }} · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <p class="crumb"><a href="/problems">开放问题</a> / {{ item.problemUid }}</p>
+  <h1>{{ item.title }}</h1>
+  <p>永久编号 {{ item.problemUid }}</p>
+  <p class="state">{{ item.overallStatusLabel }}</p>
+  {% if item.scopeKind == "special_case" %}
+  <p>这是特例，不改变原题总体状态。</p>
+  {% endif %}
+  <h2>陈述</h2>
+  <p>{{ item.statement }}</p>
+  {% if item.assumptions %}
+  <h2>假设</h2>
+  <p>{{ item.assumptions }}</p>
+  {% endif %}
+  <h2>来源</h2>
+  <ul>
+    {% for source in item.sources %}
+    <li><a href="{{ source.href }}">{{ source.title }}</a>，{{ source.locator }}</li>
+    {% endfor %}
+  </ul>
+  <h2>时间线</h2>
+  <ol>
+    {% for event in item.events %}
+    <li>{{ event.occurredOn }}（只记{{ "年份" if event.datePrecision == "year" else "月份" if event.datePrecision == "month" else "日期" }}）{{ event.statementRef }}</li>
+    {% endfor %}
+  </ol>
+  {% if item.discussions %}
+  <h2>讨论</h2>
+  {% for link in item.discussions %}
+  <p><a href="/discussions/{{ link.topicId }}#post-{{ link.postNumber }}">返回第 {{ link.postNumber }} 楼</a></p>
+  {% endfor %}
+  {% endif %}
+</article>
+{% endblock %}

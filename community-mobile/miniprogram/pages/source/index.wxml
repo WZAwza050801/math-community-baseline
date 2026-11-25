@@ -1,0 +1,5 @@
+<view class="wrap">
+  <view class="title">合成讲义：紧性假设笔记</view>
+  <view>这是可分发的合成来源，不是正式文献。</view>
+  <view class="row" bindtap="back">返回讨论第 3 楼</view>
+</view>

@@ -1,0 +1,6 @@
+<view class="wrap">
+  <view class="title">{{name}}</view>
+  <view wx:if="{{empty}}" class="empty">这个专题还没有公开主题。</view>
+  <view wx:if="{{empty}}" class="row" bindtap="back">返回专题目录</view>
+  <view wx:if="{{!empty}}" class="row" bindtap="compose">发表证明</view>
+</view>

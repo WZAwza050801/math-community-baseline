@@ -1,0 +1,705 @@
+"""公开读模型。私有字段不进入这些函数的返回值。"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import sqlite3
+from datetime import datetime
+
+from site_app.errors import ApiError
+from site_app.ranking import top_ten
+from site_app.textutil import format_occurred, normalize_query, parse_blocks
+
+KIND_ORDER = {"problem": 0, "news": 1, "discussion": 2}
+OVERALL_LABELS = {
+    "pending_verification": "当前状态待核验",
+    "verified": "已有总体核验",
+    "disputed": "存在争议",
+}
+
+
+def parse_time(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def home_payload(conn: sqlite3.Connection, origin: str, *, forum_ok: bool) -> dict:
+    as_of = _meta(conn, "stats_as_of")
+    payload = {
+        "news": [_news_item(row, origin) for row in _published_news(conn)],
+        "topTopics": [],
+        "statsAsOf": as_of,
+        "topicsState": "ok" if forum_ok else "unavailable",
+        "rankingNote": "最近 7 天有公开活动，按累计互动排序",
+    }
+    if not forum_ok:
+        return payload
+    ranked = top_ten(_rank_topics(conn), parse_time(as_of))
+    for index, topic_id in enumerate(ranked, start=1):
+        row = _public_topic(conn, topic_id)
+        payload["topTopics"].append(_topic_summary(row, origin, rank=index))
+    return payload
+
+
+def news_list(conn: sqlite3.Connection, origin: str, *, cursor: str | None, limit: int) -> dict:
+    rows = _published_news(conn)
+    keys = [f"news:{row['id']}" for row in rows]
+    chosen, next_cursor = _page(conn, "news", keys, cursor, limit)
+    by_id = {row["id"]: row for row in rows}
+    items = [_news_item(by_id[key.split(":", 1)[1]], origin) for key in chosen if _news_public(conn, key.split(":", 1)[1])]
+    return {"items": items, "nextCursor": next_cursor}
+
+
+def news_detail(conn: sqlite3.Connection, origin: str, slug: str) -> dict:
+    row = conn.execute("SELECT * FROM news WHERE slug = ?", (slug,)).fetchone()
+    if row is None or row["state"] != "published" or not row["source_name"] or not row["source_url"]:
+        raise ApiError(404, "not_found", "这篇内容已经撤下或不存在。")
+    item = _news_item(row, origin)
+    item.update(
+        {
+            "body": row["body"],
+            "byline": row["byline"],
+            "sourceUrl": row["source_url"],
+            "problemUids": json.loads(row["problem_uids"]),
+            "discussion": None,
+        }
+    )
+    if row["topic_id"] and _public_topic(conn, row["topic_id"]):
+        item["discussion"] = {
+            "topicId": row["topic_id"],
+            "postNumber": row["post_number"],
+            "publicUrl": _floor_url(origin, row["topic_id"], row["post_number"]),
+        }
+    return item
+
+
+def community_index(conn: sqlite3.Connection) -> dict:
+    rows = conn.execute(
+        """
+        SELECT * FROM communities WHERE visibility = 'public'
+        ORDER BY group_name, name
+        """
+    ).fetchall()
+    groups: dict[str, list] = {}
+    for row in rows:
+        groups.setdefault(row["group_name"], []).append(_community(conn, row))
+    return {"groups": [{"name": name, "communities": items} for name, items in groups.items()]}
+
+
+def community_detail(
+    conn: sqlite3.Connection,
+    origin: str,
+    slug: str,
+    *,
+    sort: str,
+    cursor: str | None,
+    limit: int,
+    forum_ok: bool,
+) -> dict:
+    row = conn.execute("SELECT * FROM communities WHERE slug = ?", (slug,)).fetchone()
+    if row is None or row["visibility"] != "public":
+        raise ApiError(404, "not_found", "这个专题不存在或尚未公开。")
+    payload = _community(conn, row)
+    payload["topicsState"] = "ok" if forum_ok else "unavailable"
+    payload["pinned"] = []
+    payload["items"] = []
+    payload["nextCursor"] = None
+    payload["sort"] = sort
+    if not forum_ok:
+        return payload
+    pinned_ids = json.loads(row["pinned_topic_ids"])
+    for topic_id in pinned_ids:
+        topic = _public_topic(conn, topic_id)
+        if topic and topic["community_id"] == row["id"]:
+            payload["pinned"].append(_topic_summary(topic, origin))
+    pinned_set = {item["id"] for item in payload["pinned"]}
+    topics = [
+        topic
+        for topic in _public_topics(conn)
+        if topic["community_id"] == row["id"] and topic["id"] not in pinned_set
+    ]
+    topics = _sort_topics(topics, sort)
+    keys = [f"discussion:{topic['id']}" for topic in topics]
+    chosen, next_cursor = _page(conn, f"community:{slug}:{sort}", keys, cursor, limit)
+    by_id = {topic["id"]: topic for topic in topics}
+    payload["items"] = [
+        _topic_summary(by_id[int(key.split(":", 1)[1])], origin)
+        for key in chosen
+        if int(key.split(":", 1)[1]) in by_id
+    ]
+    payload["nextCursor"] = next_cursor
+    payload["empty"] = not payload["pinned"] and not payload["items"]
+    return payload
+
+
+def discussion_list(
+    conn: sqlite3.Connection,
+    origin: str,
+    *,
+    sort: str,
+    community: str | None,
+    cursor: str | None,
+    limit: int,
+    forum_ok: bool,
+) -> dict:
+    if not forum_ok:
+        return {"items": [], "nextCursor": None, "topicsState": "unavailable", "sort": sort}
+    topics = _public_topics(conn)
+    if community:
+        community_row = conn.execute(
+            "SELECT id FROM communities WHERE slug = ? AND visibility = 'public'",
+            (community,),
+        ).fetchone()
+        if community_row is None:
+            raise ApiError(404, "not_found", "这个专题不存在或尚未公开。")
+        topics = [topic for topic in topics if topic["community_id"] == community_row["id"]]
+    topics = _sort_topics(topics, sort)
+    keys = [f"discussion:{topic['id']}" for topic in topics]
+    chosen, next_cursor = _page(conn, f"discussions:{community or ''}:{sort}", keys, cursor, limit)
+    by_id = {topic["id"]: topic for topic in topics}
+    items = []
+    for key in chosen:
+        topic_id = int(key.split(":", 1)[1])
+        topic = _public_topic(conn, topic_id)
+        if topic and topic_id in by_id:
+            items.append(_topic_summary(topic, origin))
+    return {"items": items, "nextCursor": next_cursor, "topicsState": "ok", "sort": sort}
+
+
+def discussion_detail(
+    conn: sqlite3.Connection,
+    origin: str,
+    topic_id: int,
+    *,
+    post_number: int | None,
+    forum_ok: bool,
+) -> dict:
+    if not forum_ok:
+        raise ApiError(503, "forum_unavailable", "讨论暂时不能核对，请稍后再试。")
+    topic = _public_topic(conn, topic_id)
+    if topic is None:
+        raise ApiError(404, "not_found", "这个讨论已经撤下或不存在。")
+    posts = conn.execute(
+        """
+        SELECT * FROM posts
+        WHERE topic_id = ? AND state = 'published'
+        ORDER BY post_number
+        """,
+        (topic_id,),
+    ).fetchall()
+    target_state = None
+    if post_number is not None:
+        target = conn.execute(
+            "SELECT state FROM posts WHERE topic_id = ? AND post_number = ?",
+            (topic_id, post_number),
+        ).fetchone()
+        if target is None:
+            target_state = "missing"
+        elif target["state"] != "published":
+            target_state = "withdrawn"
+        else:
+            target_state = "visible"
+    return {
+        "topic": _topic_summary(topic, origin),
+        "posts": [_post_payload(conn, row, origin) for row in posts],
+        "targetPostNumber": post_number,
+        "targetState": target_state,
+        "problemUids": _topic_problems(conn, topic_id),
+    }
+
+
+def problem_list(conn: sqlite3.Connection, origin: str, *, cursor: str | None, limit: int) -> dict:
+    rows = conn.execute("SELECT * FROM problems ORDER BY problem_uid").fetchall()
+    keys = [f"problem:{row['problem_uid']}" for row in rows]
+    chosen, next_cursor = _page(conn, "problems", keys, cursor, limit)
+    by_id = {row["problem_uid"]: row for row in rows}
+    items = [_problem_summary(by_id[key.split(":", 1)[1]], origin) for key in chosen]
+    return {"items": items, "nextCursor": next_cursor}
+
+
+def problem_detail(conn: sqlite3.Connection, origin: str, uid: str) -> dict:
+    alias = conn.execute(
+        "SELECT problem_uid FROM problem_aliases WHERE alias = ?",
+        (uid,),
+    ).fetchone()
+    canonical = alias["problem_uid"] if alias else uid
+    row = conn.execute("SELECT * FROM problems WHERE problem_uid = ?", (canonical,)).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", "没有这个公开问题。")
+    aliases = [
+        item["alias"]
+        for item in conn.execute(
+            "SELECT alias FROM problem_aliases WHERE problem_uid = ? ORDER BY alias",
+            (canonical,),
+        )
+    ]
+    sources = [
+        {"id": item["id"], "title": item["title"], "locator": item["locator"], "href": item["href"]}
+        for item in conn.execute(
+            "SELECT * FROM sources WHERE problem_uid = ? ORDER BY id",
+            (canonical,),
+        )
+    ]
+    child_ids = [
+        item["problem_uid"]
+        for item in conn.execute(
+            "SELECT problem_uid FROM problems WHERE parent_uid = ? ORDER BY problem_uid",
+            (canonical,),
+        )
+    ]
+    event_ids = [canonical, *child_ids]
+    marks = ",".join("?" for _ in event_ids)
+    events = [
+        _event_payload(item)
+        for item in conn.execute(
+            f"SELECT * FROM events WHERE problem_uid IN ({marks}) AND is_public = 1",
+            event_ids,
+        )
+    ]
+    events.sort(key=lambda item: (item["sortKey"], item["id"]))
+    links = []
+    for link in conn.execute(
+        "SELECT topic_id, post_number FROM topic_problems WHERE problem_uid = ? ORDER BY topic_id",
+        (canonical,),
+    ):
+        if _public_topic(conn, link["topic_id"]):
+            links.append(
+                {
+                    "topicId": link["topic_id"],
+                    "postNumber": link["post_number"],
+                    "publicUrl": _floor_url(origin, link["topic_id"], link["post_number"]),
+                }
+            )
+    status = derived_overall(conn, canonical)
+    return {
+        "problemUid": canonical,
+        "aliasUsed": uid if uid != canonical else None,
+        "title": row["title"],
+        "statement": row["statement"],
+        "assumptions": row["assumptions"],
+        "overallStatus": status,
+        "overallStatusLabel": OVERALL_LABELS[status],
+        "scopeKind": row["scope_kind"],
+        "parentUid": row["parent_uid"],
+        "aliases": aliases,
+        "classifications": json.loads(row["classifications"]),
+        "sources": sources,
+        "events": events,
+        "specialCases": child_ids,
+        "discussions": links,
+        "publicUrl": f"{origin}/problems/{canonical}",
+    }
+
+
+def source_detail(conn: sqlite3.Connection, source_id: str) -> dict:
+    row = conn.execute("SELECT * FROM sources WHERE id = ?", (source_id,)).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", "没有这个公开来源。")
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "locator": row["locator"],
+        "problemUid": row["problem_uid"],
+        "note": "这是可分发的合成来源，不是正式文献。",
+    }
+
+
+def search(
+    conn: sqlite3.Connection,
+    origin: str,
+    *,
+    q: str,
+    scope: str,
+    cursor: str | None,
+    limit: int,
+) -> dict:
+    if scope not in {"all", "problem", "news", "discussion"}:
+        raise ApiError(422, "invalid_field", "搜索范围无效。", {"scope": "选择问题、讨论、新闻或全部。"})
+    stripped = q.strip()
+    if not stripped:
+        raise ApiError(422, "invalid_field", "请输入关键词。", {"q": "关键词不能为空。"})
+    normalized = normalize_query(stripped.strip('"'))
+    phrase = '"' + normalized.replace('"', '""') + '"'
+    rows = conn.execute("SELECT * FROM search_doc").fetchall()
+    if scope != "all":
+        rows = [row for row in rows if row["kind"] == scope]
+    matched = []
+    if len(normalized) < 3:
+        for row in rows:
+            haystack = f"{row['normalized_title']} {row['body']}"
+            if normalized and normalized in haystack:
+                matched.append(row)
+    else:
+        found = {
+            item["doc_key"]
+            for item in conn.execute(
+                "SELECT doc_key FROM search_fts WHERE search_fts MATCH ?",
+                (phrase,),
+            )
+        }
+        matched = [row for row in rows if row["doc_key"] in found or _exact_id(conn, row, normalized)]
+        for row in rows:
+            if row not in matched and normalized == row["normalized_title"]:
+                matched.append(row)
+    matched.sort(key=lambda row: row["entity_id"])
+    matched.sort(key=lambda row: row["published_at"], reverse=True)
+    matched.sort(key=lambda row: _search_rank(conn, row, normalized))
+    matched.sort(key=lambda row: KIND_ORDER[row["kind"]])
+    keys = [row["doc_key"] for row in matched]
+    chosen, next_cursor = _page(conn, f"search:{scope}:{normalized}", keys, cursor, limit)
+    by_key = {row["doc_key"]: row for row in matched}
+    items = []
+    for key in chosen:
+        row = by_key.get(key)
+        if row is None:
+            continue
+        item = _search_hit(conn, origin, row)
+        if item is not None:
+            items.append(item)
+    return {"items": items, "nextCursor": next_cursor, "query": stripped, "scope": scope}
+
+
+def derived_overall(conn: sqlite3.Connection, uid: str) -> str:
+    rows = conn.execute(
+        """
+        SELECT id, supersedes_id, event_type, scope, verification_status, affects_overall
+        FROM events
+        WHERE problem_uid = ? AND is_public = 1
+        """,
+        (uid,),
+    ).fetchall()
+    superseded = {row["supersedes_id"] for row in rows if row["supersedes_id"]}
+    active = [
+        row
+        for row in rows
+        if row["affects_overall"]
+        and row["id"] not in superseded
+        and row["event_type"] == "overall_verification"
+        and row["scope"] == "overall"
+        and row["verification_status"] == "accepted"
+    ]
+    if not active:
+        return "pending_verification"
+    return "verified"
+
+
+def _exact_id(conn: sqlite3.Connection, row: sqlite3.Row, normalized: str) -> bool:
+    if row["kind"] == "problem":
+        if row["entity_id"].casefold() == normalized:
+            return True
+        alias = conn.execute(
+            "SELECT alias FROM problem_aliases WHERE problem_uid = ?",
+            (row["entity_id"],),
+        ).fetchall()
+        return any(item["alias"].casefold() == normalized for item in alias)
+    return False
+
+
+def _search_rank(conn: sqlite3.Connection, row: sqlite3.Row, normalized: str) -> int:
+    if _exact_id(conn, row, normalized):
+        return 0
+    if row["normalized_title"] == normalized:
+        return 1
+    return 2
+
+
+def _search_hit(conn: sqlite3.Connection, origin: str, row: sqlite3.Row) -> dict | None:
+    if row["kind"] == "problem":
+        problem = problem_detail(conn, origin, row["entity_id"])
+        return {
+            "kind": "problem",
+            "id": problem["problemUid"],
+            "title": problem["title"],
+            "snippet": problem["statement"][:80],
+            "publicUrl": problem["publicUrl"],
+        }
+    if row["kind"] == "news":
+        news = conn.execute("SELECT slug, title, summary, state FROM news WHERE id = ?", (row["entity_id"],)).fetchone()
+        if news is None or news["state"] != "published":
+            return None
+        return {
+            "kind": "news",
+            "id": row["entity_id"],
+            "title": news["title"],
+            "snippet": news["summary"],
+            "publicUrl": f"{origin}/news/{news['slug']}",
+        }
+    topic = _public_topic(conn, int(row["entity_id"]))
+    if topic is None:
+        return None
+    return {
+        "kind": "discussion",
+        "id": str(topic["id"]),
+        "title": topic["title"],
+        "snippet": topic["title"],
+        "publicUrl": f"{origin}/discussions/{topic['id']}",
+    }
+
+
+def _page(conn, signature: str, ordered_ids: list[str], cursor: str | None, limit: int) -> tuple[list[str], str | None]:
+    limit = _limit(limit)
+    digest = hashlib.sha256((signature + json.dumps(ordered_ids, ensure_ascii=False)).encode()).hexdigest()[:24]
+    if cursor:
+        try:
+            payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise ApiError(409, "snapshot_expired", "刷新列表") from exc
+        if payload.get("signature") != signature:
+            raise ApiError(409, "snapshot_expired", "刷新列表")
+        row = conn.execute("SELECT ids_json FROM list_snapshot WHERE id = ?", (payload.get("snapshot"),)).fetchone()
+        if row is None:
+            raise ApiError(409, "snapshot_expired", "刷新列表")
+        ids = json.loads(row["ids_json"])
+        offset = int(payload.get("offset", 0))
+    else:
+        conn.execute(
+            "INSERT OR REPLACE INTO list_snapshot (id, signature, ids_json, created_at) VALUES (?, ?, ?, ?)",
+            (digest, signature, json.dumps(ordered_ids), _meta(conn, "stats_as_of")),
+        )
+        ids = ordered_ids
+        offset = 0
+    chosen = ids[offset:offset + limit]
+    next_offset = offset + len(chosen)
+    next_cursor = None
+    if next_offset < len(ids):
+        raw = json.dumps({"snapshot": digest if not cursor else payload["snapshot"], "offset": next_offset, "signature": signature})
+        next_cursor = base64.urlsafe_b64encode(raw.encode()).decode()
+    return chosen, next_cursor
+
+
+def _limit(limit: int) -> int:
+    if limit < 1 or limit > 50:
+        raise ApiError(422, "invalid_field", "每页数量要在 1 到 50 之间。", {"limit": "超出范围。"})
+    return limit
+
+
+def _meta(conn: sqlite3.Connection, key: str) -> str:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        raise ApiError(500, "missing_meta", "站点还没有准备好。")
+    return row["value"]
+
+
+def _published_news(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return list(
+        conn.execute(
+            """
+            SELECT * FROM news
+            WHERE state = 'published' AND source_name IS NOT NULL AND source_url IS NOT NULL
+            ORDER BY published_at DESC, id ASC
+            """
+        )
+    )
+
+
+def _news_public(conn: sqlite3.Connection, news_id: str) -> bool:
+    row = conn.execute("SELECT state, source_name, source_url FROM news WHERE id = ?", (news_id,)).fetchone()
+    return bool(row and row["state"] == "published" and row["source_name"] and row["source_url"])
+
+
+def _news_item(row: sqlite3.Row, origin: str) -> dict:
+    return {
+        "id": row["id"],
+        "slug": row["slug"],
+        "title": row["title"],
+        "summary": row["summary"],
+        "sourceName": row["source_name"],
+        "publishedAt": row["published_at"],
+        "imageUrl": row["image_url"],
+        "publicUrl": f"{origin}/news/{row['slug']}",
+    }
+
+
+def _public_topics(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return list(
+        conn.execute(
+            """
+            SELECT t.*, c.slug AS community_slug, c.name AS community_name, c.visibility AS community_visibility
+            FROM topics t
+            JOIN communities c ON c.id = t.community_id
+            WHERE t.state = 'published' AND t.visibility = 'public' AND c.visibility = 'public'
+            """
+        )
+    )
+
+
+def _public_topic(conn: sqlite3.Connection, topic_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        """
+        SELECT t.*, c.slug AS community_slug, c.name AS community_name, c.visibility AS community_visibility
+        FROM topics t
+        JOIN communities c ON c.id = t.community_id
+        WHERE t.id = ? AND t.state = 'published' AND t.visibility = 'public' AND c.visibility = 'public'
+        """,
+        (topic_id,),
+    ).fetchone()
+
+
+def _rank_topics(conn: sqlite3.Connection):
+    rows = conn.execute(
+        """
+        SELECT t.id, t.state, t.visibility, t.last_public_activity_at, t.views, t.views_known,
+               t.reply_count, t.like_count, c.visibility AS community_visibility
+        FROM topics t
+        JOIN communities c ON c.id = t.community_id
+        """
+    )
+    result = []
+    for row in rows:
+        result.append(
+            _RankView(
+                id=row["id"],
+                public_and_approved=row["state"] == "published"
+                and row["visibility"] == "public"
+                and row["community_visibility"] == "public",
+                last_public_activity=parse_time(row["last_public_activity_at"])
+                if row["last_public_activity_at"]
+                else None,
+                views=row["views"] if row["views_known"] else None,
+                replies=row["reply_count"],
+                likes=row["like_count"],
+            )
+        )
+    return result
+
+
+class _RankView:
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
+
+
+def _sort_topics(topics: list[sqlite3.Row], sort: str) -> list[sqlite3.Row]:
+    if sort not in {"new", "activity"}:
+        raise ApiError(422, "invalid_field", "排序方式无效。", {"sort": "使用 new 或 activity。"})
+    field = "published_at" if sort == "new" else "last_public_activity_at"
+    ordered = sorted(topics, key=lambda row: row["id"])
+    return sorted(ordered, key=lambda row: row[field] or "", reverse=True)
+
+
+def _topic_summary(row: sqlite3.Row, origin: str, rank: int | None = None) -> dict:
+    item = {
+        "id": row["id"],
+        "title": row["title"],
+        "communityId": row["community_id"],
+        "communitySlug": row["community_slug"],
+        "communityName": row["community_name"],
+        "replyCount": row["reply_count"],
+        "publishedAt": row["published_at"],
+        "lastPublicActivityAt": row["last_public_activity_at"],
+        "publicUrl": f"{origin}/discussions/{row['id']}",
+        "problemUids": [],
+    }
+    if rank is not None:
+        item["rank"] = rank
+    return item
+
+
+def _topic_problems(conn: sqlite3.Connection, topic_id: int) -> list[str]:
+    return [
+        row["problem_uid"]
+        for row in conn.execute(
+            "SELECT problem_uid FROM topic_problems WHERE topic_id = ? ORDER BY problem_uid",
+            (topic_id,),
+        )
+    ]
+
+
+def _post_payload(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) -> dict:
+    author = conn.execute(
+        "SELECT handle, nickname FROM users WHERE forum_user_id = ?",
+        (row["author_id"],),
+    ).fetchone()
+    like_count = conn.execute(
+        "SELECT COUNT(*) FROM likes WHERE topic_id = ? AND post_number = ?",
+        (row["topic_id"], row["post_number"]),
+    ).fetchone()[0]
+    return {
+        "postId": row["id"],
+        "topicId": row["topic_id"],
+        "postNumber": row["post_number"],
+        "author": {"handle": author["handle"], "nickname": author["nickname"]},
+        "createdAt": row["created_at"],
+        "sourceMarkdown": row["source_markdown"],
+        "blocks": parse_blocks(row["source_markdown"]),
+        "likeCount": like_count,
+        "quoteRef": _quote_ref(conn, row, origin),
+        "publicUrl": _floor_url(origin, row["topic_id"], row["post_number"]),
+    }
+
+
+def _quote_ref(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) -> dict | None:
+    if not row["quote_topic_id"] or not row["quote_post_number"]:
+        return None
+    target = conn.execute(
+        "SELECT state FROM posts WHERE topic_id = ? AND post_number = ?",
+        (row["quote_topic_id"], row["quote_post_number"]),
+    ).fetchone()
+    visible = bool(target and target["state"] == "published" and _public_topic(conn, row["quote_topic_id"]))
+    return {
+        "topicId": row["quote_topic_id"],
+        "postNumber": row["quote_post_number"],
+        "publicUrl": _floor_url(origin, row["quote_topic_id"], row["quote_post_number"]),
+        "excerpt": row["quote_excerpt"] if visible else None,
+        "state": "visible" if visible else "withdrawn",
+    }
+
+
+def _problem_summary(row: sqlite3.Row, origin: str) -> dict:
+    return {
+        "problemUid": row["problem_uid"],
+        "title": row["title"],
+        "overallStatus": row["overall_status"],
+        "publicUrl": f"{origin}/problems/{row['problem_uid']}",
+    }
+
+
+def _event_payload(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "problemUid": row["problem_uid"],
+        "type": row["event_type"],
+        "occurredOn": format_occurred(row["occurred_on"], row["date_precision"]),
+        "datePrecision": row["date_precision"],
+        "scope": row["scope"],
+        "statementRef": row["statement_ref"],
+        "sourceTitle": row["source_title"],
+        "sourceHref": row["source_href"],
+        "verificationStatus": row["verification_status"],
+        "supersedesId": row["supersedes_id"],
+        "sortKey": _event_sort(row["occurred_on"], row["date_precision"]),
+    }
+
+
+def _event_sort(value: str, precision: str) -> str:
+    if precision == "year":
+        return f"{value[:4]}-00-00"
+    if precision == "month":
+        return f"{value[:7]}-00"
+    return value[:10]
+
+
+def _community(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
+    count = conn.execute(
+        """
+        SELECT COUNT(*) FROM topics
+        WHERE community_id = ? AND state = 'published' AND visibility = 'public'
+        """,
+        (row["id"],),
+    ).fetchone()[0]
+    return {
+        "id": row["id"],
+        "slug": row["slug"],
+        "group": row["group_name"],
+        "name": row["name"],
+        "description": row["description"],
+        "forumCategoryId": row["forum_category_id"],
+        "topicCount": count,
+        "empty": count == 0,
+    }
+
+
+def _floor_url(origin: str, topic_id: int, post_number: int | None) -> str:
+    if post_number is None:
+        return f"{origin}/discussions/{topic_id}"
+    return f"{origin}/discussions/{topic_id}#post-{post_number}"

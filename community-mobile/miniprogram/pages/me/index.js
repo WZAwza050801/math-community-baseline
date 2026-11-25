@@ -1,0 +1,190 @@
+const { appealBody, closureBody, logoutSession, publicUserView } = require("../../utils/client");
+const { loadSession, saveSession, request } = require("../../utils/net");
+
+Page({
+  data: {
+    signedIn: false,
+    handle: "",
+    emailVerified: false,
+    topics: [],
+    entries: [],
+    notifications: [],
+    trust: "",
+    netPoints: "",
+    nickname: "",
+    bio: "",
+    researchAreas: "",
+    campusBadgeVisible: false,
+    campusEligible: false,
+    decisionId: "",
+    reason: "",
+    blockHandle: "",
+    closureEmail: "",
+    closurePassword: "",
+    confirmation: "",
+    message: "",
+    publicView: ""
+  },
+  onShow() {
+    this.refresh();
+  },
+  async refresh() {
+    const session = loadSession();
+    if (!session.user) {
+      this.setData({ signedIn: false, topics: [], entries: [], message: "" });
+      return;
+    }
+    const posts = await request("/api/v1/me/posts");
+    const reputation = await request("/api/v1/me/reputation");
+    const notifications = await request("/api/v1/me/notifications");
+    const me = await request("/api/v1/me");
+    const profile = await request(`/api/v1/users/${session.user.handle}`);
+    const visible = profile.ok ? publicUserView(profile.body) : null;
+    const self = me.ok ? me.body : {};
+    this.setData({
+      signedIn: true,
+      handle: session.user.handle,
+      emailVerified: Boolean(session.user.emailVerified),
+      topics: posts.ok ? posts.body.topics : [],
+      entries: reputation.ok ? reputation.body.entries || [] : [],
+      notifications: notifications.ok ? notifications.body.items || [] : [],
+      trust: reputation.ok ? reputation.body.publicTrustLevel : "",
+      netPoints: reputation.ok ? String(reputation.body.netPoints) : "",
+      nickname: self.nickname || (visible ? visible.nickname : ""),
+      bio: self.bio || "",
+      researchAreas: (self.researchAreas || []).join("、"),
+      campusBadgeVisible: Boolean(self.campusBadgeVisible),
+      campusEligible: Boolean(self.campusEligible),
+      publicView: visible ? `${visible.nickname} · ${visible.publicTrustLevel}` : "",
+      message: posts.ok ? "" : ((posts.error && posts.error.message) || "账号信息暂时不能读取。")
+    });
+  },
+  login() {
+    wx.navigateTo({ url: "/pages/auth/index" });
+  },
+  async logout() {
+    const session = loadSession();
+    await request("/api/v1/auth/logout", { method: "POST" });
+    saveSession(logoutSession(session));
+    this.setData({ signedIn: false, message: "已退出这一台设备，社区账号还在。" });
+  },
+  editBlock(event) {
+    this.setData({ blockHandle: event.detail.value });
+  },
+  editClosureEmail(event) {
+    this.setData({ closureEmail: event.detail.value });
+  },
+  editClosurePassword(event) {
+    this.setData({ closurePassword: event.detail.value });
+  },
+  editConfirmation(event) {
+    this.setData({ confirmation: event.detail.value });
+  },
+  async blockUser() {
+    const handle = this.data.blockHandle.trim();
+    const result = await request(`/api/v1/me/blocks/${handle}`, { method: "PUT" });
+    this.setData({
+      message: result.ok ? `已屏蔽 ${handle}。个人流不再显示这个人的主题。` : ((result.error && result.error.message) || "没有屏蔽。")
+    });
+  },
+  async unblockUser() {
+    const handle = this.data.blockHandle.trim();
+    const result = await request(`/api/v1/me/blocks/${handle}`, { method: "DELETE" });
+    this.setData({
+      message: result.ok ? `已解除屏蔽 ${handle}。` : ((result.error && result.error.message) || "没有解除。")
+    });
+  },
+  async closeAccount() {
+    const session = loadSession();
+    const result = await request("/api/v1/account/closure", {
+      method: "POST",
+      json: closureBody({
+        email: this.data.closureEmail.trim(),
+        password: this.data.closurePassword,
+        confirmation: this.data.confirmation.trim(),
+        intentId: `mp-close-${session.user ? session.user.forumUserId : "guest"}`
+      })
+    });
+    if (!result.ok) {
+      this.setData({ message: (result.error && result.error.message) || "没有注销。" });
+      return;
+    }
+    saveSession(logoutSession(session));
+    this.setData({
+      signedIn: false,
+      message: `注销回执 ${result.body.closureId}。网页、小程序和 App 的登录都已失效。`
+    });
+  },
+  compose() {
+    wx.navigateTo({ url: "/pages/composer/index?mode=proof&communityId=number-theory&problemUid=Q-A" });
+  },
+  submitNews() {
+    wx.navigateTo({ url: "/pages/news/submit/index" });
+  },
+  revise(event) {
+    const topic = event.currentTarget.dataset;
+    wx.navigateTo({
+      url: `/pages/composer/index?mode=revise&topicId=${topic.id}&expectedVersion=${topic.version}`
+    });
+  },
+  editNickname(event) {
+    this.setData({ nickname: event.detail.value });
+  },
+  editBio(event) {
+    this.setData({ bio: event.detail.value });
+  },
+  editAreas(event) {
+    this.setData({ researchAreas: event.detail.value });
+  },
+  toggleBadge(event) {
+    this.setData({ campusBadgeVisible: Boolean(event.detail.value.length) });
+  },
+  async saveProfile() {
+    const areas = this.data.researchAreas.split(/[、,，]/).map((item) => item.trim()).filter(Boolean);
+    const result = await request("/api/v1/me", {
+      method: "PUT",
+      json: {
+        nickname: this.data.nickname.trim(),
+        bio: this.data.bio,
+        researchAreas: areas,
+        campusBadgeVisible: this.data.campusBadgeVisible
+      }
+    });
+    this.setData({
+      message: result.ok ? "公开资料已更新。" : ((result.error && result.error.message) || "资料没有保存。")
+    });
+    if (result.ok) this.refresh();
+  },
+  async openNotice(event) {
+    const id = event.currentTarget.dataset.id;
+    const topicId = event.currentTarget.dataset.topic;
+    const postNumber = event.currentTarget.dataset.post;
+    await request(`/api/v1/me/notifications/${id}/read`, { method: "POST" });
+    if (topicId && postNumber) {
+      wx.navigateTo({ url: `/pages/discussion/detail?topicId=${topicId}&postNumber=${postNumber}` });
+      return;
+    }
+    this.refresh();
+  },
+  editReason(event) {
+    this.setData({ reason: event.detail.value });
+  },
+  editDecision(event) {
+    this.setData({ decisionId: event.detail.value });
+  },
+  useDecision(event) {
+    this.setData({ decisionId: event.currentTarget.dataset.id });
+  },
+  async appeal() {
+    const result = await request("/api/v1/me/appeals", {
+      method: "POST",
+      json: appealBody({ decisionId: this.data.decisionId, reason: this.data.reason })
+    });
+    this.setData({
+      message: result.ok
+        ? `申诉 ${result.body.appealId} 已交给另一位站务。`
+        : ((result.error && result.error.message) || "申诉没有提交。")
+    });
+    if (result.ok) this.refresh();
+  }
+});

@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}{{ item.topic.title }} · 数学社区{% endblock %}
+{% block body %}
+<div class="wrap reading">
+  <p class="crumb">
+    <a href="/">首页</a> /
+    <a href="/communities/{{ item.topic.communitySlug }}">{{ item.topic.communityName }}</a>
+    / {{ item.topic.title }}
+  </p>
+  <header class="thread-head">
+    <h1>{{ item.topic.title }}</h1>
+    <p><a class="board" href="/communities/{{ item.topic.communitySlug }}">{{ item.topic.communityName }}</a></p>
+    {% for uid in item.problemUids %}
+    <p><a href="/problems/{{ uid }}">相关问题 {{ uid }}</a></p>
+    {% endfor %}
+  </header>
+  {% if item.targetState == "withdrawn" %}
+  <p class="state withdrawn">第 {{ item.targetPostNumber }} 楼已经撤下。主题其余公开楼层仍可阅读。</p>
+  {% elif item.targetState == "missing" %}
+  <p class="state error">没有第 {{ item.targetPostNumber }} 楼。</p>
+  {% endif %}
+  {% for post in item.posts %}
+  <section class="floor" id="post-{{ post.postNumber }}">
+    <div class="floor-author">{{ post.author.nickname }}</div>
+    <div class="floor-body">
+      <h2>第 {{ post.postNumber }} 楼</h2>
+      {{ post.html | safe }}
+      <p class="floor-actions">
+        <a href="/discussions/{{ item.topic.id }}#post-{{ post.postNumber }}">这一楼的链接</a>
+        <a href="/discussions/{{ item.topic.id }}/reply?postNumber={{ post.postNumber }}">引用此楼</a>
+        <span>赞同 {{ post.likeCount }}</span>
+      </p>
+      {% if viewer %}
+      <form method="post" action="/discussions/{{ item.topic.id }}/posts/{{ post.postNumber }}/like">
+        <input type="hidden" name="desired" value="1">
+        <button type="submit">赞同这一楼</button>
+      </form>
+      <form class="stack" method="post" action="/discussions/{{ item.topic.id }}/report">
+        <input type="hidden" name="intentId" value="{{ post.reportIntent }}">
+        <input type="hidden" name="postNumber" value="{{ post.postNumber }}">
+        <label>举报这一楼
+          <select name="ruleCode">
+            <option value="abuse">辱骂或人身攻击</option>
+            <option value="spam">刷屏</option>
+            <option value="unverified-batch">成批未经核查的内容</option>
+          </select>
+        </label>
+        <label>说明 <input name="note" required></label>
+        <button type="submit">提交举报</button>
+      </form>
+      <form method="post" action="/account/blocks">
+        <input type="hidden" name="handle" value="{{ post.author.handle }}">
+        <input type="hidden" name="next" value="/discussions/{{ item.topic.id }}#post-{{ post.postNumber }}">
+        <button type="submit">屏蔽 {{ post.author.nickname }}</button>
+      </form>
+      {% else %}
+      <p><a href="/login?next=/discussions/{{ item.topic.id }}">登录后可以举报或屏蔽</a></p>
+      {% endif %}
+    </div>
+    <div class="floor-no">{{ post.postNumber }}</div>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

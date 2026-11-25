@@ -1,0 +1,365 @@
+const assert = require("node:assert/strict");
+const { execFileSync, spawn } = require("node:child_process");
+const fs = require("node:fs");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+const {
+  appealBody,
+  closureBody,
+  callApi,
+  createSession,
+  loginSession,
+  proofBody,
+  publicUserView,
+  questionBody,
+  reportBody,
+  newsSubmissionBody
+} = require("../utils/client");
+const demo = require("../fixtures/demo.json");
+
+const webRoot = path.resolve(__dirname, "../../../community-web");
+const dbPath = path.join(os.tmpdir(), `community-l9-${process.pid}.sqlite`);
+const password = "fixture-password";
+let child;
+let origin;
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function login(email, secret = password) {
+  const result = await callApi(fetch, origin, {
+    method: "POST",
+    path: "/api/v1/auth/login",
+    json: { email, password: secret }
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  return loginSession(createSession(), result.body);
+}
+
+function as(session, pathName, options = {}) {
+  return callApi(fetch, origin, { ...options, path: pathName, token: session.token });
+}
+
+test.before(async () => {
+  const port = await freePort();
+  origin = `http://127.0.0.1:${port}`;
+  child = spawn(
+    "uv",
+    ["run", "uvicorn", "site_app.main:app", "--host", "127.0.0.1", "--port", String(port)],
+    {
+      cwd: webRoot,
+      env: {
+        ...process.env,
+        SITE_ENV: "test",
+        DEMO_FIXTURES: "1",
+        COMMUNITY_DB: dbPath,
+        SESSION_SECRET: "isolation-secret-l9-session",
+        PUBLIC_ORIGIN: origin
+      }
+    }
+  );
+  let logged = "";
+  child.stderr.on("data", (chunk) => {
+    logged += chunk.toString();
+  });
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const health = await callApi(fetch, origin, { path: "/health/live" });
+    if (health.ok) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(logged || "隔离站点没有启动");
+});
+
+test.after(() => {
+  if (child && child.pid) {
+    try {
+      execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } catch (error) {
+      // 进程已经退出时 taskkill 会失败。
+    }
+  }
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      fs.rmSync(dbPath, { force: true });
+      fs.rmSync(`${dbPath}-wal`, { force: true });
+      fs.rmSync(`${dbPath}-shm`, { force: true });
+      return;
+    } catch (error) {
+      const until = Date.now() + 100;
+      while (Date.now() < until) {
+        // 等数据库句柄释放。
+      }
+    }
+  }
+});
+
+test("same account, problem and floor across the shared client", async () => {
+  const home = await callApi(fetch, origin, { path: "/api/v1/home" });
+  assert.deepEqual(home.body.topTopics.map((item) => item.id), demo.topTopicIds);
+  const floor = await callApi(fetch, origin, { path: "/api/v1/discussions/102?postNumber=3" });
+  assert.equal(floor.body.targetPostNumber, 3);
+  assert.equal(floor.body.targetState, "visible");
+  const third = floor.body.posts.find((post) => post.postNumber === 3);
+  assert.equal(third.sourceMarkdown.includes("仍需紧性假设"), true);
+  assert.equal(third.sourceMarkdown.includes("pmatrix"), true);
+  const problem = await callApi(fetch, origin, { path: "/api/v1/problems/Q-A" });
+  assert.equal(problem.body.problemUid, "Q-A");
+  assert.equal(problem.body.overallStatus, "pending_verification");
+  const search = await callApi(fetch, origin, { path: "/api/v1/search?q=" + encodeURIComponent("数论") });
+  assert.equal(search.body.items[0].id, "Q-A");
+  const missing = await callApi(fetch, origin, { path: "/api/v1/discussions/999999" });
+  assert.equal(missing.ok, false);
+  const empty = await callApi(fetch, origin, { path: "/api/v1/communities/empty-seminar" });
+  assert.equal(empty.body.items.length, 0);
+
+  const registered = await callApi(fetch, origin, {
+    method: "POST",
+    path: "/api/v1/auth/register",
+    json: {
+      email: "new.phone@campus.example",
+      handle: "new-phone",
+      nickname: "手机新生",
+      password: "mailbox-pass"
+    }
+  });
+  assert.equal(registered.body.emailVerified, false);
+  const mailbox = await callApi(fetch, origin, { path: "/api/v1/demo/mailbox" });
+  const token = mailbox.body.items.find((item) => item.email === "new.phone@campus.example" && !item.consumed).token;
+  assert.equal((await callApi(fetch, origin, { method: "POST", path: "/api/v1/auth/verify", json: { token } })).ok, true);
+
+  const phone = await login("new.phone@campus.example", "mailbox-pass");
+  const phoneAgain = await login("new.phone@campus.example", "mailbox-pass");
+  assert.equal(phone.user.forumUserId, phoneAgain.user.forumUserId);
+  assert.equal(phone.user.emailVerified, true);
+
+  const unverified = await login("wei.wei@campus.example");
+  const denied = await as(unverified, "/api/v1/discussions", {
+    method: "POST",
+    json: proofBody({
+      communityId: "number-theory",
+      title: "未验证不能发",
+      sourceMarkdown: "正文",
+      intentId: "phone-unverified"
+    })
+  });
+  assert.equal(denied.status, 403);
+
+  const authorWeb = await login("lin.an@campus.example");
+  const authorApp = await login("lin.an@campus.example");
+  assert.equal(authorWeb.user.forumUserId, "user-a");
+  assert.equal(authorApp.user.forumUserId, authorWeb.user.forumUserId);
+  const proof = proofBody({
+    communityId: "number-theory",
+    title: "我公开讲解的证明",
+    sourceMarkdown: "紧性假设用于取极限。关联 Q-A。",
+    problemUid: "Q-A",
+    intentId: "cross-proof-01"
+  });
+  const first = await as(authorWeb, "/api/v1/discussions", { method: "POST", json: proof });
+  const retry = await as(authorApp, "/api/v1/discussions", { method: "POST", json: proof });
+  assert.equal(first.body.state, "pending");
+  assert.equal(retry.body.topicId, first.body.topicId);
+  assert.equal((await callApi(fetch, origin, { path: `/api/v1/discussions/${first.body.topicId}` })).status, 404);
+
+  const staffOne = await login("s1@campus.example");
+  const returned = await as(staffOne, `/api/v1/staff/topics/${first.body.topicId}/decision`, {
+    method: "POST",
+    json: { action: "return", reason: "请写明紧性用在哪一步。", expectedVersion: 1, intentId: "cross-return-01" }
+  });
+  assert.equal(returned.body.state, "needs_revision");
+  const mine = await as(authorApp, "/api/v1/me/posts");
+  assert.equal(mine.body.topics.some((item) => item.reviewReason === "请写明紧性用在哪一步。"), true);
+  const revised = await as(authorApp, `/api/v1/discussions/${first.body.topicId}/revisions`, {
+    method: "POST",
+    json: { sourceMarkdown: "修订后的证明：紧性假设用于取极限。", expectedVersion: 2, intentId: "cross-revise-01" }
+  });
+  const staffTwo = await login("s2@campus.example");
+  const approved = await as(staffTwo, `/api/v1/staff/topics/${first.body.topicId}/decision`, {
+    method: "POST",
+    json: { action: "approve", reason: "可以公开讨论", expectedVersion: revised.body.version, intentId: "cross-approve-01" }
+  });
+  assert.equal(approved.body.state, "published");
+  const published = await callApi(fetch, origin, { path: `/api/v1/discussions/${first.body.topicId}` });
+  assert.equal(published.body.posts[0].sourceMarkdown.includes("紧性假设用于取极限"), true);
+  assert.equal(published.body.problemUids.includes("Q-A"), true);
+
+  const questioner = await login("qiao.bei@outside.example");
+  const asked = await as(questioner, "/api/v1/discussions/102/replies", {
+    method: "POST",
+    json: questionBody({
+      topicId: 102,
+      postNumber: 3,
+      excerpt: "仍需紧性假设",
+      sourceMarkdown: "这一步是否还需要紧性假设？",
+      intentId: "cross-question-01"
+    })
+  });
+  assert.equal(asked.body.state, "published");
+  const liked = await as(questioner, "/api/v1/discussions/102/posts/3/like", {
+    method: "POST",
+    json: { desired: true }
+  });
+  assert.equal(liked.body.liked, true);
+  assert.equal(liked.body.likeCount, 1);
+  const questioned = await callApi(fetch, origin, { path: "/api/v1/discussions/102?postNumber=3" });
+  const reply = questioned.body.posts.find((post) => post.postNumber === asked.body.postNumber);
+  assert.equal(reply.quoteRef.postNumber, 3);
+  assert.equal(questioned.body.targetPostNumber, 3);
+  const likedFloor = questioned.body.posts.find((post) => post.postNumber === 3);
+  assert.equal(likedFloor.likeCount, 1);
+  const inbox = await as(authorWeb, "/api/v1/me/notifications");
+  const notice = inbox.body.items.find((item) => String(item.body).includes("引用"));
+  assert.equal(Boolean(notice), true);
+  assert.equal(notice.read, false);
+  assert.equal(notice.postNumber, asked.body.postNumber);
+  const marked = await as(authorWeb, `/api/v1/me/notifications/${notice.id}/read`, { method: "POST" });
+  assert.equal(marked.body.read, true);
+  const profile = await as(authorApp, "/api/v1/me", {
+    method: "PUT",
+    json: {
+      nickname: "林安跨端名",
+      bio: "小程序与网页共用资料。",
+      researchAreas: ["数论"],
+      campusBadgeVisible: true
+    }
+  });
+  assert.equal(profile.body.campusBadge, true);
+  const authorPublic = publicUserView((await callApi(fetch, origin, { path: "/api/v1/users/lin-an" })).body);
+  assert.equal(authorPublic.nickname, "林安跨端名");
+  assert.equal(authorPublic.campusBadge, true);
+
+  const report = await as(authorWeb, "/api/v1/reports", {
+    method: "POST",
+    json: reportBody({
+      topicId: 102,
+      postNumber: 2,
+      ruleCode: "abuse",
+      note: "这是行为问题，不是数学质疑。",
+      intentId: "cross-report-01"
+    })
+  });
+  assert.equal(report.body.pointsChanged, false);
+  const before = await as(questioner, "/api/v1/me/reputation");
+  assert.equal(before.body.netPoints, 10);
+  const decision = await as(staffOne, "/api/v1/staff/decisions", {
+    method: "POST",
+    json: {
+      reportId: report.body.reportId,
+      action: "uphold",
+      pointsDelta: -3,
+      reason: "隔离扣分理由-仅本人",
+      expectedVersion: 1,
+      restrictionKind: "posting",
+      intentId: "cross-decide-01"
+    }
+  });
+  assert.equal((await as(questioner, "/api/v1/me/reputation")).body.netPoints, 7);
+  const publicProfile = publicUserView((await callApi(fetch, origin, { path: "/api/v1/users/qiao-bei" })).body);
+  assert.equal(JSON.stringify(publicProfile).includes("隔离扣分理由-仅本人"), false);
+  const outsider = await as(authorWeb, "/api/v1/staff/users/qiao-bei/reputation");
+  assert.equal(outsider.status, 403);
+  const appeal = await as(questioner, "/api/v1/me/appeals", {
+    method: "POST",
+    json: appealBody({ decisionId: decision.body.decisionId, reason: "请另一位站务复核。" })
+  });
+  const duplicate = await as(questioner, "/api/v1/me/appeals", {
+    method: "POST",
+    json: appealBody({ decisionId: decision.body.decisionId, reason: "再写一次也不新开。" })
+  });
+  assert.equal(duplicate.body.appealId, appeal.body.appealId);
+  const blocked = await as(staffOne, `/api/v1/staff/appeals/${appeal.body.appealId}/decisions`, {
+    method: "POST",
+    json: { outcome: "reverse", reason: "原处理人不能复核", expectedVersion: 1, intentId: "cross-bad-appeal" }
+  });
+  assert.equal(blocked.status, 403);
+  const reversed = await as(staffTwo, `/api/v1/staff/appeals/${appeal.body.appealId}/decisions`, {
+    method: "POST",
+    json: { outcome: "reverse", reason: "撤销这一笔。", expectedVersion: 1, intentId: "cross-reverse-01" }
+  });
+  assert.equal(reversed.ok, true);
+  assert.equal((await as(questioner, "/api/v1/me/reputation")).body.netPoints, 10);
+  assert.equal((await callApi(fetch, origin, { path: "/api/v1/problems/Q-A" })).body.overallStatus, "pending_verification");
+  const lead = newsSubmissionBody({
+    title: "跨端投稿",
+    summary: "同一稿件编号",
+    body: "正文",
+    sourceName: "会员",
+    sourceUrl: "https://example.test/cross-lead",
+    intentId: "cross-news-01"
+  });
+  const submitted = await as(authorWeb, "/api/v1/news/submissions", { method: "POST", json: lead });
+  const submittedAgain = await as(authorApp, "/api/v1/news/submissions", {
+    method: "POST",
+    json: { ...lead, intentId: "cross-news-02", title: "重复标题" }
+  });
+  assert.equal(submitted.status, 200, JSON.stringify(submitted.body));
+  assert.equal(submitted.body.state, "draft");
+  assert.equal(submittedAgain.body.newsId, submitted.body.newsId);
+  const homeAfter = await callApi(fetch, origin, { path: "/api/v1/home" });
+  assert.equal(JSON.stringify(homeAfter.body.news).includes("跨端投稿"), false);
+  const editor = await login("e@campus.example");
+  const queue = await as(editor, "/api/v1/staff/news");
+  assert.equal(queue.body.items.some((item) => item.id === submitted.body.newsId && item.origin === "member"), true);
+
+  const beforeFeed = await as(questioner, "/api/v1/me/feed");
+  assert.equal(beforeFeed.body.items.some((item) => item.id === 102), true);
+  const blockedAuthor = await as(questioner, "/api/v1/me/blocks/lin-an", { method: "PUT" });
+  assert.equal(blockedAuthor.body.blocked, true);
+  const hiddenFeed = await as(questioner, "/api/v1/me/feed");
+  assert.equal(hiddenFeed.body.items.some((item) => item.id === 102), false);
+  assert.equal((await callApi(fetch, origin, { path: "/api/v1/discussions/102" })).status, 200);
+  const unblocked = await as(questioner, "/api/v1/me/blocks/lin-an", { method: "DELETE" });
+  assert.equal(unblocked.body.blocked, false);
+  assert.equal((await as(questioner, "/api/v1/me/feed")).body.items.some((item) => item.id === 102), true);
+
+  const email = "mp.close@outside.example";
+  const secret = "mailbox-pass";
+  const created = await callApi(fetch, origin, {
+    method: "POST",
+    path: "/api/v1/auth/register",
+    json: { email, handle: "mp-close", nickname: "小程序注销", password: secret }
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const deviceA = await login(email, secret);
+  const deviceB = await login(email, secret);
+  assert.equal((await as(deviceA, "/api/v1/auth/logout", { method: "POST" })).body.accountClosed, false);
+  assert.equal((await as(deviceA, "/api/v1/me")).status, 401);
+  assert.equal((await as(deviceB, "/api/v1/me")).status, 200);
+  const closed = await as(deviceB, "/api/v1/account/closure", {
+    method: "POST",
+    json: closureBody({
+      email,
+      password: secret,
+      confirmation: "注销社区账号",
+      intentId: "mp-close-01"
+    })
+  });
+  assert.equal(closed.status, 200, JSON.stringify(closed.body));
+  assert.equal(closed.body.duplicate, false);
+  assert.equal(closed.body.wechatUnbindOnly, false);
+  const again = await callApi(fetch, origin, {
+    method: "POST",
+    path: "/api/v1/account/closure",
+    json: closureBody({
+      email,
+      password: secret,
+      confirmation: "注销社区账号",
+      intentId: "mp-close-02"
+    })
+  });
+  assert.equal(again.body.closureId, closed.body.closureId);
+  assert.equal(again.body.duplicate, true);
+  assert.equal((await as(deviceA, "/api/v1/me")).status, 401);
+  assert.equal((await as(deviceB, "/api/v1/me")).status, 401);
+  assert.equal((await as(authorWeb, "/api/v1/me")).status, 200);
+});

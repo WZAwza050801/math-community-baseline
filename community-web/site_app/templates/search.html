@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}搜索 · 数学社区{% endblock %}
+{% block body %}
+<div class="reading">
+  <h1>搜索</h1>
+  {% if message %}
+  <p class="state error" id="search-error">{{ message }}</p>
+  {% endif %}
+  {% if result %}
+    {% if not result["items"] %}
+    <p class="state empty">没有找到与「{{ result.query }}」对应的公开内容。</p>
+    {% else %}
+    <ul>
+      {% for item in result["items"] %}
+      <li><a href="{{ item.publicUrl }}">{{ item.title }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  {% elif not message %}
+  <p>可以搜问题编号、新闻或讨论标题。</p>
+  {% endif %}
+</div>
+{% endblock %}

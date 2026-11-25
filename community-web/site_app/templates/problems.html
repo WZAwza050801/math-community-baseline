@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}开放问题 · 数学社区{% endblock %}
+{% block body %}
+<div class="reading">
+  <p class="crumb"><a href="/">首页</a></p>
+  <h1>开放问题</h1>
+  <ul>
+    {% for item in listing["items"] %}
+    <li><a href="/problems/{{ item.problemUid }}">{{ item.problemUid }} {{ item.title }}</a></li>
+    {% else %}
+    <li class="state empty">没有公开问题。</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endblock %}

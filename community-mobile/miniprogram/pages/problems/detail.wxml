@@ -1,0 +1,12 @@
+<view class="wrap">
+  <view wx:if="{{!item}}" class="state">{{message || '没有这个公开问题。'}}</view>
+  <block wx:else>
+    <view class="title">{{item.problemUid}} {{item.title}}</view>
+    <view>{{item.overallStatusLabel}}</view>
+    <view>{{item.statement}}</view>
+    <view wx:if="{{item.assumptions}}">假设：{{item.assumptions}}</view>
+    <view wx:if="{{sourceId}}" class="row" bindtap="openSource">查看来源</view>
+    <view wx:if="{{floorTopic}}" class="row" bindtap="openFloor">返回第 {{floorPost}} 楼</view>
+    <view wx:for="{{item.events}}" wx:key="id" class="meta">{{item.occurredOn}} {{item.statementRef}}</view>
+  </block>
+</view>

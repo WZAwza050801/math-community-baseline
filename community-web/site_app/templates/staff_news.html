@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}新闻编辑 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <h1>新闻编辑</h1>
+  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
+  <p>手工稿、会员投稿和来源线索都先进入草稿。没有来源不能发布。自动线索不会直接公开。</p>
+  <form class="stack" method="post" action="/staff/news">
+    <input type="hidden" name="intentId" value="{{ intent }}">
+    <label>标题 <input name="title" required></label>
+    <label>摘要 <input name="summary" required></label>
+    <label>正文 <textarea name="body" required></textarea></label>
+    <label>来源名称 <input name="sourceName"></label>
+    <label>来源地址 <input name="sourceUrl"></label>
+    <label>问题编号 <input name="problemUid" placeholder="Q-A"></label>
+    <label>讨论编号 <input name="topicId" inputmode="numeric"></label>
+    <label>楼层 <input name="postNumber" inputmode="numeric"></label>
+    <button type="submit">保存草稿</button>
+  </form>
+  <h2>草稿</h2>
+  {% for item in drafts %}
+  <section>
+    <h3>{{ item.title }}</h3>
+    <p>{{ item.state }}，版本 {{ item.version }}</p>
+    <form method="post" action="/staff/news/{{ item.id }}/publish">
+      <input type="hidden" name="expectedVersion" value="{{ item.version }}">
+      <button type="submit">发布</button>
+    </form>
+  </section>
+  {% else %}
+  <p class="empty">没有草稿。</p>
+  {% endfor %}
+</article>
+{% endblock %}

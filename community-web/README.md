@@ -1,0 +1,58 @@
+# 数学社区网站
+
+本地演示用合成数据。身份、审核和风评写在本机 SQLite，还没有接到 Discourse。
+
+## 启动
+
+网站使用 Python 3.12 和 `uv.lock`。Windows 在工作区根目录执行 `. .\enter-community-env.ps1` 可选择共享 Flutter 与 Node 工具；Python 由 `uv` 选择。Mac 使用本机的 uv 与 Python 3.12。
+
+```shell
+uv sync --locked --python 3.12
+uv run python -m site_app.export_contract
+uv run uvicorn site_app.main:app --host 127.0.0.1 --port 8000
+```
+
+浏览器打开 <http://127.0.0.1:8000>。健康检查是 `/health/live`。
+
+测试：
+
+```shell
+uv run --locked pytest -q
+```
+
+网站测试的 W07 用例读取同级目录 `open_problem_db/public_export/sample_public_export_v0.jsonl`。独立检出或打包网站时需同时提供该公开试样，或先调整该测试的输入管理。
+
+公开档案批次（W08）：
+
+```shell
+uv run python -m site_app.archive.importer dry-run path\to\batch.json
+uv run python -m site_app.archive.importer apply path\to\batch.json
+uv run python -m site_app.archive.importer rollback batch-a
+```
+
+生产环境必须 `SITE_ENV=production`、`DEMO_FIXTURES=0`，并提供至少 24 位的 `SESSION_SECRET`。否则进程拒绝启动。
+
+## 演示账号
+
+口令都是 `fixture-password`。
+
+| 邮箱 | 用途 |
+| --- | --- |
+| lin.an@campus.example | 已验证，可发证明 |
+| qiao.bei@outside.example | 已验证校外用户 |
+| wei.wei@campus.example | 未验证，不能发帖 |
+| s1@campus.example / s2@campus.example | 两位站务，申诉必须换人 |
+| e@campus.example | 新闻编辑 |
+| r@campus.example | 档案编辑，含总体核验 |
+
+新注册只接受 `@campus.example` 和 `@outside.example`。验证码写在 `GET /api/v1/demo/mailbox`，这个地址在生产环境不存在。
+
+## 第一条阅读路径
+
+首页新闻「学院简讯：数论讨论进入第三楼」→ 讨论 102 第 3 楼 → 问题 Q-A → 来源 source-01 → 返回第 3 楼。
+
+十大热帖的统计时点固定为 `2026-11-24T08:00:00Z`，顺序是 102、101、103、104、105、106、107、108、109、110。晚于这个时点的新活动会按该时点记入，避免把验收榜单整份推出窗口。
+
+## 还没接上的部分
+
+Discourse、真实邮件、微信 AppID、Mac / Xcode、真机验收和商店发布都还没有。本机 Flutter 在 `D:\flutter`，Android SDK 已可用，debug APK 见 `community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`。详见 `community-mobile/app/README.md` 和 `docs/worklog/STATUS.md`。

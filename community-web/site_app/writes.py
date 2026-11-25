@@ -1,0 +1,2049 @@
+"""账号、发帖、审核、举报和档案编辑。真实论坛未接入时，这些写入只存在于本地演示库。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from site_app.db import hash_password, reindex
+from site_app.errors import ApiError
+from site_app.read_api import derived_overall, problem_detail, problem_list
+
+_pages = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
+STATE_LABELS = {
+    "pending": "待审",
+    "needs_revision": "退回",
+    "published": "已公开",
+    "draft": "草稿",
+    "withdrawn": "已撤下",
+}
+
+HANDLE = re.compile(r"^[a-z0-9-]{3,32}$")
+INTENT = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
+ALLOWED_DOMAINS = ("@campus.example", "@outside.example")
+SUPPORT_EMAIL = "support@campus.example"
+CLOSURE_CONFIRMATION = "注销社区账号"
+CLOSURE_EFFECT = (
+    "这将注销整个社区账号。网页、小程序和 App 上的登录会一起失效。"
+    "已公开的帖子和楼层仍保留在原作者名下。"
+    "这不是只退出这一台设备，也不是只解除微信绑定。"
+    f"演示环境不会向外发送邮件。支持联系 {SUPPORT_EMAIL}。"
+)
+
+
+def install(app: FastAPI) -> None:
+    @app.post("/api/v1/auth/register")
+    async def register(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            return _run(conn, lambda: _register(conn, payload))
+
+    @app.post("/api/v1/auth/verify")
+    async def verify(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            return _run(conn, lambda: _verify(conn, payload))
+
+    @app.post("/api/v1/auth/login")
+    async def login(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            result = _run(conn, lambda: _login(conn, payload))
+        response = JSONResponse(result)
+        response.set_cookie("session", result["token"], httponly=True, samesite="lax", path="/")
+        return response
+
+    @app.post("/api/v1/auth/logout")
+    def logout(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user:
+                conn.execute("DELETE FROM sessions WHERE token = ?", (user["token"],))
+        response = JSONResponse({"ok": True, "accountClosed": False})
+        response.delete_cookie("session", path="/")
+        return response
+
+    @app.post("/api/v1/account/closure")
+    async def close_account(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            actor = _optional_user(conn, request)
+            body = _run(conn, lambda: _close_account(conn, payload, actor))
+        response = JSONResponse(body)
+        response.delete_cookie("session", path="/")
+        return response
+
+    @app.get("/api/v1/account/closures/{closure_id}")
+    def closure_receipt(closure_id: str, request: Request):
+        with _db(request) as conn:
+            row = conn.execute("SELECT * FROM account_closures WHERE id = ?", (closure_id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "没有这张注销回执。")
+        return _closure_body(row)
+
+    @app.get("/api/v1/me/blocks")
+    def my_blocks(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            rows = conn.execute(
+                """
+                SELECT u.handle, u.nickname FROM blocks b
+                JOIN users u ON u.forum_user_id = b.blocked_id
+                WHERE b.blocker_id = ?
+                ORDER BY u.handle
+                """,
+                (user["forum_user_id"],),
+            ).fetchall()
+        return {"items": [{"handle": row["handle"], "nickname": row["nickname"]} for row in rows]}
+
+    @app.get("/api/v1/demo/mailbox")
+    def mailbox(request: Request):
+        if not request.app.state.settings.demo_fixtures:
+            raise ApiError(404, "not_found", "没有这个地址。")
+        with _db(request) as conn:
+            rows = conn.execute(
+                """
+                SELECT u.email, t.purpose, t.token, t.consumed
+                FROM email_tokens t JOIN users u ON u.forum_user_id = t.forum_user_id
+                ORDER BY t.token
+                """
+            ).fetchall()
+        return {"items": [dict(row) for row in rows]}
+
+    @app.get("/api/v1/me")
+    def me(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _public_self(user)
+
+    @app.get("/api/v1/me/posts")
+    def my_posts(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _my_posts(conn, user)
+
+    @app.get("/api/v1/me/reputation")
+    def my_reputation(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            body = _reputation(conn, user, include_private=True)
+        return JSONResponse(body, headers={"Cache-Control": "private, no-store"})
+
+    @app.get("/api/v1/me/notifications")
+    def my_notifications(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            rows = conn.execute(
+                "SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at, id",
+                (user["forum_user_id"],),
+            ).fetchall()
+        return JSONResponse(
+            {"items": [_notification(row) for row in rows]},
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+    @app.post("/api/v1/me/notifications/{notification_id}/read")
+    def read_notification(notification_id: str, request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _run(conn, lambda: _mark_read(conn, user, notification_id))
+
+    @app.put("/api/v1/me")
+    async def update_me(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _run(conn, lambda: _update_profile(conn, user, payload))
+
+    @app.get("/api/v1/users/{handle}")
+    def public_user(handle: str, request: Request):
+        with _db(request) as conn:
+            return _public_profile(conn, handle)
+
+    @app.post("/api/v1/discussions")
+    async def create_discussion(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _run(conn, lambda: _create_topic(conn, user, payload))
+
+    @app.post("/api/v1/discussions/{topic_id}/replies")
+    async def reply(topic_id: int, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _run(conn, lambda: _reply(conn, user, topic_id, payload))
+
+    @app.post("/api/v1/discussions/{topic_id}/revisions")
+    async def revise(topic_id: int, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _run(conn, lambda: _revise(conn, user, topic_id, payload))
+
+    @app.post("/api/v1/discussions/{topic_id}/posts/{post_number}/like")
+    async def like(topic_id: int, post_number: int, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _run(conn, lambda: _like(conn, user, topic_id, post_number, payload))
+
+    @app.get("/api/v1/staff/topics")
+    def staff_topics(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "staff")
+            rows = conn.execute(
+                """
+                SELECT id, title, state, version, author_id, review_reason
+                FROM topics WHERE state IN ('pending', 'needs_revision')
+                ORDER BY id
+                """
+            ).fetchall()
+        return {"items": [dict(row) for row in rows]}
+
+    @app.post("/api/v1/staff/topics/{topic_id}/decision")
+    async def review_topic(topic_id: int, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "staff")
+            return _run(conn, lambda: _review_topic(conn, user, topic_id, payload))
+
+    @app.post("/api/v1/reports")
+    async def report(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _run(conn, lambda: _report(conn, user, payload))
+
+    @app.post("/api/v1/staff/decisions")
+    async def decide(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "staff")
+            return _run(conn, lambda: _decide(conn, user, payload))
+
+    @app.post("/api/v1/me/appeals")
+    async def appeal(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _run(conn, lambda: _appeal(conn, user, payload))
+
+    @app.post("/api/v1/staff/appeals/{appeal_id}/decisions")
+    async def review_appeal(appeal_id: str, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "staff")
+            return _run(conn, lambda: _review_appeal(conn, user, appeal_id, payload))
+
+    @app.get("/api/v1/staff/users/{handle}/reputation")
+    def staff_reputation(handle: str, request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "staff")
+            subject = _user_by_handle(conn, handle)
+            body = _reputation(conn, subject, include_private=True)
+        return JSONResponse(body, headers={"Cache-Control": "private, no-store"})
+
+    @app.put("/api/v1/me/blocks/{handle}")
+    def block_user(handle: str, request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _run(conn, lambda: _block(conn, user, handle, True))
+
+    @app.delete("/api/v1/me/blocks/{handle}")
+    def unblock_user(handle: str, request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _run(conn, lambda: _block(conn, user, handle, False))
+
+    @app.get("/api/v1/me/feed")
+    def feed(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            rows = conn.execute(
+                """
+                SELECT t.id, t.title FROM topics t
+                WHERE t.state = 'published' AND t.visibility = 'public'
+                  AND t.author_id NOT IN (
+                    SELECT blocked_id FROM blocks WHERE blocker_id = ?
+                  )
+                ORDER BY t.id
+                """,
+                (user["forum_user_id"],),
+            ).fetchall()
+        return {"items": [dict(row) for row in rows]}
+
+    @app.post("/api/v1/news/submissions")
+    async def submit_news(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_verified(user)
+            return _run(conn, lambda: _submit_news(conn, user, payload))
+
+    @app.get("/account/news")
+    def news_submit_page(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user is None:
+                return RedirectResponse("/login?next=/account/news", status_code=303)
+            verified = bool(user["email_verified"])
+        return _html(request, "news_submit.html", {"intent": _new_intent(), "blocked": not verified})
+
+    @app.post("/account/news")
+    async def news_submit_form(request: Request):
+        payload = await _body(request)
+        if not payload.get("intentId"):
+            payload["intentId"] = _new_intent()
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _require_verified(user)
+                saved = _run(conn, lambda: _submit_news(conn, user, payload))
+        except ApiError as exc:
+            return _html(
+                request,
+                "news_submit.html",
+                {
+                    "message": exc.message,
+                    "intent": payload.get("intentId") or _new_intent(),
+                    "blocked": False,
+                    "title": payload.get("title", ""),
+                    "summary": payload.get("summary", ""),
+                    "body": payload.get("body", ""),
+                    "sourceName": payload.get("sourceName", ""),
+                    "sourceUrl": payload.get("sourceUrl", ""),
+                },
+                status=exc.status,
+            )
+        return _html(
+            request,
+            "news_submit.html",
+            {"message": "已进入编辑草稿，还没有公开。", "saved": saved, "intent": _new_intent(), "blocked": False},
+        )
+
+    @app.get("/api/v1/staff/news")
+    def staff_news(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "news_editor")
+            rows = conn.execute(
+                """
+                SELECT n.id, n.slug, n.title, n.state, n.version, n.source_url,
+                       COALESCE(l.origin, 'editor') AS origin
+                FROM news n
+                LEFT JOIN news_leads l ON l.news_id = n.id
+                WHERE n.state = 'draft'
+                ORDER BY n.id
+                """
+            ).fetchall()
+        return {"items": [dict(row) for row in rows]}
+
+    @app.post("/api/v1/staff/news/ingest")
+    async def ingest_news(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "news_editor")
+            return _run(conn, lambda: _ingest_news(conn, user, payload))
+
+    @app.get("/staff/news")
+    def staff_news_page(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user is None or "news_editor" not in set(json.loads(user["roles"])):
+                return RedirectResponse("/login?next=/staff/news", status_code=303)
+            rows = conn.execute(
+                "SELECT id, title, state, version, source_name, source_url FROM news WHERE state = 'draft' ORDER BY id"
+            ).fetchall()
+        return _html(request, "staff_news.html", {"drafts": [dict(row) for row in rows], "intent": _new_intent()})
+
+    @app.post("/staff/news")
+    async def staff_news_form(request: Request):
+        payload = await _body(request)
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _require_role(user, "news_editor")
+                if not payload.get("intentId"):
+                    payload["intentId"] = _new_intent()
+                _run(conn, lambda: _save_news(conn, user, payload, payload.get("newsId") or None))
+        except ApiError as exc:
+            return _html(request, "staff_news.html", {"drafts": [], "message": exc.message, "intent": _new_intent()}, status=exc.status)
+        return RedirectResponse("/staff/news", status_code=303)
+
+    @app.post("/staff/news/{news_id}/publish")
+    async def staff_news_publish(news_id: str, request: Request):
+        payload = await _body(request)
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _require_role(user, "news_editor")
+                _run(conn, lambda: _publish_news(conn, news_id, payload, withdraw=False))
+        except ApiError as exc:
+            return _html(request, "staff_news.html", {"drafts": [], "message": exc.message, "intent": _new_intent()}, status=exc.status)
+        return RedirectResponse("/staff/news", status_code=303)
+
+    @app.post("/api/v1/staff/news")
+    async def create_news(request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "news_editor")
+            return _run(conn, lambda: _save_news(conn, user, payload, news_id=None))
+
+    @app.post("/api/v1/staff/news/{news_id}")
+    async def update_news(news_id: str, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "news_editor")
+            return _run(conn, lambda: _save_news(conn, user, payload, news_id=news_id))
+
+    @app.post("/api/v1/staff/news/{news_id}/publish")
+    async def publish_news(news_id: str, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "news_editor")
+            return _run(conn, lambda: _publish_news(conn, news_id, payload, withdraw=False))
+
+    @app.post("/api/v1/staff/news/{news_id}/withdraw")
+    async def withdraw_news(news_id: str, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "news_editor")
+            return _run(conn, lambda: _publish_news(conn, news_id, payload, withdraw=True))
+
+    @app.post("/api/v1/staff/problems/{uid}/events")
+    async def add_event(uid: str, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            return _run(conn, lambda: _add_event(conn, user, uid, payload))
+
+    @app.get("/staff/problems")
+    def staff_problems(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user is None or "archive_editor" not in set(json.loads(user["roles"])):
+                return RedirectResponse("/login?next=/staff/problems", status_code=303)
+            listing = problem_list(conn, "", cursor=None, limit=50)
+        return _html(request, "staff_problems.html", {"listing": listing})
+
+    @app.get("/staff/problems/{uid}")
+    def staff_problem(uid: str, request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user is None or "archive_editor" not in set(json.loads(user["roles"])):
+                return RedirectResponse(f"/login?next=/staff/problems/{uid}", status_code=303)
+            item = problem_detail(conn, "", uid)
+        return _html(request, "staff_problem.html", {"item": item, "intent": _new_intent()})
+
+    @app.post("/staff/problems/{uid}/events")
+    async def staff_problem_event(uid: str, request: Request):
+        payload = await _body(request)
+        if not payload.get("intentId"):
+            payload["intentId"] = _new_intent()
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _run(conn, lambda: _add_event(conn, user, uid, payload))
+                item = problem_detail(conn, "", uid)
+        except ApiError as exc:
+            with _db(request) as conn:
+                try:
+                    item = problem_detail(conn, "", uid)
+                except ApiError:
+                    item = None
+            return _html(
+                request,
+                "staff_problem.html",
+                {"item": item, "intent": _new_intent(), "message": exc.message},
+                status=exc.status,
+            )
+        return _html(request, "staff_problem.html", {"item": item, "intent": _new_intent(), "message": "已记入时间线。"})
+
+    @app.get("/login")
+    def login_page(request: Request, next: str = "/account"):
+        return _html(request, "login.html", {"next": _safe_next(next)})
+
+    @app.post("/login")
+    async def login_form(request: Request):
+        payload = await _body(request)
+        try:
+            with _db(request) as conn:
+                result = _run(conn, lambda: _login(conn, payload))
+        except ApiError as exc:
+            return _html(request, "login.html", {"message": exc.message, "next": _safe_next(str(payload.get("next", "")))}, status=exc.status)
+        response = RedirectResponse(_safe_next(str(payload.get("next", ""))), status_code=303)
+        response.set_cookie("session", result["token"], httponly=True, samesite="lax", path="/")
+        return response
+
+    @app.get("/register")
+    def register_page(request: Request):
+        return _html(request, "register.html", {})
+
+    @app.post("/register")
+    async def register_form(request: Request):
+        payload = await _body(request)
+        try:
+            with _db(request) as conn:
+                _run(conn, lambda: _register(conn, payload))
+        except ApiError as exc:
+            return _html(request, "register.html", {"message": exc.message}, status=exc.status)
+        return RedirectResponse("/demo/mailbox", status_code=303)
+
+    @app.get("/demo/mailbox")
+    def mailbox_page(request: Request):
+        if not request.app.state.settings.demo_fixtures:
+            raise ApiError(404, "not_found", "没有这个地址。")
+        with _db(request) as conn:
+            rows = conn.execute(
+                """
+                SELECT u.email, t.token, t.consumed FROM email_tokens t
+                JOIN users u ON u.forum_user_id = t.forum_user_id
+                WHERE t.purpose = 'verify' ORDER BY t.token
+                """
+            ).fetchall()
+        return _html(request, "mailbox.html", {"items": [dict(row) for row in rows]})
+
+    @app.get("/verify")
+    def verify_page(request: Request, token: str = ""):
+        try:
+            with _db(request) as conn:
+                _run(conn, lambda: _verify(conn, {"token": token}))
+        except ApiError as exc:
+            return _html(request, "verify.html", {"ok": False, "message": exc.message}, status=exc.status)
+        return _html(request, "verify.html", {"ok": True})
+
+    @app.post("/logout")
+    def logout_page(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user:
+                conn.execute("DELETE FROM sessions WHERE token = ?", (user["token"],))
+        response = RedirectResponse("/", status_code=303)
+        response.delete_cookie("session", path="/")
+        return response
+
+    @app.get("/account/blocks")
+    def blocks_page(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user is None:
+                return RedirectResponse("/login?next=/account/blocks", status_code=303)
+            rows = conn.execute(
+                """
+                SELECT u.handle, u.nickname FROM blocks b
+                JOIN users u ON u.forum_user_id = b.blocked_id
+                WHERE b.blocker_id = ?
+                ORDER BY u.handle
+                """,
+                (user["forum_user_id"],),
+            ).fetchall()
+        return _html(request, "blocks.html", {"items": [dict(row) for row in rows]})
+
+    @app.post("/account/blocks")
+    async def block_form(request: Request):
+        payload = await _body(request)
+        handle = str(payload.get("handle", "")).strip()
+        nxt = _safe_next(str(payload.get("next", "/account/blocks")))
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _run(conn, lambda: _block(conn, user, handle, True))
+        except ApiError as exc:
+            return _html(request, "blocks.html", {"items": [], "message": exc.message}, status=exc.status)
+        return RedirectResponse(nxt, status_code=303)
+
+    @app.post("/account/blocks/remove")
+    async def unblock_form(request: Request):
+        payload = await _body(request)
+        handle = str(payload.get("handle", "")).strip()
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _run(conn, lambda: _block(conn, user, handle, False))
+        except ApiError as exc:
+            return _html(request, "blocks.html", {"items": [], "message": exc.message}, status=exc.status)
+        return RedirectResponse("/account/blocks", status_code=303)
+
+    @app.get("/account/closure")
+    def closure_page(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+        return _html(
+            request,
+            "closure.html",
+            {
+                "email": user["email"] if user else "",
+                "intent": _new_intent(),
+                "effect": CLOSURE_EFFECT,
+                "confirmation": CLOSURE_CONFIRMATION,
+            },
+        )
+
+    @app.post("/account/closure")
+    async def closure_form(request: Request):
+        payload = await _body(request)
+        try:
+            with _db(request) as conn:
+                actor = _optional_user(conn, request)
+                body = _run(conn, lambda: _close_account(conn, payload, actor))
+        except ApiError as exc:
+            return _html(
+                request,
+                "closure.html",
+                {
+                    "message": exc.message,
+                    "email": payload.get("email", ""),
+                    "intent": payload.get("intentId") or _new_intent(),
+                    "effect": CLOSURE_EFFECT,
+                    "confirmation": CLOSURE_CONFIRMATION,
+                },
+                status=exc.status,
+            )
+        response = RedirectResponse(f"/account/closed?id={body['closureId']}", status_code=303)
+        response.delete_cookie("session", path="/")
+        return response
+
+    @app.get("/account/closed")
+    def closed_page(request: Request, id: str = ""):
+        with _db(request) as conn:
+            row = conn.execute("SELECT * FROM account_closures WHERE id = ?", (id,)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "没有这张注销回执。")
+        return _html(request, "closed.html", {"receipt": _closure_body(row)})
+
+    @app.get("/account")
+    def account_page(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user is None:
+                return RedirectResponse("/login?next=/account", status_code=303)
+            unread = conn.execute(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL",
+                (user["forum_user_id"],),
+            ).fetchone()[0]
+        return _html(request, "account.html", {"unread": unread})
+
+    @app.get("/account/profile")
+    def profile_page(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user is None:
+                return RedirectResponse("/login?next=/account/profile", status_code=303)
+            profile = {
+                "nickname": user["nickname"],
+                "bio": user["bio"],
+                "researchAreas": ", ".join(json.loads(user["research_areas"])),
+                "campusEligible": bool(user["campus_eligible"]),
+                "campusBadgeVisible": bool(user["campus_badge_visible"]),
+            }
+        return _html(request, "profile.html", {"profile": profile})
+
+    @app.post("/account/profile")
+    async def profile_form(request: Request):
+        payload = await _body(request)
+        areas = [part.strip() for part in str(payload.get("researchAreas", "")).split(",") if part.strip()]
+        body = {
+            "nickname": payload.get("nickname"),
+            "bio": payload.get("bio"),
+            "researchAreas": areas,
+            "campusBadgeVisible": str(payload.get("campusBadgeVisible", "")).lower() in {"1", "true", "on", "yes"},
+        }
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                eligible = bool(user["campus_eligible"])
+                _run(conn, lambda: _update_profile(conn, user, body))
+                handle = user["handle"]
+        except ApiError as exc:
+            return _html(
+                request,
+                "profile.html",
+                {
+                    "message": exc.message,
+                    "profile": {
+                        "nickname": body.get("nickname") or "",
+                        "bio": body.get("bio") or "",
+                        "researchAreas": ", ".join(areas),
+                        "campusEligible": locals().get("eligible", False),
+                        "campusBadgeVisible": body["campusBadgeVisible"],
+                    },
+                },
+                status=exc.status,
+            )
+        return RedirectResponse(f"/users/{handle}", status_code=303)
+
+    @app.get("/account/notifications")
+    def notifications_page(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user is None:
+                return RedirectResponse("/login?next=/account/notifications", status_code=303)
+            rows = conn.execute(
+                "SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC",
+                (user["forum_user_id"],),
+            ).fetchall()
+        return _html(
+            request,
+            "notifications.html",
+            {"items": [_notification(row) for row in rows]},
+        )
+
+    @app.post("/account/notifications/{notification_id}/read")
+    def notification_read_form(notification_id: str, request: Request):
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                item = _run(conn, lambda: _mark_read(conn, user, notification_id))
+                row = conn.execute(
+                    "SELECT * FROM notifications WHERE id = ?",
+                    (notification_id,),
+                ).fetchone()
+        except ApiError as exc:
+            return _html(request, "notifications.html", {"items": [], "message": exc.message}, status=exc.status)
+        if row and row["topic_id"] and row["post_number"]:
+            return RedirectResponse(f"/discussions/{row['topic_id']}#post-{row['post_number']}", status_code=303)
+        return RedirectResponse("/account/notifications", status_code=303)
+
+    @app.get("/users/{handle}")
+    def public_profile_page(handle: str, request: Request):
+        with _db(request) as conn:
+            profile = _public_profile(conn, handle)
+        return _html(request, "user.html", {"profile": profile})
+
+    @app.get("/account/posts")
+    def posts_page(request: Request, message: str = ""):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user is None:
+                return RedirectResponse("/login?next=/account/posts", status_code=303)
+            topics = _my_posts(conn, user)["topics"]
+        for topic in topics:
+            topic["label"] = _topic_label(topic["state"], topic["visibility"])
+        return _html(request, "posts.html", {"topics": topics, "intent": _new_intent(), "message": message})
+
+    @app.get("/account/reputation")
+    def reputation_page(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user is None:
+                return RedirectResponse("/login?next=/account/reputation", status_code=303)
+            reputation = _reputation(conn, user, include_private=True)
+        response = _html(request, "reputation.html", {"reputation": reputation})
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.post("/account/appeals")
+    async def appeal_form(request: Request):
+        payload = await _body(request)
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _run(conn, lambda: _appeal(conn, user, payload))
+        except ApiError as exc:
+            return _html(request, "reputation.html", {"message": exc.message, "reputation": {"publicTrustLevel": "", "netPoints": "", "entries": []}}, status=exc.status)
+        return RedirectResponse("/account/reputation", status_code=303)
+
+    @app.get("/communities/{slug}/compose")
+    def compose_page(request: Request, slug: str):
+        with _db(request) as conn:
+            community = _public_community(conn, slug)
+        return _html(request, "compose.html", {"community": community, "intent": _new_intent(), "title": "", "problemUid": "Q-A", "body": ""})
+
+    @app.post("/communities/{slug}/compose")
+    async def compose_form(request: Request, slug: str):
+        payload = await _body(request)
+        payload["communityId"] = slug
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _run(conn, lambda: _create_topic(conn, user, payload))
+        except ApiError as exc:
+            with _db(request) as conn:
+                community = _public_community(conn, slug)
+            return _html(
+                request,
+                "compose.html",
+                {
+                    "message": exc.message,
+                    "community": community,
+                    "intent": str(payload.get("intentId") or _new_intent()),
+                    "title": payload.get("title", ""),
+                    "problemUid": payload.get("problemUid", ""),
+                    "body": payload.get("sourceMarkdown", ""),
+                },
+                status=exc.status,
+            )
+        return RedirectResponse("/account/posts?message=证明已提交", status_code=303)
+
+    @app.get("/discussions/{topic_id}/reply")
+    def reply_page(request: Request, topic_id: int, postNumber: int = 3):
+        with _db(request) as conn:
+            post = conn.execute(
+                "SELECT source_markdown, state FROM posts WHERE topic_id = ? AND post_number = ?",
+                (topic_id, postNumber),
+            ).fetchone()
+            if post is None or post["state"] != "published":
+                raise ApiError(404, "not_found", "这个楼层不能引用。")
+            excerpt = post["source_markdown"].strip().splitlines()[0][:40]
+        return _html(request, "reply.html", {"topicId": topic_id, "postNumber": postNumber, "excerpt": excerpt, "intent": _new_intent()})
+
+    @app.post("/discussions/{topic_id}/reply")
+    async def reply_form(request: Request, topic_id: int):
+        payload = await _body(request)
+        post_number = int(payload.get("postNumber") or 0)
+        quote = {"topicId": topic_id, "postNumber": post_number, "excerpt": payload.get("excerpt", "")}
+        body = {"sourceMarkdown": payload.get("sourceMarkdown", ""), "intentId": payload.get("intentId", ""), "quoteRef": quote}
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _run(conn, lambda: _reply(conn, user, topic_id, body))
+        except ApiError as exc:
+            return _html(request, "reply.html", {"message": exc.message, "topicId": topic_id, "postNumber": post_number, "excerpt": payload.get("excerpt", ""), "intent": payload.get("intentId") or _new_intent()}, status=exc.status)
+        return RedirectResponse(f"/discussions/{topic_id}#post-{post_number}", status_code=303)
+
+    @app.post("/discussions/{topic_id}/report")
+    async def report_form(request: Request, topic_id: int):
+        payload = await _body(request)
+        payload["topicId"] = topic_id
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _run(conn, lambda: _report(conn, user, payload))
+        except ApiError as exc:
+            return _html(request, "reply.html", {"message": exc.message, "topicId": topic_id, "postNumber": payload.get("postNumber", ""), "excerpt": "", "intent": _new_intent()}, status=exc.status)
+        return RedirectResponse("/account", status_code=303)
+
+    @app.post("/discussions/{topic_id}/posts/{post_number}/like")
+    async def like_form(topic_id: int, post_number: int, request: Request):
+        payload = await _body(request)
+        desired = str(payload.get("desired", "1")).lower() in {"1", "true", "on", "yes"}
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _run(conn, lambda: _like(conn, user, topic_id, post_number, {"desired": desired}))
+        except ApiError as exc:
+            return _html(request, "error.html", {"message": exc.message}, status=exc.status)
+        return RedirectResponse(f"/discussions/{topic_id}#post-{post_number}", status_code=303)
+
+    @app.post("/discussions/{topic_id}/revisions")
+    async def revise_form(request: Request, topic_id: int):
+        payload = await _body(request)
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _run(conn, lambda: _revise(conn, user, topic_id, payload))
+        except ApiError as exc:
+            return RedirectResponse(f"/account/posts?message={exc.message}", status_code=303)
+        return RedirectResponse("/account/posts?message=修订已重新提交", status_code=303)
+
+    @app.get("/staff/topics")
+    def staff_page(request: Request):
+        with _db(request) as conn:
+            user = _optional_user(conn, request)
+            if user is None or "staff" not in set(json.loads(user["roles"])):
+                raise ApiError(403, "forbidden", "没有审核权限。")
+            rows = conn.execute(
+                "SELECT id, title, state, version FROM topics WHERE state = 'pending' ORDER BY id"
+            ).fetchall()
+        return _html(request, "staff.html", {"items": [dict(row) for row in rows], "intent": _new_intent()})
+
+    @app.post("/staff/topics/{topic_id}/decision")
+    async def staff_form(request: Request, topic_id: int):
+        payload = await _body(request)
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _require_role(user, "staff")
+                _run(conn, lambda: _review_topic(conn, user, topic_id, payload))
+        except ApiError as exc:
+            return _html(request, "staff.html", {"message": exc.message, "items": [], "intent": _new_intent()}, status=exc.status)
+        return RedirectResponse("/staff/topics", status_code=303)
+
+
+def _run(conn: sqlite3.Connection, work):
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        value = work()
+    except Exception:
+        conn.rollback()
+        raise
+    conn.commit()
+    return value
+
+
+def _register(conn: sqlite3.Connection, payload: dict) -> dict:
+    email = str(payload.get("email", "")).strip().lower()
+    handle = str(payload.get("handle", "")).strip().lower()
+    password = str(payload.get("password", ""))
+    nickname = str(payload.get("nickname", "")).strip()
+    if not email.endswith(ALLOWED_DOMAINS) or not HANDLE.match(handle) or len(password) < 8 or not nickname:
+        raise ApiError(422, "invalid_field", "请检查邮箱、用户名、昵称和密码。", {"form": "邮箱需使用 campus.example 或 outside.example。"})
+    taken = conn.execute(
+        "SELECT 1 FROM users WHERE email = ? OR handle = ?",
+        (email, handle),
+    ).fetchone()
+    if taken:
+        raise ApiError(422, "invalid_field", "这个邮箱或用户名不能使用。", {"form": "请换一个邮箱或用户名。"})
+    user_id = "user-" + secrets.token_hex(4)
+    campus = email.endswith("@campus.example")
+    conn.execute(
+        """
+        INSERT INTO users (
+          forum_user_id, handle, email, password_hash, nickname, bio, research_areas,
+          campus_eligible, campus_badge_visible, email_verified, roles, trust_base, private_note
+        ) VALUES (?, ?, ?, ?, ?, '', '[]', ?, 0, 0, '["member"]', 10, NULL)
+        """,
+        (user_id, handle, email, hash_password(password, user_id), nickname, 1 if campus else 0),
+    )
+    _issue_token(conn, user_id, "verify")
+    return {"ok": True, "handle": handle, "emailVerified": False}
+
+
+def _verify(conn: sqlite3.Connection, payload: dict) -> dict:
+    token = str(payload.get("token", ""))
+    row = conn.execute(
+        "SELECT * FROM email_tokens WHERE token = ? AND purpose = 'verify'",
+        (token,),
+    ).fetchone()
+    if row is None or row["consumed"] or row["expires_at"] < _now():
+        raise ApiError(400, "invalid_token", "这个验证链接无效或已过期。")
+    conn.execute("UPDATE email_tokens SET consumed = 1 WHERE token = ?", (token,))
+    conn.execute("UPDATE users SET email_verified = 1 WHERE forum_user_id = ?", (row["forum_user_id"],))
+    return {"ok": True, "emailVerified": True}
+
+
+def _login(conn: sqlite3.Connection, payload: dict) -> dict:
+    email = str(payload.get("email", "")).strip().lower()
+    password = str(payload.get("password", ""))
+    user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    if user is None or not _password_ok(password, user["password_hash"]):
+        raise ApiError(401, "unauthenticated", "邮箱或密码不正确。")
+    if user["closed"]:
+        raise ApiError(403, "account_closed", "这个社区账号已经注销，网页、小程序和 App 都不能再登录。")
+    token = secrets.token_urlsafe(32)
+    csrf = secrets.token_urlsafe(16)
+    expires = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute(
+        "INSERT INTO sessions (token, forum_user_id, generation, csrf, expires_at) VALUES (?, ?, 1, ?, ?)",
+        (token, user["forum_user_id"], csrf, expires),
+    )
+    return {"token": token, "csrf": csrf, "user": _public_self(user)}
+
+
+def _update_profile(conn, user, payload: dict) -> dict:
+    nickname = str(payload.get("nickname", user["nickname"])).strip()
+    bio = str(payload.get("bio", user["bio"])).strip()
+    areas = payload.get("researchAreas", json.loads(user["research_areas"]))
+    if not nickname or not isinstance(areas, list):
+        raise ApiError(422, "invalid_field", "昵称不能为空。", {"nickname": "请填写昵称。"})
+    badge = bool(payload.get("campusBadgeVisible", False)) and bool(user["campus_eligible"])
+    conn.execute(
+        """
+        UPDATE users SET nickname = ?, bio = ?, research_areas = ?, campus_badge_visible = ?
+        WHERE forum_user_id = ?
+        """,
+        (nickname, bio, json.dumps(areas, ensure_ascii=False), 1 if badge else 0, user["forum_user_id"]),
+    )
+    return {"ok": True, "nickname": nickname, "campusBadge": badge}
+
+
+def _create_topic(conn, user, payload: dict) -> dict:
+    stored = _replay(conn, user["forum_user_id"], "create-topic", payload)
+    if stored:
+        return stored
+    _require_verified(user)
+    community_key = payload.get("communityId") or payload.get("communitySlug")
+    community = conn.execute(
+        "SELECT * FROM communities WHERE (slug = ? OR id = ?) AND visibility = 'public'",
+        (community_key, community_key),
+    ).fetchone()
+    title = str(payload.get("title", "")).strip()
+    markdown = str(payload.get("sourceMarkdown", "")).strip()
+    if community is None or not title or not markdown:
+        raise ApiError(422, "invalid_field", "专题、标题和正文都要填写。", {"form": "请补全专题、标题和正文。"})
+    problem_uid = payload.get("problemUid")
+    if problem_uid:
+        found = conn.execute("SELECT 1 FROM problems WHERE problem_uid = ?", (problem_uid,)).fetchone()
+        if found is None:
+            raise ApiError(422, "invalid_field", "没有这个公开问题。", {"problemUid": "问题编号不存在。"})
+    state = "pending" if community["topic_premod"] else "published"
+    topic_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM topics").fetchone()[0]
+    post_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM posts").fetchone()[0]
+    stamp = _activity_stamp(conn) if state == "published" else None
+    conn.execute(
+        """
+        INSERT INTO topics (
+          id, community_id, title, author_id, state, visibility, published_at,
+          last_public_activity_at, views, views_known, reply_count, like_count, version, intent_id
+        ) VALUES (?, ?, ?, ?, ?, 'public', ?, ?, 0, 1, 0, 0, 1, ?)
+        """,
+        (topic_id, community["id"], title, user["forum_user_id"], state, stamp, stamp, payload["intentId"]),
+    )
+    conn.execute(
+        """
+        INSERT INTO posts (
+          id, topic_id, post_number, author_id, source_markdown, state, created_at, version, intent_id
+        ) VALUES (?, ?, 1, ?, ?, ?, ?, 1, ?)
+        """,
+        (post_id, topic_id, user["forum_user_id"], markdown, state, _activity_stamp(conn), payload["intentId"]),
+    )
+    if problem_uid:
+        conn.execute(
+            "INSERT INTO topic_problems (problem_uid, topic_id, post_number) VALUES (?, ?, 1)",
+            (problem_uid, topic_id),
+        )
+    if state == "published":
+        reindex(conn)
+    body = {"topicId": topic_id, "postNumber": 1, "state": state, "version": 1, "submissionId": f"topic-{topic_id}"}
+    _remember(conn, user["forum_user_id"], "create-topic", payload, body)
+    return body
+
+
+def _reply(conn, user, topic_id: int, payload: dict) -> dict:
+    stored = _replay(conn, user["forum_user_id"], "reply", payload)
+    if stored:
+        return stored
+    _require_verified(user)
+    topic = conn.execute(
+        """
+        SELECT t.*, c.reply_premod FROM topics t
+        JOIN communities c ON c.id = t.community_id
+        WHERE t.id = ? AND t.state = 'published' AND t.visibility = 'public' AND c.visibility = 'public'
+        """,
+        (topic_id,),
+    ).fetchone()
+    markdown = str(payload.get("sourceMarkdown", "")).strip()
+    if topic is None or not markdown:
+        raise ApiError(404, "not_found", "这个讨论已经不能回复。")
+    quote = payload.get("quoteRef") or {}
+    quote_topic = quote.get("topicId")
+    quote_number = quote.get("postNumber")
+    excerpt = None
+    if quote_topic or quote_number:
+        target = conn.execute(
+            "SELECT source_markdown, state FROM posts WHERE topic_id = ? AND post_number = ?",
+            (quote_topic, quote_number),
+        ).fetchone()
+        if target is None or target["state"] != "published":
+            raise ApiError(404, "not_found", "要引用的楼层已经不能使用。")
+        excerpt = str(quote.get("excerpt") or target["source_markdown"][:80])
+        if excerpt not in target["source_markdown"]:
+            raise ApiError(422, "invalid_field", "引用片段不在原楼中。", {"excerpt": "请重新选择原文。"})
+    state = "pending" if topic["reply_premod"] else "published"
+    stamp = _activity_stamp(conn)
+    number = conn.execute(
+        "SELECT COALESCE(MAX(post_number), 0) + 1 FROM posts WHERE topic_id = ?",
+        (topic_id,),
+    ).fetchone()[0]
+    post_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM posts").fetchone()[0]
+    conn.execute(
+        """
+        INSERT INTO posts (
+          id, topic_id, post_number, author_id, source_markdown, state, created_at,
+          quote_topic_id, quote_post_number, quote_excerpt, version, intent_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+        """,
+        (
+            post_id,
+            topic_id,
+            number,
+            user["forum_user_id"],
+            markdown,
+            state,
+            stamp,
+            quote_topic,
+            quote_number,
+            excerpt,
+            payload["intentId"],
+        ),
+    )
+    if state == "published":
+        conn.execute(
+            """
+            UPDATE topics
+            SET reply_count = reply_count + 1, last_public_activity_at = ?, version = version + 1
+            WHERE id = ?
+            """,
+            (stamp, topic_id),
+        )
+        reindex(conn)
+    if quote_topic and quote_number:
+        quoted = conn.execute(
+            "SELECT author_id FROM posts WHERE topic_id = ? AND post_number = ?",
+            (quote_topic, quote_number),
+        ).fetchone()
+        if quoted and quoted["author_id"] != user["forum_user_id"]:
+            _notify(conn, quoted["author_id"], "有人引用了你的楼层并提出质疑。", topic_id, number)
+    body = {
+        "topicId": topic_id,
+        "postNumber": number,
+        "postId": post_id,
+        "state": state,
+        "version": 1,
+        "submissionId": f"post-{post_id}",
+    }
+    _remember(conn, user["forum_user_id"], "reply", payload, body)
+    return body
+
+
+def _revise(conn, user, topic_id: int, payload: dict) -> dict:
+    stored = _replay(conn, user["forum_user_id"], "revise", payload)
+    if stored:
+        return stored
+    topic = conn.execute("SELECT * FROM topics WHERE id = ?", (topic_id,)).fetchone()
+    markdown = str(payload.get("sourceMarkdown", "")).strip()
+    if topic is None or topic["author_id"] != user["forum_user_id"]:
+        raise ApiError(404, "not_found", "没有可以修订的主题。")
+    if topic["state"] != "needs_revision" or int(payload.get("expectedVersion", -1)) != topic["version"] or not markdown:
+        raise ApiError(409, "version_conflict", "内容已有新版本，请刷新后核对。")
+    post = conn.execute(
+        "SELECT * FROM posts WHERE topic_id = ? AND post_number = 1",
+        (topic_id,),
+    ).fetchone()
+    version_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM post_versions").fetchone()[0]
+    conn.execute(
+        "INSERT INTO post_versions (id, post_id, source_markdown, version, created_at) VALUES (?, ?, ?, ?, ?)",
+        (version_id, post["id"], post["source_markdown"], post["version"], _now()),
+    )
+    conn.execute(
+        "UPDATE posts SET source_markdown = ?, state = 'pending', version = version + 1 WHERE id = ?",
+        (markdown, post["id"]),
+    )
+    changed = conn.execute(
+        """
+        UPDATE topics SET state = 'pending', review_reason = NULL, version = version + 1
+        WHERE id = ? AND version = ? AND state = 'needs_revision'
+        """,
+        (topic_id, topic["version"]),
+    ).rowcount
+    if changed != 1:
+        raise ApiError(409, "version_conflict", "内容已有新版本，请刷新后核对。")
+    body = {"topicId": topic_id, "state": "pending", "version": topic["version"] + 1}
+    _remember(conn, user["forum_user_id"], "revise", payload, body)
+    return body
+
+
+def _review_topic(conn, user, topic_id: int, payload: dict) -> dict:
+    stored = _replay(conn, user["forum_user_id"], "review-topic", payload)
+    if stored:
+        return stored
+    action = payload.get("action")
+    reason = str(payload.get("reason", "")).strip()
+    expected = payload.get("expectedVersion")
+    if action not in {"approve", "return"} or (action == "return" and not reason):
+        raise ApiError(422, "invalid_field", "请选择通过或退回，退回要写理由。", {"action": "动作无效。"})
+    if action == "approve":
+        changed = conn.execute(
+            """
+            UPDATE topics
+            SET state = 'published',
+                published_at = COALESCE(published_at, ?),
+                last_public_activity_at = ?,
+                review_reason = NULL,
+                version = version + 1
+            WHERE id = ? AND state = 'pending' AND version = ?
+            """,
+            (_activity_stamp(conn), _activity_stamp(conn), topic_id, expected),
+        ).rowcount
+        if changed == 1:
+            conn.execute(
+                "UPDATE posts SET state = 'published' WHERE topic_id = ? AND post_number = 1 AND state = 'pending'",
+                (topic_id,),
+            )
+            reindex(conn)
+    else:
+        changed = conn.execute(
+            """
+            UPDATE topics SET state = 'needs_revision', review_reason = ?, version = version + 1
+            WHERE id = ? AND state = 'pending' AND version = ?
+            """,
+            (reason, topic_id, expected),
+        ).rowcount
+    if changed != 1:
+        raise ApiError(409, "version_conflict", "这份审核已经有了结果，请刷新。")
+    topic = conn.execute("SELECT * FROM topics WHERE id = ?", (topic_id,)).fetchone()
+    _notify(conn, topic["author_id"], "主题审核有了结果。", topic_id, 1)
+    body = {"topicId": topic_id, "state": topic["state"], "version": topic["version"]}
+    _remember(conn, user["forum_user_id"], "review-topic", payload, body)
+    return body
+
+
+def _like(conn, user, topic_id: int, post_number: int, payload: dict) -> dict:
+    _require_verified(user)
+    post = conn.execute(
+        """
+        SELECT p.id FROM posts p
+        JOIN topics t ON t.id = p.topic_id
+        WHERE p.topic_id = ? AND p.post_number = ? AND p.state = 'published' AND t.state = 'published'
+        """,
+        (topic_id, post_number),
+    ).fetchone()
+    if post is None:
+        raise ApiError(404, "not_found", "这个楼层不能赞同。")
+    desired = bool(payload.get("desired", True))
+    if desired:
+        conn.execute(
+            "INSERT OR IGNORE INTO likes (user_id, topic_id, post_number) VALUES (?, ?, ?)",
+            (user["forum_user_id"], topic_id, post_number),
+        )
+    else:
+        conn.execute(
+            "DELETE FROM likes WHERE user_id = ? AND topic_id = ? AND post_number = ?",
+            (user["forum_user_id"], topic_id, post_number),
+        )
+    count = conn.execute(
+        "SELECT COUNT(*) FROM likes WHERE topic_id = ? AND post_number = ?",
+        (topic_id, post_number),
+    ).fetchone()[0]
+    return {"liked": desired, "likeCount": count}
+
+
+def _report(conn, user, payload: dict) -> dict:
+    stored = _replay(conn, user["forum_user_id"], "report", payload)
+    if stored:
+        return stored
+    _require_verified(user)
+    topic_id = payload.get("topicId")
+    post_number = payload.get("postNumber")
+    rule = str(payload.get("ruleCode", "")).strip()
+    note = str(payload.get("note", "")).strip()
+    post = conn.execute(
+        """
+        SELECT p.author_id FROM posts p
+        JOIN topics t ON t.id = p.topic_id
+        WHERE p.topic_id = ? AND p.post_number = ? AND p.state = 'published' AND t.visibility = 'public'
+        """,
+        (topic_id, post_number),
+    ).fetchone()
+    if post is None or rule not in {"abuse", "spam", "unverified-batch"} or not note:
+        raise ApiError(422, "invalid_field", "请选择公开楼层和举报理由。", {"form": "举报内容不完整。"})
+    report_id = "rep-" + secrets.token_hex(4)
+    conn.execute(
+        """
+        INSERT INTO reports (
+          id, reporter_id, topic_id, post_number, rule_code, note, state, version, intent_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'open', 1, ?, ?)
+        """,
+        (report_id, user["forum_user_id"], topic_id, post_number, rule, note, payload["intentId"], _now()),
+    )
+    body = {"reportId": report_id, "state": "open", "pointsChanged": False}
+    _remember(conn, user["forum_user_id"], "report", payload, body)
+    return body
+
+
+def _decide(conn, user, payload: dict) -> dict:
+    stored = _replay(conn, user["forum_user_id"], "decision", payload)
+    if stored:
+        return stored
+    report_id = payload.get("reportId")
+    action = payload.get("action")
+    reason = str(payload.get("reason", "")).strip()
+    report = conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
+    if report is None or action not in {"uphold", "close"} or not reason:
+        raise ApiError(422, "invalid_field", "处理决定不完整。", {"form": "请填写决定和理由。"})
+    if int(payload.get("expectedVersion", -1)) != report["version"] or report["state"] != "open":
+        raise ApiError(409, "version_conflict", "这份举报已经处理过。")
+    points = 0 if action == "close" else int(payload.get("pointsDelta", -3))
+    if action == "uphold" and points >= 0:
+        raise ApiError(422, "invalid_field", "确认成立时分值应为负数。", {"pointsDelta": "请填写扣分。"})
+    author = conn.execute(
+        "SELECT author_id FROM posts WHERE topic_id = ? AND post_number = ?",
+        (report["topic_id"], report["post_number"]),
+    ).fetchone()
+    decision_id = "dec-" + secrets.token_hex(4)
+    changed = conn.execute(
+        "UPDATE reports SET state = ?, version = version + 1 WHERE id = ? AND state = 'open' AND version = ?",
+        ("upheld" if action == "uphold" else "closed", report_id, report["version"]),
+    ).rowcount
+    if changed != 1:
+        raise ApiError(409, "version_conflict", "这份举报已经处理过。")
+    conn.execute(
+        """
+        INSERT INTO decisions (
+          id, report_id, subject_user_id, actor_id, rule_code, reason, points_delta, action,
+          version, appeal_state, restriction_kind, created_at, intent_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'none', ?, ?, ?)
+        """,
+        (
+            decision_id,
+            report_id,
+            author["author_id"],
+            user["forum_user_id"],
+            report["rule_code"],
+            reason,
+            points,
+            action,
+            payload.get("restrictionKind"),
+            _now(),
+            payload["intentId"],
+        ),
+    )
+    if points:
+        conn.execute(
+            "INSERT INTO ledger (id, decision_id, user_id, delta, kind, created_at) VALUES (?, ?, ?, ?, 'decision', ?)",
+            (f"led-{decision_id}", decision_id, author["author_id"], points, _now()),
+        )
+    _notify(conn, author["author_id"], "有一条与你相关的处理结果。", report["topic_id"], report["post_number"])
+    body = {"decisionId": decision_id, "action": action, "pointsDelta": points, "version": 1}
+    _remember(conn, user["forum_user_id"], "decision", payload, body)
+    return body
+
+
+def _appeal(conn, user, payload: dict) -> dict:
+    decision_id = str(payload.get("decisionId", ""))
+    reason = str(payload.get("reason", "")).strip()
+    decision = conn.execute("SELECT * FROM decisions WHERE id = ?", (decision_id,)).fetchone()
+    if decision is None or decision["subject_user_id"] != user["forum_user_id"] or not reason:
+        raise ApiError(404, "not_found", "没有可以申诉的决定。")
+    existing = conn.execute("SELECT * FROM appeals WHERE decision_id = ?", (decision_id,)).fetchone()
+    if existing:
+        return {"appealId": existing["id"], "state": existing["state"], "version": existing["version"], "duplicate": True}
+    appeal_id = "apl-" + decision_id
+    conn.execute(
+        """
+        INSERT INTO appeals (id, decision_id, appellant_id, reason, state, version, created_at)
+        VALUES (?, ?, ?, ?, 'open', 1, ?)
+        """,
+        (appeal_id, decision_id, user["forum_user_id"], reason, _now()),
+    )
+    conn.execute("UPDATE decisions SET appeal_state = 'open' WHERE id = ?", (decision_id,))
+    return {"appealId": appeal_id, "state": "open", "version": 1, "duplicate": False}
+
+
+def _review_appeal(conn, user, appeal_id: str, payload: dict) -> dict:
+    stored = _replay(conn, user["forum_user_id"], "review-appeal", payload)
+    if stored:
+        return stored
+    appeal = conn.execute("SELECT * FROM appeals WHERE id = ?", (appeal_id,)).fetchone()
+    decision = None if appeal is None else conn.execute(
+        "SELECT * FROM decisions WHERE id = ?",
+        (appeal["decision_id"],),
+    ).fetchone()
+    outcome = payload.get("outcome")
+    reason = str(payload.get("reason", "")).strip()
+    if appeal is None or decision is None or outcome not in {"uphold", "reverse"} or not reason:
+        raise ApiError(422, "invalid_field", "复核内容不完整。", {"outcome": "请选择维持或撤销。"})
+    if decision["actor_id"] == user["forum_user_id"]:
+        raise ApiError(403, "forbidden", "原处理人不能复核这件申诉。")
+    if appeal["state"] != "open" or int(payload.get("expectedVersion", -1)) != appeal["version"]:
+        raise ApiError(409, "version_conflict", "这件申诉已经有了结果。")
+    changed = conn.execute(
+        """
+        UPDATE appeals SET state = 'closed', outcome = ?, reviewer_id = ?, version = version + 1
+        WHERE id = ? AND state = 'open' AND version = ?
+        """,
+        (outcome, user["forum_user_id"], appeal_id, appeal["version"]),
+    ).rowcount
+    if changed != 1:
+        raise ApiError(409, "version_conflict", "这件申诉已经有了结果。")
+    if outcome == "reverse" and decision["points_delta"]:
+        conn.execute(
+            """
+            INSERT INTO ledger (id, decision_id, user_id, delta, kind, created_at)
+            VALUES (?, ?, ?, ?, 'reversal', ?)
+            """,
+            (
+                f"rev-{decision['id']}",
+                decision["id"],
+                decision["subject_user_id"],
+                -decision["points_delta"],
+                _now(),
+            ),
+        )
+    conn.execute(
+        "UPDATE decisions SET appeal_state = ? WHERE id = ?",
+        ("reversed" if outcome == "reverse" else "upheld", decision["id"]),
+    )
+    _notify(conn, appeal["appellant_id"], "申诉复核有了结果。", None, None)
+    body = {"appealId": appeal_id, "outcome": outcome, "version": appeal["version"] + 1}
+    _remember(conn, user["forum_user_id"], "review-appeal", payload, body)
+    return body
+
+
+def _fingerprint(payload: dict) -> str:
+    raw = str(payload.get("sourceUrl") or payload.get("externalId") or "").strip()
+    if not raw:
+        raise ApiError(422, "invalid_field", "线索需要来源地址。", {"sourceUrl": "请填写来源地址。"})
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _lead(conn, payload: dict) -> dict | None:
+    row = conn.execute(
+        """
+        SELECT n.id, n.slug, n.state, n.version
+        FROM news n JOIN news_leads l ON l.news_id = n.id
+        WHERE l.fingerprint = ?
+        """,
+        (_fingerprint(payload),),
+    ).fetchone()
+    if row is None:
+        return None
+    return {"newsId": row["id"], "slug": row["slug"], "state": row["state"], "version": row["version"]}
+
+
+def _bind_lead(conn, payload: dict, news_id: str, origin: str) -> None:
+    conn.execute(
+        "INSERT INTO news_leads (fingerprint, news_id, origin) VALUES (?, ?, ?)",
+        (_fingerprint(payload), news_id, origin),
+    )
+
+
+def _submit_news(conn, user, payload: dict) -> dict:
+    stored = _replay(conn, user["forum_user_id"], "submit-news", payload)
+    if stored:
+        return stored
+    existing = _lead(conn, payload)
+    if existing:
+        body = {**existing, "duplicate": True, "origin": "member"}
+    else:
+        saved = _save_news(conn, user, payload, None)
+        _bind_lead(conn, payload, saved["newsId"], "member")
+        body = {**saved, "duplicate": False, "origin": "member"}
+    _remember(conn, user["forum_user_id"], "submit-news", payload, body)
+    return body
+
+
+def _ingest_news(conn, user, payload: dict) -> dict:
+    stored = _replay(conn, user["forum_user_id"], "ingest-news", payload)
+    if stored:
+        return stored
+    if payload.get("upstream") == "timeout":
+        raise ApiError(503, "upstream_timeout", "新闻来源暂时不能读取，已有稿件仍在。")
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        raise ApiError(422, "invalid_field", "没有可导入的线索。", {"items": "请提供来稿列表。"})
+    created = 0
+    reused = 0
+    ids = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ApiError(422, "invalid_field", "线索格式无效。", {"items": "每一条都要是稿件。"})
+        existing = _lead(conn, item)
+        if existing:
+            reused += 1
+            ids.append(existing["newsId"])
+            continue
+        saved = _save_news(conn, user, item, None)
+        _bind_lead(conn, item, saved["newsId"], "feed")
+        created += 1
+        ids.append(saved["newsId"])
+    body = {"created": created, "reused": reused, "newsIds": ids, "published": 0}
+    _remember(conn, user["forum_user_id"], "ingest-news", payload, body)
+    return body
+
+
+def _news_links(conn, payload: dict, current=None):
+    if "problemUid" in payload or "problemUids" in payload:
+        raw = payload.get("problemUids")
+        if raw is None:
+            single = str(payload.get("problemUid") or "").strip()
+            raw = [single] if single else []
+        if isinstance(raw, str):
+            raw = [part.strip() for part in raw.split(",") if part.strip()]
+        if not isinstance(raw, list):
+            raise ApiError(422, "invalid_field", "问题编号格式无效。", {"problemUid": "请填写问题编号。"})
+        uids = []
+        for uid in raw:
+            uid = str(uid).strip()
+            if not uid:
+                continue
+            found = conn.execute("SELECT 1 FROM problems WHERE problem_uid = ?", (uid,)).fetchone()
+            if found is None:
+                raise ApiError(422, "invalid_field", "没有这个公开问题。", {"problemUid": "问题编号不存在。"})
+            uids.append(uid)
+        problem_json = json.dumps(uids, ensure_ascii=False)
+    else:
+        problem_json = current["problem_uids"] if current is not None else "[]"
+    if "topicId" in payload or "postNumber" in payload:
+        topic_raw = str(payload.get("topicId") or "").strip()
+        post_raw = str(payload.get("postNumber") or "").strip()
+        if not topic_raw and not post_raw:
+            return problem_json, None, None
+        try:
+            topic_id = int(topic_raw)
+            post_number = int(post_raw)
+        except ValueError:
+            raise ApiError(422, "invalid_field", "讨论楼层编号无效。", {"topicId": "请填写主题和楼层。"}) from None
+        topic = conn.execute(
+            "SELECT id FROM topics WHERE id = ? AND state = 'published' AND visibility = 'public'",
+            (topic_id,),
+        ).fetchone()
+        post = conn.execute(
+            "SELECT 1 FROM posts WHERE topic_id = ? AND post_number = ? AND state = 'published'",
+            (topic_id, post_number),
+        ).fetchone()
+        if topic is None or post is None:
+            raise ApiError(422, "invalid_field", "这个楼层还不能关联。", {"postNumber": "请选择公开楼层。"})
+        return problem_json, topic_id, post_number
+    if current is not None:
+        return problem_json, current["topic_id"], current["post_number"]
+    return problem_json, None, None
+
+
+def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
+    title = str(payload.get("title", "")).strip()
+    summary = str(payload.get("summary", "")).strip()
+    body = str(payload.get("body", "")).strip()
+    if not title or not summary or not body:
+        raise ApiError(422, "invalid_field", "标题、摘要和正文都要填写。", {"form": "稿件不完整。"})
+    if news_id is None:
+        news_id = "news-" + secrets.token_hex(3)
+        slug = str(payload.get("slug") or news_id)
+        conn.execute(
+            """
+            INSERT INTO news (
+              id, slug, title, summary, body, source_name, source_url, byline, published_at,
+              state, image_url, problem_uids, topic_id, post_number, version
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'draft', NULL, ?, ?, ?, 1)
+            """,
+            (
+                news_id,
+                slug,
+                title,
+                summary,
+                body,
+                payload.get("sourceName"),
+                payload.get("sourceUrl"),
+                user["nickname"],
+                * _news_links(conn, payload),
+            ),
+        )
+        return {"newsId": news_id, "slug": slug, "state": "draft", "version": 1}
+    current = conn.execute("SELECT * FROM news WHERE id = ?", (news_id,)).fetchone()
+    if current is None:
+        raise ApiError(404, "not_found", "没有这篇稿件。")
+    if int(payload.get("expectedVersion", -1)) != current["version"]:
+        raise ApiError(409, "version_conflict", "稿件已有新版本，请刷新后核对。")
+    changed = conn.execute(
+        """
+        UPDATE news
+        SET title = ?, summary = ?, body = ?, source_name = ?, source_url = ?,
+            problem_uids = ?, topic_id = ?, post_number = ?, version = version + 1
+        WHERE id = ? AND version = ?
+        """,
+        (
+            title,
+            summary,
+            body,
+            payload.get("sourceName", current["source_name"]),
+            payload.get("sourceUrl", current["source_url"]),
+            *_news_links(conn, payload, current),
+            news_id,
+            current["version"],
+        ),
+    ).rowcount
+    if changed != 1:
+        raise ApiError(409, "version_conflict", "稿件已有新版本，请刷新后核对。")
+    return {"newsId": news_id, "state": current["state"], "version": current["version"] + 1}
+
+
+def _publish_news(conn, news_id: str, payload: dict, *, withdraw: bool) -> dict:
+    current = conn.execute("SELECT * FROM news WHERE id = ?", (news_id,)).fetchone()
+    if current is None:
+        raise ApiError(404, "not_found", "没有这篇稿件。")
+    if int(payload.get("expectedVersion", -1)) != current["version"]:
+        raise ApiError(409, "version_conflict", "稿件已有新版本，请刷新后核对。")
+    if not withdraw and (not current["source_name"] or not current["source_url"]):
+        raise ApiError(422, "invalid_field", "没有来源的稿件不能发布。", {"sourceName": "请填写来源。"})
+    state = "withdrawn" if withdraw else "published"
+    stamp = current["published_at"] or _activity_stamp(conn)
+    changed = conn.execute(
+        "UPDATE news SET state = ?, published_at = ?, version = version + 1 WHERE id = ? AND version = ?",
+        (state, None if withdraw else stamp, news_id, current["version"]),
+    ).rowcount
+    if changed != 1:
+        raise ApiError(409, "version_conflict", "稿件已有新版本，请刷新后核对。")
+    reindex(conn)
+    return {"newsId": news_id, "state": state, "version": current["version"] + 1}
+
+
+def _add_event(conn, user, uid: str, payload: dict) -> dict:
+    stored = _replay(conn, user["forum_user_id"], "add-event", payload)
+    if stored:
+        return stored
+    roles = set(json.loads(user["roles"]))
+    if "archive_editor" not in roles and "overall_verifier" not in roles:
+        raise ApiError(403, "forbidden", "没有档案编辑权限。")
+    problem = conn.execute("SELECT * FROM problems WHERE problem_uid = ?", (uid,)).fetchone()
+    if problem is None:
+        raise ApiError(404, "not_found", "没有这个公开问题。")
+    event_type = str(payload.get("eventType", ""))
+    precision = str(payload.get("datePrecision", ""))
+    occurred = str(payload.get("occurredOn", ""))
+    scope = str(payload.get("scope", ""))
+    source_title = str(payload.get("sourceTitle", "")).strip()
+    affects = 1 if payload.get("affectsOverall") else 0
+    if event_type not in {"author_claim", "formal_verification", "overall_verification", "retraction"}:
+        raise ApiError(422, "invalid_field", "事件类型无效。", {"eventType": "不支持这个类型。"})
+    if precision not in {"year", "month", "day"} or not source_title or not occurred:
+        raise ApiError(422, "invalid_field", "日期、精度和来源都要填写。", {"sourceTitle": "请填写来源。"})
+    if affects or event_type == "overall_verification":
+        if "overall_verifier" not in roles or scope != "overall":
+            raise ApiError(403, "forbidden", "总体结论需要单独的核验权限，并且范围必须是原题。")
+        affects = 1
+        event_type = "overall_verification" if event_type != "retraction" else event_type
+    supersedes = payload.get("supersedesId")
+    if supersedes:
+        previous = conn.execute("SELECT problem_uid FROM events WHERE id = ?", (supersedes,)).fetchone()
+        if previous is None or previous["problem_uid"] != uid:
+            raise ApiError(422, "invalid_field", "更正必须指向同一问题的已有事件。", {"supersedesId": "不能跨题引用。"})
+    event_id = _next_event_id(conn)
+    conn.execute(
+        """
+        INSERT INTO events (
+          id, problem_uid, event_type, occurred_on, date_precision, scope, statement_ref,
+          source_title, source_href, verification_status, supersedes_id, contributor_handle,
+          affects_overall, is_public
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?, ?, 1)
+        """,
+        (
+            event_id,
+            uid,
+            event_type,
+            occurred,
+            precision,
+            scope,
+            str(payload.get("statementRef") or uid),
+            source_title,
+            payload.get("sourceHref"),
+            supersedes,
+            user["handle"],
+            affects,
+        ),
+    )
+    status = derived_overall(conn, problem["parent_uid"] or uid)
+    if problem["parent_uid"]:
+        parent_status = derived_overall(conn, problem["parent_uid"])
+    else:
+        parent_status = derived_overall(conn, uid)
+    body = {
+        "eventId": event_id,
+        "problemUid": uid,
+        "overallStatus": derived_overall(conn, uid),
+        "parentOverallStatus": parent_status if problem["parent_uid"] else status,
+    }
+    _remember(conn, user["forum_user_id"], "add-event", payload, body)
+    return body
+
+
+def _block(conn, user, handle: str, enabled: bool) -> dict:
+    target = _user_by_handle(conn, handle)
+    if target["forum_user_id"] == user["forum_user_id"]:
+        raise ApiError(422, "invalid_field", "不能屏蔽自己。", {"handle": "请选择其他用户。"})
+    if enabled:
+        conn.execute(
+            "INSERT OR IGNORE INTO blocks (blocker_id, blocked_id) VALUES (?, ?)",
+            (user["forum_user_id"], target["forum_user_id"]),
+        )
+    else:
+        conn.execute(
+            "DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?",
+            (user["forum_user_id"], target["forum_user_id"]),
+        )
+    return {"handle": handle, "blocked": enabled}
+
+
+def _close_account(conn, payload: dict, actor) -> dict:
+    email = str(payload.get("email", "")).strip().lower()
+    password = str(payload.get("password", ""))
+    confirmation = str(payload.get("confirmation", "")).strip()
+    intent = str(payload.get("intentId", ""))
+    if not INTENT.match(intent):
+        raise ApiError(422, "invalid_field", "请提供稳定的请求标识。", {"intentId": "请求标识无效。"})
+    if confirmation != CLOSURE_CONFIRMATION:
+        raise ApiError(422, "invalid_field", CLOSURE_EFFECT, {"confirmation": "请填写“注销社区账号”以确认。"})
+    user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    if user is None or not _password_ok(password, user["password_hash"]):
+        raise ApiError(401, "unauthenticated", "邮箱或密码不正确。")
+    if actor is not None and actor["forum_user_id"] != user["forum_user_id"]:
+        raise ApiError(403, "forbidden", "只能注销当前登录的账号。")
+    existing = conn.execute(
+        "SELECT * FROM account_closures WHERE forum_user_id = ?",
+        (user["forum_user_id"],),
+    ).fetchone()
+    if existing:
+        return _closure_body(existing, duplicate=True)
+    closure_id = "cls-" + secrets.token_hex(8)
+    conn.execute(
+        "INSERT INTO account_closures (id, forum_user_id, intent_id, created_at) VALUES (?, ?, ?, ?)",
+        (closure_id, user["forum_user_id"], intent, _now()),
+    )
+    conn.execute("UPDATE users SET closed = 1 WHERE forum_user_id = ?", (user["forum_user_id"],))
+    conn.execute("DELETE FROM sessions WHERE forum_user_id = ?", (user["forum_user_id"],))
+    row = conn.execute("SELECT * FROM account_closures WHERE id = ?", (closure_id,)).fetchone()
+    return _closure_body(row, duplicate=False)
+
+
+def _closure_body(row, *, duplicate: bool | None = None) -> dict:
+    body = {
+        "closureId": row["id"],
+        "scope": "community-account",
+        "wechatUnbindOnly": False,
+        "sessionsRevoked": True,
+        "effect": CLOSURE_EFFECT,
+        "supportEmail": SUPPORT_EMAIL,
+    }
+    if duplicate is not None:
+        body["duplicate"] = duplicate
+    return body
+
+
+def _topic_label(state: str, visibility: str) -> str:
+    if state == "published" and visibility == "public":
+        return "已公开"
+    if state == "published":
+        return "未公开"
+    return STATE_LABELS.get(state, state)
+
+
+def _my_posts(conn, user) -> dict:
+    topics = conn.execute(
+        """
+        SELECT id, title, state, visibility, version, review_reason
+        FROM topics WHERE author_id = ? ORDER BY id
+        """,
+        (user["forum_user_id"],),
+    ).fetchall()
+    replies = conn.execute(
+        """
+        SELECT topic_id, post_number, state, source_markdown FROM posts
+        WHERE author_id = ? AND post_number > 1 ORDER BY id
+        """,
+        (user["forum_user_id"],),
+    ).fetchall()
+    return {
+        "topics": [
+            {
+                "topicId": row["id"],
+                "title": row["title"],
+                "state": row["state"],
+                "visibility": row["visibility"],
+                "publiclyListed": row["state"] == "published" and row["visibility"] == "public",
+                "version": row["version"],
+                "reviewReason": row["review_reason"],
+            }
+            for row in topics
+        ],
+        "replies": [dict(row) for row in replies],
+    }
+
+
+def _public_profile(conn, handle: str) -> dict:
+    user = _user_by_handle(conn, handle)
+    works = conn.execute(
+        """
+        SELECT id, title FROM topics
+        WHERE author_id = ? AND state = 'published' AND visibility = 'public'
+        ORDER BY id
+        """,
+        (user["forum_user_id"],),
+    ).fetchall()
+    return {
+        "handle": user["handle"],
+        "nickname": user["nickname"],
+        "bio": user["bio"],
+        "researchAreas": json.loads(user["research_areas"]),
+        "campusBadge": bool(user["campus_badge_visible"] and user["campus_eligible"]),
+        "publicTrustLevel": _level(_net(conn, user["forum_user_id"])),
+        "contributions": [{"topicId": row["id"], "title": row["title"]} for row in works],
+    }
+
+
+def _reputation(conn, user, *, include_private: bool) -> dict:
+    net = _net(conn, user["forum_user_id"])
+    body = {
+        "handle": user["handle"],
+        "publicTrustLevel": _level(net),
+        "netPoints": net,
+    }
+    if not include_private:
+        return body
+    rows = conn.execute(
+        """
+        SELECT d.id, d.reason, d.points_delta, d.appeal_state, d.restriction_kind, d.created_at,
+               r.topic_id, r.post_number
+        FROM decisions d
+        LEFT JOIN reports r ON r.id = d.report_id
+        WHERE d.subject_user_id = ?
+        ORDER BY d.created_at, d.id
+        """,
+        (user["forum_user_id"],),
+    ).fetchall()
+    body["entries"] = [
+        {
+            "decisionId": row["id"],
+            "reason": row["reason"],
+            "pointsDelta": row["points_delta"],
+            "appealState": row["appeal_state"],
+            "restrictionKind": row["restriction_kind"],
+            "createdAt": row["created_at"],
+            "topicId": row["topic_id"],
+            "postNumber": row["post_number"],
+        }
+        for row in rows
+    ]
+    return body
+
+
+def _mark_read(conn, user, notification_id: str) -> dict:
+    changed = conn.execute(
+        "UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ?",
+        (_now(), notification_id, user["forum_user_id"]),
+    ).rowcount
+    if changed != 1:
+        raise ApiError(404, "not_found", "没有这条通知。")
+    return {"id": notification_id, "read": True}
+
+
+def _notify(conn, user_id: str, body: str, topic_id, post_number) -> None:
+    conn.execute(
+        """
+        INSERT INTO notifications (id, user_id, body, topic_id, post_number, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        ("ntf-" + secrets.token_hex(4), user_id, body, topic_id, post_number, _now()),
+    )
+
+
+def _issue_token(conn, user_id: str, purpose: str) -> None:
+    expires = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute(
+        "INSERT INTO email_tokens (token, forum_user_id, purpose, expires_at, consumed) VALUES (?, ?, ?, ?, 0)",
+        (secrets.token_urlsafe(24), user_id, purpose, expires),
+    )
+
+
+def _replay(conn, actor_id: str, action: str, payload: dict):
+    intent = str(payload.get("intentId", ""))
+    if not INTENT.match(intent):
+        raise ApiError(422, "invalid_field", "请提供稳定的请求标识。", {"intentId": "请求标识无效。"})
+    digest = _digest(payload)
+    row = conn.execute(
+        "SELECT body_hash, response_json FROM intents WHERE actor_id = ? AND action = ? AND intent_id = ?",
+        (actor_id, action, intent),
+    ).fetchone()
+    if row is None:
+        return None
+    if row["body_hash"] != digest:
+        raise ApiError(409, "intent_conflict", "同一请求标识对应了不同内容。")
+    return json.loads(row["response_json"])
+
+
+def _remember(conn, actor_id: str, action: str, payload: dict, body: dict) -> None:
+    conn.execute(
+        """
+        INSERT INTO intents (actor_id, action, intent_id, body_hash, response_json)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (actor_id, action, payload["intentId"], _digest(payload), json.dumps(body, ensure_ascii=False)),
+    )
+
+
+def _digest(payload: dict) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _next_event_id(conn) -> str:
+    numbers = []
+    for row in conn.execute("SELECT id FROM events"):
+        suffix = row["id"][1:]
+        if row["id"].startswith("E") and suffix.isdigit():
+            numbers.append(int(suffix))
+    return f"E{max(numbers, default=0) + 1}"
+
+
+def _net(conn, user_id: str) -> int:
+    base = conn.execute("SELECT trust_base FROM users WHERE forum_user_id = ?", (user_id,)).fetchone()[0]
+    extra = conn.execute(
+        "SELECT COALESCE(SUM(delta), 0) FROM ledger WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()[0]
+    return int(base) + int(extra)
+
+
+def _level(net: int) -> str:
+    if net >= 10:
+        return "普通"
+    if net >= 7:
+        return "观察"
+    return "受限"
+
+
+def _public_self(user) -> dict:
+    return {
+        "forumUserId": user["forum_user_id"],
+        "handle": user["handle"],
+        "nickname": user["nickname"],
+        "bio": user["bio"],
+        "researchAreas": json.loads(user["research_areas"]),
+        "emailVerified": bool(user["email_verified"]),
+        "campusEligible": bool(user["campus_eligible"]),
+        "campusBadgeVisible": bool(user["campus_badge_visible"]),
+        "roles": json.loads(user["roles"]),
+    }
+
+
+def _notification(row) -> dict:
+    return {
+        "id": row["id"],
+        "body": row["body"],
+        "topicId": row["topic_id"],
+        "postNumber": row["post_number"],
+        "read": row["read_at"] is not None,
+    }
+
+
+def _user_by_handle(conn, handle: str):
+    row = conn.execute("SELECT * FROM users WHERE handle = ?", (handle,)).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", "没有这个用户。")
+    return row
+
+
+def viewer_context(conn, request: Request):
+    user = _optional_user(conn, request)
+    if user is None:
+        return None
+    return {
+        "nickname": user["nickname"],
+        "handle": user["handle"],
+        "roles": json.loads(user["roles"]),
+        "emailVerified": bool(user["email_verified"]),
+    }
+
+
+def _html(request: Request, name: str, context: dict, status: int = 200):
+    context.setdefault("query", "")
+    context.setdefault("scope", "all")
+    context.setdefault("message", "")
+    context.setdefault("supportEmail", SUPPORT_EMAIL)
+    context.setdefault("closureEffect", CLOSURE_EFFECT)
+    with _db(request) as conn:
+        context["viewer"] = viewer_context(conn, request)
+    return _pages.TemplateResponse(request, name, context, status_code=status)
+
+
+def _safe_next(value: str) -> str:
+    if value.startswith("/") and not value.startswith("//") and "\\" not in value:
+        return value
+    return "/account"
+
+
+def _new_intent() -> str:
+    return "form-" + secrets.token_hex(8)
+
+
+def _public_community(conn, slug: str) -> dict:
+    row = conn.execute(
+        "SELECT id, slug, name FROM communities WHERE slug = ? AND visibility = 'public'",
+        (slug,),
+    ).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", "这个专题不存在或尚未公开。")
+    return dict(row)
+
+
+def _optional_user(conn, request: Request):
+    token = _token(request)
+    if not token:
+        return None
+    return conn.execute(
+        """
+        SELECT u.*, s.token, s.csrf FROM sessions s
+        JOIN users u ON u.forum_user_id = s.forum_user_id
+        WHERE s.token = ? AND s.expires_at > ?
+        """,
+        (token, _now()),
+    ).fetchone()
+
+
+def _require_user(conn, request: Request):
+    user = _optional_user(conn, request)
+    if user is None:
+        raise ApiError(401, "unauthenticated", "请先登录。")
+    return user
+
+
+def _require_verified(user) -> None:
+    if not user["email_verified"]:
+        raise ApiError(403, "email_unverified", "验证邮箱后才能发表。")
+
+
+def _require_role(user, role: str) -> None:
+    if role not in set(json.loads(user["roles"])):
+        raise ApiError(403, "forbidden", "没有这个操作的权限。")
+
+
+def _password_ok(password: str, stored: str) -> bool:
+    salt, digest = stored.split("$", 1)
+    import hmac
+
+    return hmac.compare_digest(hash_password(password, salt).split("$", 1)[1], digest)
+
+
+def _token(request: Request) -> str:
+    header = request.headers.get("authorization", "")
+    if header.lower().startswith("bearer "):
+        return header.split(" ", 1)[1].strip()
+    return request.cookies.get("session", "")
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _activity_stamp(conn: sqlite3.Connection) -> str:
+    frozen = conn.execute("SELECT value FROM meta WHERE key = 'stats_as_of'").fetchone()
+    current = _now()
+    if frozen and current > frozen["value"]:
+        return frozen["value"]
+    return current
+
+
+async def _body(request: Request) -> dict:
+    content = request.headers.get("content-type", "")
+    if "application/json" in content:
+        data = await request.json()
+        if not isinstance(data, dict):
+            raise ApiError(422, "invalid_field", "请求格式无效。")
+        return data
+    form = await request.form()
+    return dict(form)
+
+
+@contextmanager
+def _db(request: Request):
+    from site_app.db import connect
+
+    conn = connect(request.app.state.settings.db_path)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()

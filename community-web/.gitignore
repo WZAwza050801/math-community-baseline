@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv
+var/
+.env
+*.sqlite
+*.sqlite-journal

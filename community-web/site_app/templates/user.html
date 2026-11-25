@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ profile.nickname }} · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <h1>{{ profile.nickname }}</h1>
+  <p>用户名 {{ profile.handle }}。公开等级「{{ profile.publicTrustLevel }}」。</p>
+  {% if profile.campusBadge %}<p>校内成员</p>{% endif %}
+  {% if profile.bio %}<p>{{ profile.bio }}</p>{% endif %}
+  {% if profile.researchAreas %}
+  <p>方向：{{ profile.researchAreas | join("、") }}</p>
+  {% endif %}
+  <h2>公开贡献</h2>
+  {% for item in profile.contributions %}
+  <p><a href="/discussions/{{ item.topicId }}">{{ item.title }}</a></p>
+  {% else %}
+  <p class="empty">还没有公开主题。</p>
+  {% endfor %}
+</article>
+{% endblock %}

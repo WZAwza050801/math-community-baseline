@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}我的 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <h1>{{ viewer.nickname }}</h1>
+  <p>用户名 {{ viewer.handle }}。{% if viewer.emailVerified %}邮箱已验证。{% else %}邮箱还没验证，不能发帖。{% endif %}</p>
+  <p><a href="/account/profile">资料设置</a></p>
+  <p><a href="/account/posts">我的发表</a></p>
+  <p><a href="/account/notifications">站内通知{% if unread %}（{{ unread }}）{% endif %}</a></p>
+  <p><a href="/account/reputation">风评与申诉</a></p>
+  <p><a href="/account/blocks">屏蔽管理</a></p>
+  <p><a href="/users/{{ viewer.handle }}">公开资料</a></p>
+  <p><a href="/communities/number-theory/compose">发表证明</a></p>
+  {% if viewer.emailVerified %}
+  <p><a href="/account/news">投稿新闻</a></p>
+  {% endif %}
+  {% if "news_editor" in viewer.roles %}
+  <p><a href="/staff/news">新闻编辑</a></p>
+  {% endif %}
+  {% if "archive_editor" in viewer.roles %}
+  <p><a href="/staff/problems">档案编辑</a></p>
+  {% endif %}
+  <p>支持联系 {{ supportEmail }}。演示环境不会向外发送邮件。</p>
+  <form method="post" action="/logout"><button type="submit">退出这一台设备</button></form>
+  <p><a href="/account/closure">注销社区账号</a></p>
+</article>
+{% endblock %}

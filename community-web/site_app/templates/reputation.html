@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}风评 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <p class="crumb"><a href="/account">我的</a></p>
+  <h1>风评与申诉</h1>
+  <p>公开等级是「{{ reputation.publicTrustLevel }}」。净分 {{ reputation.netPoints }}，只有你和有权限的站务能看到理由。</p>
+  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
+  {% for entry in reputation.entries %}
+  <section>
+    <p>{{ entry.createdAt }}，分值 {{ entry.pointsDelta }}，申诉 {{ entry.appealState }}</p>
+    <p>{{ entry.reason }}</p>
+    {% if entry.appealState == "none" %}
+    <form class="stack" method="post" action="/account/appeals">
+      <input type="hidden" name="decisionId" value="{{ entry.decisionId }}">
+      <label>申诉理由 <textarea name="reason" required></textarea></label>
+      <button type="submit">提交申诉</button>
+    </form>
+    {% endif %}
+  </section>
+  {% else %}
+  <p class="empty">还没有风评记录。</p>
+  {% endfor %}
+</article>
+{% endblock %}

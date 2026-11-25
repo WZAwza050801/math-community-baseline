@@ -1,0 +1,9 @@
+<view class="wrap">
+  <view class="title">开放问题</view>
+  <view class="panel">
+    <view wx:if="{{state === 'loading'}}" class="meta">正在读取。</view>
+    <view wx:elif="{{state === 'error'}}" class="state" bindtap="reload">{{message}} 点此重试。</view>
+    <view wx:elif="{{state === 'empty'}}" class="empty">还没有公开问题。</view>
+    <view wx:else class="row" wx:for="{{items}}" wx:key="problemUid" data-uid="{{item.problemUid}}" bindtap="open">{{item.problemUid}} {{item.title}}</view>
+  </view>
+</view>

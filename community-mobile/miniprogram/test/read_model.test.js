@@ -1,0 +1,116 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawn, execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+const { callApi } = require("../utils/client");
+const { homeView, discussionView, problemView, searchView, newsDetailView } = require("../utils/read_model");
+const demo = require("../fixtures/demo.json");
+
+const webRoot = path.resolve(__dirname, "../../../community-web");
+const dbPath = path.join(os.tmpdir(), `community-read-${process.pid}.sqlite`);
+let child;
+let origin;
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+test("fixture home keeps ten ranked posts and an empty failure", () => {
+  const home = homeView(demo.home);
+  assert.deepEqual(home.topics.map((item) => item.id), demo.topTopicIds);
+  assert.equal(home.newsState, "ok");
+  const failed = homeView(null, "网络不可用，请稍后重试。");
+  assert.equal(failed.newsState, "error");
+  assert.equal(failed.topics.length, 0);
+  const bare = homeView({ news: [], topTopics: [], topicsState: "ok" });
+  assert.equal(bare.newsState, "empty");
+  assert.equal(bare.topicsState, "empty");
+});
+
+test("long formula stays on the floor and a missing floor is not the title", () => {
+  const floor = discussionView(demo.discussion102);
+  assert.equal(floor.targetPostNumber, 3);
+  assert.equal(floor.problemUid, "Q-A");
+  assert.equal(floor.longFormula, true);
+  assert.equal(discussionView(null).targetState, "error");
+  const problem = problemView(demo.problemQA);
+  assert.equal(problem.item.overallStatus, "pending_verification");
+  assert.equal(problem.sourceId, "source-01");
+  assert.equal(searchView(demo.searchShulun, "数论").items[0].id, "Q-A");
+  assert.equal(searchView(null, "", "").state, "empty");
+});
+
+test.before(async () => {
+  const port = await freePort();
+  origin = `http://127.0.0.1:${port}`;
+  child = spawn("uv", ["run", "uvicorn", "site_app.main:app", "--host", "127.0.0.1", "--port", String(port)], {
+    cwd: webRoot,
+    env: {
+      ...process.env,
+      SITE_ENV: "test",
+      DEMO_FIXTURES: "1",
+      COMMUNITY_DB: dbPath,
+      SESSION_SECRET: "isolation-secret-l9-read",
+      PUBLIC_ORIGIN: origin
+    }
+  });
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const health = await callApi(fetch, origin, { path: "/health/live" });
+    if (health.ok) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error("阅读隔离站点没有启动");
+});
+
+test.after(() => {
+  if (child && child.pid) {
+    try {
+      execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } catch (error) {
+      // 进程已经退出。
+    }
+  }
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      fs.rmSync(dbPath, { force: true });
+      return;
+    } catch (error) {
+      const until = Date.now() + 100;
+      while (Date.now() < until) {
+        // 等数据库句柄释放。
+      }
+    }
+  }
+});
+
+test("live home, floor, problem and search use the same ids", async () => {
+  const home = homeView((await callApi(fetch, origin, { path: "/api/v1/home" })).body);
+  assert.deepEqual(home.topics.map((item) => item.id), demo.topTopicIds);
+  const floor = discussionView((await callApi(fetch, origin, { path: "/api/v1/discussions/102?postNumber=3" })).body);
+  assert.equal(floor.targetPostNumber, 3);
+  assert.equal(floor.problemUid, "Q-A");
+  assert.equal(floor.longFormula, true);
+  const missing = await callApi(fetch, origin, { path: "/api/v1/discussions/999999" });
+  assert.equal(discussionView(null, missing.error.message).targetState, "error");
+  const problem = problemView((await callApi(fetch, origin, { path: "/api/v1/problems/Q-A" })).body);
+  assert.equal(problem.floorTopic, 102);
+  assert.equal(problem.floorPost, 3);
+  assert.equal(problem.sourceId, "source-01");
+  const found = searchView((await callApi(fetch, origin, { path: "/api/v1/search?q=" + encodeURIComponent("数论") })).body, "数论");
+  assert.equal(found.items[0].id, "Q-A");
+  const news = newsDetailView((await callApi(fetch, origin, { path: "/api/v1/news/news-demo-01" })).body);
+  assert.equal(news.missing, false);
+  assert.equal(news.problemUid, "Q-A");
+  assert.equal(news.floorTopic, 102);
+  assert.equal(news.floorPost, 3);
+});

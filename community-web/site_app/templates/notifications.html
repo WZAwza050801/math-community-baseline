@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}通知 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <p class="crumb"><a href="/account">我的</a></p>
+  <h1>站内通知</h1>
+  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
+  {% for item in items %}
+  <section>
+    <p>{{ item.body }}{% if item.read %} · 已读{% else %} · 未读{% endif %}</p>
+    {% if item.topicId and item.postNumber %}
+    <p><a href="/discussions/{{ item.topicId }}#post-{{ item.postNumber }}">打开第 {{ item.postNumber }} 楼</a></p>
+    {% endif %}
+    {% if not item.read %}
+    <form method="post" action="/account/notifications/{{ item.id }}/read">
+      <button type="submit">标为已读并打开</button>
+    </form>
+    {% endif %}
+  </section>
+  {% else %}
+  <p class="empty">还没有通知。</p>
+  {% endfor %}
+</article>
+{% endblock %}

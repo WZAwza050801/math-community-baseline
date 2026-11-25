@@ -1,0 +1,236 @@
+"""主站入口：健康检查、公开 JSON 和阅读页。"""
+
+from __future__ import annotations
+
+import secrets
+from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from site_app.config import Settings
+from site_app.db import connect, init_db, seed_demo
+from site_app.errors import ApiError
+from site_app.read_api import (
+    community_detail,
+    community_index,
+    discussion_detail,
+    discussion_list,
+    home_payload,
+    news_detail,
+    news_list,
+    problem_detail,
+    problem_list,
+    search,
+    source_detail,
+)
+from site_app.textutil import render_blocks
+from site_app.writes import install
+
+ROOT = Path(__file__).resolve().parent
+templates = Jinja2Templates(directory=str(ROOT / "templates"))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings: Settings = app.state.settings
+    init_db(settings.db_path)
+    if settings.demo_fixtures:
+        with connect(settings.db_path) as conn:
+            seed_demo(conn)
+    yield
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    settings.check()
+    app = FastAPI(title="数学社区", lifespan=lifespan)
+    app.state.settings = settings
+    app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
+
+    @app.exception_handler(ApiError)
+    async def on_api_error(request: Request, exc: ApiError):
+        if request.url.path.startswith("/api/"):
+            return JSONResponse(exc.body(), status_code=exc.status)
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {"message": exc.message, "query": "", "scope": "all"},
+            status_code=exc.status,
+        )
+
+    @app.get("/health/live")
+    def health():
+        return {"status": "live"}
+
+    @app.get("/api/v1/home")
+    def api_home(request: Request):
+        with _conn(request) as conn:
+            return home_payload(conn, _origin(request), forum_ok=_forum_ok(request))
+
+    @app.get("/api/v1/news")
+    def api_news(request: Request, cursor: str | None = None, limit: int = 20):
+        with _conn(request) as conn:
+            return news_list(conn, _origin(request), cursor=cursor, limit=limit)
+
+    @app.get("/api/v1/news/{slug}")
+    def api_news_detail(slug: str, request: Request):
+        with _conn(request) as conn:
+            return news_detail(conn, _origin(request), slug)
+
+    @app.get("/api/v1/communities")
+    def api_communities(request: Request):
+        with _conn(request) as conn:
+            return community_index(conn)
+
+    @app.get("/api/v1/communities/{slug}")
+    def api_community(slug: str, request: Request, sort: str = "activity", cursor: str | None = None, limit: int = 20):
+        with _conn(request) as conn:
+            return community_detail(conn, _origin(request), slug, sort=sort, cursor=cursor, limit=limit, forum_ok=_forum_ok(request))
+
+    @app.get("/api/v1/discussions")
+    def api_discussions(request: Request, sort: str = "new", community: str | None = None, cursor: str | None = None, limit: int = 20):
+        with _conn(request) as conn:
+            return discussion_list(conn, _origin(request), sort=sort, community=community, cursor=cursor, limit=limit, forum_ok=_forum_ok(request))
+
+    @app.get("/api/v1/discussions/{topic_id}")
+    def api_discussion(topic_id: int, request: Request, postNumber: int | None = None):
+        with _conn(request) as conn:
+            return discussion_detail(conn, _origin(request), topic_id, post_number=postNumber, forum_ok=_forum_ok(request))
+
+    @app.get("/api/v1/problems")
+    def api_problems(request: Request, cursor: str | None = None, limit: int = 20):
+        with _conn(request) as conn:
+            return problem_list(conn, _origin(request), cursor=cursor, limit=limit)
+
+    @app.get("/api/v1/problems/{uid}")
+    def api_problem(uid: str, request: Request):
+        with _conn(request) as conn:
+            return problem_detail(conn, _origin(request), uid)
+
+    @app.get("/api/v1/search")
+    def api_search(request: Request, q: str = "", scope: str = "all", cursor: str | None = None, limit: int = 20):
+        with _conn(request) as conn:
+            return search(conn, _origin(request), q=q, scope=scope, cursor=cursor, limit=limit)
+
+    @app.get("/", response_class=HTMLResponse)
+    def page_home(request: Request):
+        with _conn(request) as conn:
+            home = home_payload(conn, _origin(request), forum_ok=_forum_ok(request))
+        return _page(request, "home.html", {"home": home})
+
+    @app.get("/news", response_class=HTMLResponse)
+    def page_news(request: Request):
+        with _conn(request) as conn:
+            listing = news_list(conn, _origin(request), cursor=None, limit=20)
+        return _page(request, "news_list.html", {"listing": listing})
+
+    @app.get("/news/{slug}", response_class=HTMLResponse)
+    def page_news_detail(slug: str, request: Request):
+        with _conn(request) as conn:
+            item = news_detail(conn, _origin(request), slug)
+        return _page(request, "news_detail.html", {"item": item})
+
+    @app.get("/communities", response_class=HTMLResponse)
+    def page_communities(request: Request):
+        with _conn(request) as conn:
+            index = community_index(conn)
+        return _page(request, "communities.html", {"index": index})
+
+    @app.get("/communities/{slug}", response_class=HTMLResponse)
+    def page_community(slug: str, request: Request, sort: str = "activity"):
+        with _conn(request) as conn:
+            item = community_detail(conn, _origin(request), slug, sort=sort, cursor=None, limit=20, forum_ok=_forum_ok(request))
+        return _page(request, "community.html", {"item": item, "sort": sort})
+
+    @app.get("/discussions", response_class=HTMLResponse)
+    def page_discussions(request: Request, sort: str = "new"):
+        with _conn(request) as conn:
+            listing = discussion_list(conn, _origin(request), sort=sort, community=None, cursor=None, limit=20, forum_ok=_forum_ok(request))
+        return _page(request, "discussions.html", {"listing": listing, "sort": sort})
+
+    @app.get("/discussions/{topic_id}", response_class=HTMLResponse)
+    def page_discussion(topic_id: int, request: Request, postNumber: int | None = None):
+        with _conn(request) as conn:
+            item = discussion_detail(conn, _origin(request), topic_id, post_number=postNumber, forum_ok=_forum_ok(request))
+        for post in item["posts"]:
+            post["html"] = render_blocks(post["blocks"])
+            post["reportIntent"] = "floor-report-" + secrets.token_hex(4)
+        return _page(request, "discussion.html", {"item": item})
+
+    @app.get("/problems", response_class=HTMLResponse)
+    def page_problems(request: Request):
+        with _conn(request) as conn:
+            listing = problem_list(conn, _origin(request), cursor=None, limit=20)
+        return _page(request, "problems.html", {"listing": listing})
+
+    @app.get("/problems/{uid}")
+    def page_problem(uid: str, request: Request):
+        with _conn(request) as conn:
+            item = problem_detail(conn, _origin(request), uid)
+        if item["aliasUsed"]:
+            return RedirectResponse(f"/problems/{item['problemUid']}", status_code=302)
+        return _page(request, "problem.html", {"item": item})
+
+    @app.get("/search", response_class=HTMLResponse)
+    def page_search(request: Request, q: str = "", scope: str = "all"):
+        if not q.strip():
+            message = "请输入关键词。" if "q" in request.query_params else ""
+            return _page(
+                request,
+                "search.html",
+                {"result": None, "query": "", "scope": scope, "message": message},
+            )
+        with _conn(request) as conn:
+            result = search(conn, _origin(request), q=q, scope=scope, cursor=None, limit=20)
+        return _page(request, "search.html", {"result": result, "query": q, "scope": scope, "message": ""})
+
+    @app.get("/sources/{source_id}", response_class=HTMLResponse)
+    def page_source(source_id: str, request: Request):
+        with _conn(request) as conn:
+            item = source_detail(conn, source_id)
+        return _page(request, "source.html", {"item": item})
+
+    install(app)
+    return app
+
+
+@contextmanager
+def _conn(request: Request):
+    conn = connect(request.app.state.settings.db_path)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _origin(request: Request) -> str:
+    return request.app.state.settings.public_origin
+
+
+def _forum_ok(request: Request) -> bool:
+    if not request.app.state.settings.demo_fixtures:
+        return True
+    return request.headers.get("x-demo-forum", "ok") != "down"
+
+
+def _page(request: Request, name: str, context: dict):
+    from site_app.writes import CLOSURE_EFFECT, SUPPORT_EMAIL, viewer_context
+
+    context.setdefault("query", "")
+    context.setdefault("scope", "all")
+    context.setdefault("supportEmail", SUPPORT_EMAIL)
+    context.setdefault("closureEffect", CLOSURE_EFFECT)
+    with _conn(request) as conn:
+        context["viewer"] = viewer_context(conn, request)
+    return templates.TemplateResponse(request, name, context)
+
+
+app = create_app()

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}新闻 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <p class="crumb"><a href="/">首页</a></p>
+  <h1>新闻</h1>
+  {% for item in listing["items"] %}
+  <article class="story">
+    <h2><a href="/news/{{ item.slug }}">{{ item.title }}</a></h2>
+    <p>{{ item.summary }}</p>
+    <p class="meta">{{ item.sourceName }}<br>{{ item.publishedAt }}</p>
+  </article>
+  {% else %}
+  <p class="state empty">暂时没有公开新闻。</p>
+  {% endfor %}
+</article>
+{% endblock %}

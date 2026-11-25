@@ -1,0 +1,16 @@
+{
+  "description": "数学社区小程序首版。未配置正式 AppID 时使用游客号，数据来自共用夹具。",
+  "packOptions": { "ignore": [], "include": [] },
+  "setting": {
+    "bundle": false,
+    "urlCheck": false,
+    "es6": true,
+    "postcss": true,
+    "minified": false
+  },
+  "compileType": "miniprogram",
+  "appid": "touristappid",
+  "projectname": "math-community",
+  "libVersion": "3.6.0",
+  "condition": {}
+}

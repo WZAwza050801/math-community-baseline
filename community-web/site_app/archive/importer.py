@@ -1,0 +1,330 @@
+"""把一份公开档案写成候选批次，校验通过后整批切换；失败不改当前批次。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+from site_app.db import connect, init_db, reindex
+from site_app.errors import ApiError
+
+PRIVATE_KEYS = {"privateNote", "private_note", "hiddenTitle", "email", "password", "token"}
+EVENT_TYPES = {"author_claim", "formal_verification", "overall_verification", "retraction"}
+PRECISIONS = {"year", "month", "day"}
+
+
+class ImportError(ApiError):
+    """这份批次不能成为当前公开档案。"""
+
+    def __init__(self, message: str, field_errors: dict | None = None):
+        super().__init__(422, "invalid_batch", message, field_errors)
+
+
+def dry_run(document: dict) -> dict:
+    public, withdrawn, counts = _validate(document)
+    return {"ok": True, "batchId": document.get("batchId"), "counts": counts, "problems": len(public), "withdrawn": len(withdrawn)}
+
+
+def apply_document(conn: sqlite3.Connection, document: dict, *, fail_after_rows: int | None = None) -> dict:
+    digest = _digest(document)
+    existing = conn.execute(
+        """
+        SELECT batch_id, counts_json FROM archive_batch
+        WHERE manifest_hash = ? AND state IN ('active', 'retired')
+        """,
+        (digest,),
+    ).fetchone()
+    if existing is not None:
+        return {
+            "batchId": existing["batch_id"],
+            "replayed": True,
+            "counts": json.loads(existing["counts_json"]),
+            "active": _active_id(conn) == existing["batch_id"],
+        }
+    public, withdrawn, counts = _validate(document)
+    batch_id = str(document["batchId"])
+    taken = conn.execute("SELECT state FROM archive_batch WHERE batch_id = ?", (batch_id,)).fetchone()
+    if taken is not None:
+        raise ImportError("这个批次号已经用过，而且内容不同。", {"batchId": "请使用新的批次号。"})
+    rows = _snapshot_rows(batch_id, public, withdrawn, document.get("cards") or [])
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for index, row in enumerate(rows, start=1):
+            conn.execute(
+                """
+                INSERT INTO archive_snapshot (batch_id, kind, item_key, body_json, withdrawn)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                row,
+            )
+            if fail_after_rows is not None and index >= fail_after_rows:
+                raise ImportError("候选写入中断，当前公开批次保持不变。")
+        _project(conn, batch_id)
+        previous = _active_id(conn)
+        if previous and previous != batch_id:
+            conn.execute("UPDATE archive_batch SET state = 'retired' WHERE batch_id = ?", (previous,))
+        conn.execute(
+            """
+            INSERT INTO archive_batch (batch_id, manifest_hash, state, counts_json, created_at)
+            VALUES (?, ?, 'active', ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+            """,
+            (batch_id, digest, json.dumps(counts, ensure_ascii=False)),
+        )
+        conn.execute("INSERT INTO archive_active (id, batch_id) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET batch_id = excluded.batch_id", (batch_id,))
+        reindex(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {"batchId": batch_id, "replayed": False, "counts": counts, "active": True}
+
+
+def rollback(conn: sqlite3.Connection, batch_id: str) -> dict:
+    row = conn.execute(
+        "SELECT batch_id, state, counts_json FROM archive_batch WHERE batch_id = ?",
+        (batch_id,),
+    ).fetchone()
+    if row is None or row["state"] not in {"active", "retired"}:
+        raise ImportError("只能回退到已经公开过的批次。", {"batchId": "没有这个批次。"})
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        previous = _active_id(conn)
+        _project(conn, batch_id)
+        if previous and previous != batch_id:
+            conn.execute("UPDATE archive_batch SET state = 'retired' WHERE batch_id = ?", (previous,))
+        conn.execute("UPDATE archive_batch SET state = 'active' WHERE batch_id = ?", (batch_id,))
+        conn.execute(
+            "INSERT INTO archive_active (id, batch_id) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET batch_id = excluded.batch_id",
+            (batch_id,),
+        )
+        reindex(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {"batchId": batch_id, "active": True, "counts": json.loads(row["counts_json"])}
+
+
+def _validate(document: dict) -> tuple[list[dict], list[dict], dict]:
+    if not isinstance(document, dict):
+        raise ImportError("批次必须是一个对象。")
+    batch_id = str(document.get("batchId", "")).strip()
+    if not batch_id or any(char not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-" for char in batch_id):
+        raise ImportError("批次号只能包含字母、数字、下划线和连字符。", {"batchId": "批次号无效。"})
+    _reject_private(document)
+    problems = document.get("problems")
+    withdrawn = document.get("withdrawn") or []
+    cards = document.get("cards") or []
+    if not isinstance(problems, list) or not isinstance(withdrawn, list) or not isinstance(cards, list):
+        raise ImportError("问题、撤下清单和题卡都必须是列表。")
+    public: list[dict] = []
+    seen: set[str] = set()
+    aliases: set[str] = set()
+    for item in problems:
+        _reject_private(item)
+        uid = str(item.get("problemUid", "")).strip()
+        if not uid or uid in seen:
+            raise ImportError("公开问题编号缺失或重复。", {"problemUid": uid or "缺失"})
+        if item.get("withdrawn") is True:
+            raise ImportError("撤下的问题要放进撤下清单，不能和公开问题混在一起。", {"problemUid": uid})
+        if not str(item.get("title", "")).strip() or not str(item.get("statement", "")).strip():
+            raise ImportError("公开问题需要标题和陈述。", {"problemUid": uid})
+        sources = item.get("sources") or []
+        if not sources:
+            raise ImportError("公开问题至少要有一条来源。", {"problemUid": uid})
+        for source in sources:
+            _reject_private(source)
+            if not all(str(source.get(key, "")).strip() for key in ("id", "title", "locator", "href")):
+                raise ImportError("来源需要编号、标题、位置和链接。", {"problemUid": uid})
+        for alias in item.get("aliases") or []:
+            alias = str(alias).strip()
+            if not alias or alias in aliases or alias in seen or alias == uid:
+                raise ImportError("别名重复，或和永久编号撞车。", {"alias": alias})
+            aliases.add(alias)
+        for event in item.get("events") or []:
+            _reject_private(event)
+            if event.get("eventType") not in EVENT_TYPES or event.get("datePrecision") not in PRECISIONS:
+                raise ImportError("事件类型或日期精度无效。", {"problemUid": uid})
+            if not str(event.get("occurredOn", "")).strip() or not str(event.get("sourceTitle", "")).strip():
+                raise ImportError("事件需要发生时间和来源标题。", {"problemUid": uid})
+        seen.add(uid)
+        public.append(item)
+    public_ids = {item["problemUid"] for item in public}
+    for item in public:
+        parent = item.get("parentUid")
+        if parent and parent not in public_ids:
+            raise ImportError("父题必须是本批次里的公开问题。", {"parentUid": parent})
+    withdrawn_ids: set[str] = set()
+    hidden: list[dict] = []
+    for item in withdrawn:
+        _reject_private(item)
+        if item.get("withdrawn") is not True:
+            raise ImportError("撤下清单里的每一条都要显式标记 withdrawn。", {"problemUid": item.get("problemUid", "")})
+        uid = str(item.get("problemUid", "")).strip()
+        if not uid or uid in public_ids or uid in withdrawn_ids or not str(item.get("title", "")).strip():
+            raise ImportError("撤下条目需要独立编号和标题。", {"problemUid": uid or "缺失"})
+        withdrawn_ids.add(uid)
+        hidden.append(item)
+    for card in cards:
+        _reject_private(card)
+        card_uid = str(card.get("cardUid", "")).strip()
+        problem_uid = card.get("problemUid")
+        reason = str(card.get("isolationReason") or "").strip()
+        if not card_uid:
+            raise ImportError("题卡需要编号。")
+        if problem_uid:
+            if problem_uid not in public_ids:
+                raise ImportError("题卡不能指向撤下的问题，也不能猜测一个不存在的编号。", {"cardUid": card_uid})
+        elif not reason:
+            raise ImportError("没有永久编号的题卡必须写下隔离原因，不能补一个推测编号。", {"cardUid": card_uid})
+    counts = {
+        "problems": len(public),
+        "withdrawn": len(hidden),
+        "aliases": sum(len(item.get("aliases") or []) for item in public),
+        "sources": sum(len(item.get("sources") or []) for item in public),
+        "events": sum(len(item.get("events") or []) for item in public),
+        "cards": len(cards),
+    }
+    return public, hidden, counts
+
+
+def _snapshot_rows(batch_id: str, public: list[dict], withdrawn: list[dict], cards: list[dict]) -> list[tuple]:
+    rows = []
+    for item in public:
+        rows.append((batch_id, "problem", item["problemUid"], json.dumps(item, ensure_ascii=False), 0))
+    for item in withdrawn:
+        rows.append((batch_id, "withdrawn", item["problemUid"], json.dumps(item, ensure_ascii=False), 1))
+    for card in cards:
+        rows.append((batch_id, "card", card["cardUid"], json.dumps(card, ensure_ascii=False), 0))
+    return rows
+
+
+def _project(conn: sqlite3.Connection, batch_id: str) -> None:
+    conn.execute("DELETE FROM problem_aliases")
+    conn.execute("DELETE FROM sources WHERE problem_uid IS NOT NULL")
+    conn.execute("DELETE FROM events")
+    conn.execute("DELETE FROM cards")
+    conn.execute("DELETE FROM problems")
+    problems = conn.execute(
+        "SELECT body_json FROM archive_snapshot WHERE batch_id = ? AND kind = 'problem' AND withdrawn = 0 ORDER BY item_key",
+        (batch_id,),
+    ).fetchall()
+    for stored in problems:
+        item = json.loads(stored["body_json"])
+        conn.execute(
+            """
+            INSERT INTO problems (
+              problem_uid, title, statement, assumptions, overall_status, scope_kind, parent_uid, classifications
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                item["problemUid"],
+                item["title"],
+                item["statement"],
+                item.get("assumptions"),
+                item.get("overallStatus") or "pending_verification",
+                item.get("scopeKind") or "overall",
+                item.get("parentUid"),
+                json.dumps(item.get("classifications") or [], ensure_ascii=False),
+            ),
+        )
+        for alias in item.get("aliases") or []:
+            conn.execute(
+                "INSERT INTO problem_aliases (alias, problem_uid) VALUES (?, ?)",
+                (alias, item["problemUid"]),
+            )
+        for source in item.get("sources") or []:
+            conn.execute(
+                "INSERT INTO sources (id, problem_uid, title, locator, href) VALUES (?, ?, ?, ?, ?)",
+                (source["id"], item["problemUid"], source["title"], source["locator"], source["href"]),
+            )
+        for event in item.get("events") or []:
+            conn.execute(
+                """
+                INSERT INTO events (
+                  id, problem_uid, event_type, occurred_on, date_precision, scope, statement_ref,
+                  source_title, source_href, verification_status, supersedes_id, contributor_handle,
+                  affects_overall, is_public
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                """,
+                (
+                    event["id"],
+                    item["problemUid"],
+                    event["eventType"],
+                    event["occurredOn"],
+                    event["datePrecision"],
+                    event.get("scope") or item.get("scopeKind") or "overall",
+                    event.get("statementRef") or item["problemUid"],
+                    event["sourceTitle"],
+                    event.get("sourceHref"),
+                    event.get("verificationStatus") or "submitted",
+                    event.get("supersedesId"),
+                    event.get("contributorHandle"),
+                    1 if event.get("affectsOverall") else 0,
+                ),
+            )
+    cards = conn.execute(
+        "SELECT body_json FROM archive_snapshot WHERE batch_id = ? AND kind = 'card' ORDER BY item_key",
+        (batch_id,),
+    ).fetchall()
+    for stored in cards:
+        card = json.loads(stored["body_json"])
+        conn.execute(
+            "INSERT INTO cards (card_uid, problem_uid, isolation_reason) VALUES (?, ?, ?)",
+            (card["cardUid"], card.get("problemUid"), card.get("isolationReason")),
+        )
+
+
+def _reject_private(value) -> None:
+    if isinstance(value, dict):
+        found = PRIVATE_KEYS.intersection(value)
+        if found:
+            raise ImportError("批次只接受公开字段。", {"private": sorted(found)[0]})
+        for item in value.values():
+            _reject_private(item)
+    elif isinstance(value, list):
+        for item in value:
+            _reject_private(item)
+
+
+def _digest(document: dict) -> str:
+    raw = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _active_id(conn: sqlite3.Connection) -> str | None:
+    row = conn.execute("SELECT batch_id FROM archive_active WHERE id = 1").fetchone()
+    return None if row is None else row["batch_id"]
+
+
+def main(argv: list[str] | None = None) -> int:
+    from site_app.config import Settings
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) < 2 or args[0] not in {"dry-run", "apply", "rollback"}:
+        print("用法: python -m site_app.archive.importer dry-run|apply|rollback <文件或批次号>", file=sys.stderr)
+        return 2
+    settings = Settings.from_env()
+    settings.check()
+    init_db(settings.db_path)
+    command, target = args[0], args[1]
+    with connect(settings.db_path) as conn:
+        if command == "dry-run":
+            result = dry_run(json.loads(Path(target).read_text(encoding="utf-8")))
+        elif command == "apply":
+            result = apply_document(conn, json.loads(Path(target).read_text(encoding="utf-8")))
+        else:
+            result = rollback(conn, target)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except ImportError as exc:
+        print(json.dumps(exc.body(), ensure_ascii=False), file=sys.stderr)
+        raise SystemExit(1) from exc
