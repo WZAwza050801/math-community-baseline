@@ -11,7 +11,9 @@ page { background: #e8eaed; color: #24292e; font-size: 30rpx; }
 .author { width: 140rpx; background: #e7f6fa; color: #1c86a0; font-weight: 700; padding: 16rpx 12rpx; }
 .body { flex: 1; min-width: 0; padding: 16rpx; }
 .floor-no { width: 64rpx; color: #2aa8c4; font-weight: 700; text-align: right; padding: 16rpx 8rpx; }
-.formula { overflow-x: auto; white-space: nowrap; background: #fff; }
+.formula { max-width: 100%; box-sizing: border-box; overflow-x: auto; white-space: pre; background: #fff; }
+.post-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-block { max-width: 100%; box-sizing: border-box; overflow-x: auto; white-space: pre; font-family: monospace; }
 .state { color: #c44536; }
 .empty { color: #6a737d; }
 .field { background: #fff; padding: 16rpx 20rpx; margin-bottom: 16rpx; }

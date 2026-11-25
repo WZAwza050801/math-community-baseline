@@ -28,3 +28,23 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 
 - `node community-mobile/scripts/cross_check.mjs` 对 `http://127.0.0.1:8000`：热帖序、102#3、Q-A、搜索「数论」与夹具一致。
 - App 搜索在有 API 时改读 `/api/v1/search`。widget / 小程序相关测试通过。
+
+## 2026-11-25 L12 Windows 接手续验
+
+用户确认 L9 已停止后，Codex 接手 `community-web/` 与 `community-mobile/`。代码仍在这两个原工作目录；独立本地 Git 快照和服务器检出不会自动更新。
+
+- 网站新增公开来源接口 `GET /api/v1/sources/{source_id}`，按来源 ID 返回标题、定位、关联问题和来源说明；未知来源返回 404。回归测试在 `tests/test_read_path.py`。
+- Flutter 新闻详情、专题目录/详情、讨论楼层、问题档案和来源均读取网站 API；错误及撤下状态不再显示过期夹具，讨论中的引用/赞同/举报仅对当前可见楼层提供。问题日期精度与核验状态按服务端事件展示。问题页可返回已打开的原楼层而不重复请求。
+- 网站 `uv run --locked pytest -q`：30 passed。小程序 `node --test`：12 passed、1 skipped；设置 `COMMUNITY_LIVE=1` 并连接本机网站后 13 passed、0 skipped。`node scripts/cross_check.mjs` 核对热帖 102/101/103/104/105/106/107/108/109/110、102#3、Q-A 待核验状态和「数论」搜索首项。
+- Flutter `flutter test --concurrency=1`：11 passed；`flutter analyze`：No issues found。Android API 35 虚拟设备 `app01-poc` 已启动，debug APK 安装成功；实机 UI 从新闻走到 102#3、Q-A、`source-01` 并返回原楼，API 读取成功。此为虚拟设备实测，仍没有实体 Android 手机验收。
+- 本轮 Android 模拟器 APK 使用 `COMMUNITY_ORIGIN=http://10.0.2.2:8000`，位于 `app/build/app/outputs/flutter-apk/app-debug.apk`。项目默认 8000 端口的测试网站可按本文件首页命令启动；模拟器 API 地址是宿主机别名，真机需使用电脑局域网地址。
+- 测试使用 `SITE_ENV=test`、合成夹具和系统临时 SQLite。网站 Starlette 有一条 `httpx` 用法弃用警告；Gradle 对 `applicationVariants`、Kotlin 插件等有弃用警告，但构建成功。
+- 未完成：微信开发者工具/AppID/微信真机；Discourse 与真实邮件；Mac/Xcode/iOS；实体 Android 设备、正式域名/HTTPS 和发布。当前 Flutter 仍没有所有写作/账号页面的原生联调覆盖；已有隔离接口与 widget 测试不能替代平台实测。
+
+## 2026-11-25 L12 联合验收补充：来源与公式
+
+- 小程序来源页接入 `GET /api/v1/sources/{id}`，从问题打开来源后可直接回栈内同一楼层；若楼层不在返回栈，冷启动时替换来源页为目标楼层。新增来源 API、路由参数和返回栈测试。
+- 小程序与 Flutter 将 `$$...$$` 块级公式和 fenced code 拆开显示，横向滚动限制在公式/代码块内，普通正文可以换行。Flutter widget 检查 `formula-block-0` 视口不超过模拟器视口宽度；小程序 Node 检查公式、代码块解析和状态。
+- 追加后实站 Node 全量 `node --test`：18 passed、0 skipped；Flutter `flutter test --concurrency=1`：11 passed；`flutter analyze`：No issues found；网站 `uv run --locked pytest -q`：30 passed、1 条既有 Starlette/httpx 弃用警告。
+- 小程序与 Flutter 将 `$$...$$` 块级公式和 fenced code 拆成独立局部横向滚动区，普通正文按段落换行。Flutter widget 检查 `formula-block-0` 视口不超过设备宽；小程序 Node 检查公式/代码分块。微信页面布局仍待开发者工具验收。
+- 最终代码重新构建 Android debug APK 并在 API 35 AVD 强停后冷启动；UIAutomator 观察到首页新闻 → 102#3 → Q-A → source-01 → 原楼。公式水平滚动区为屏幕内局部视口，设备宽 1080 px、公式视口约 975 px。APK 使用模拟器地址 `10.0.2.2:8000`；真实 Android 手机待验。

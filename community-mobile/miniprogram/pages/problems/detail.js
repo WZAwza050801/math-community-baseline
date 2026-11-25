@@ -23,7 +23,10 @@ Page({
   },
   openSource() {
     if (!this.data.sourceId) return;
-    wx.navigateTo({ url: `/pages/source/index?id=${this.data.sourceId}` });
+    const returnPath = this.data.floorTopic && this.data.floorPost
+      ? `&topicId=${this.data.floorTopic}&postNumber=${this.data.floorPost}`
+      : "";
+    wx.navigateTo({ url: `/pages/source/index?id=${this.data.sourceId}${returnPath}` });
   },
   openFloor() {
     if (!this.data.floorTopic) return;

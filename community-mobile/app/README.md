@@ -12,6 +12,8 @@ flutter run -d windows
 
 在 `community-mobile/app` 目录执行。`flutter test` 覆盖阅读路径与隔离联调（同一 `user-a`、证明 intent、引用、举报/申诉、屏蔽、注销）。请求字段在 `lib/community_api.dart`，与小程序共用接口。总回执见 `../ACCEPTANCE.md`。
 
+网站运行时，App 从公开接口读取首页、新闻详情、专题目录和详情、讨论楼层、开放问题档案、来源与搜索。服务器返回撤下或错误时，App 显示当前状态并提供重试，不使用旧夹具覆盖服务端结果。问题事件保留日期精度、作用范围与核验状态；从问题页返回已打开的楼层时复用原页面。
+
 本机 Android SDK 已装在 `%LOCALAPPDATA%\Android\Sdk`（cmdline-tools + platform 35/36 + build-tools）。`flutter doctor` 的 Android toolchain 通过后可：
 
 ```shell
@@ -20,6 +22,14 @@ flutter build apk --debug
 ```
 
 APK 默认在 `build/app/outputs/flutter-apk/app-debug.apk`。真机需开启 USB 调试，并把 App 请求 origin 改成电脑局域网地址。仍没有 Mac / Xcode，iOS 模拟器与 TestFlight 见 `MAC_HANDOFF.md`。
+
+Android 模拟器通过 `10.0.2.2` 访问宿主机网站：
+
+```powershell
+flutter run -d emulator-5554 --dart-define=COMMUNITY_ORIGIN=http://10.0.2.2:8000
+```
+
+Android 真机使用电脑的局域网地址，例如 `--dart-define=COMMUNITY_ORIGIN=http://192.168.1.20:8000`。不要把模拟器或真机地址写入源码。当前工作区生成的 debug APK 配置为 Android 模拟器地址；实体设备请按上述命令重新构建。
 
 若默认 Maven 站点访问超时，可在完成 `flutter pub get --enforce-lockfile` 后使用项目的可选镜像配置。在 `community-mobile/app/android` 执行：
 

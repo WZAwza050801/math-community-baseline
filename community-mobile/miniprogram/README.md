@@ -2,7 +2,9 @@
 
 工程根目录是本文件夹。用微信开发者工具导入 `community-mobile/miniprogram`。当前机器没有开发者工具，也没有 AppID，所以页面可以准备，工具走查还不能做。
 
-阅读页使用 `fixtures/demo.json`，与 `community-mobile/contracts/v1/demo.json` 相同。登录、验证、发表证明、引用质疑、修订、举报、本人风评和申诉调用本机网站接口 `http://127.0.0.1:8000`。没有调用 `wx.login`。
+`fixtures/demo.json` 与 `community-mobile/contracts/v1/demo.json` 相同，可在 `app.js` 将 `useFixture` 设为 `true` 做离线演示。默认使用本机网站接口 `http://127.0.0.1:8000` 读取首页、新闻、专题、讨论楼层、问题、来源和搜索；登录、验证、发表证明、引用质疑、修订、举报、本人风评和申诉也共用这些接口。问题和来源保留稳定 ID 与服务端状态；来源页会返回已打开的对应楼层，冷启动时用目标楼层替换来源页。讨论中的块级公式和代码分别在自身横向滚动容器中展示，正文可换行。没有调用 `wx.login`。
+
+本机尚无微信开发者工具和 AppID，不能把 Node 测试当作页面编译或真机走查。网站运行命令见 `community-web/README.md`；开发者工具导入 `community-mobile/miniprogram/` 后需在微信环境单独确认导航、视口和授权行为。
 
 ## 测试
 
@@ -11,7 +13,7 @@
 在本目录执行：
 
 ```shell
-node --test test/read_path.test.js test/client_state.test.js test/participate.test.js
+node --test
 ```
 
-`participate.test.js` 会自己拉起一个隔离的网站进程，用临时 SQLite 核同一账号、问题 Q-A 和讨论 102 第 3 楼。
+测试使用 Node.js 22。默认纯逻辑测试覆盖共享 ID、撤下/错误状态、公式块和来源返回；`participate.test.js`、`read_model.test.js` 会自己拉起隔离网站进程并使用临时 SQLite。可选地设置 `COMMUNITY_LIVE=1` 与 `COMMUNITY_ORIGIN=http://127.0.0.1:8000`，与正在运行的网站核对实时对象。

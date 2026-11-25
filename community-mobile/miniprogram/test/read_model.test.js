@@ -6,7 +6,7 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { callApi } = require("../utils/client");
-const { homeView, discussionView, problemView, searchView, newsDetailView } = require("../utils/read_model");
+const { homeView, discussionView, problemView, searchView, newsDetailView, sourceView } = require("../utils/read_model");
 const demo = require("../fixtures/demo.json");
 
 const webRoot = path.resolve(__dirname, "../../../community-web");
@@ -42,12 +42,26 @@ test("long formula stays on the floor and a missing floor is not the title", () 
   assert.equal(floor.targetPostNumber, 3);
   assert.equal(floor.problemUid, "Q-A");
   assert.equal(floor.longFormula, true);
+  const blocks = floor.posts.find((post) => post.postNumber === 3).contentBlocks;
+  assert.ok(blocks.some((block) => block.type === "formula" && block.text.includes("pmatrix")));
+  assert.ok(blocks.some((block) => block.type === "code" && block.text.includes("pending")));
   assert.equal(discussionView(null).targetState, "error");
   const problem = problemView(demo.problemQA);
   assert.equal(problem.item.overallStatus, "pending_verification");
   assert.equal(problem.sourceId, "source-01");
   assert.equal(searchView(demo.searchShulun, "数论").items[0].id, "Q-A");
   assert.equal(searchView(null, "", "").state, "empty");
+});
+
+test("withdrawn discussion and source errors have explicit states", () => {
+  const withdrawn = discussionView({ topic: null, posts: [], targetState: "withdrawn", targetPostNumber: 3 });
+  assert.equal(withdrawn.targetState, "withdrawn");
+  assert.equal(withdrawn.message, "这一楼已经撤下。");
+  assert.deepEqual(withdrawn.posts, []);
+  const source = sourceView({ id: "source-01", title: "合成讲义", locator: "第 2 节", problemUid: "Q-A" });
+  assert.equal(source.source.id, "source-01");
+  assert.equal(source.state, "ok");
+  assert.equal(sourceView(null, "来源暂不可用。").state, "error");
 });
 
 test.before(async () => {
@@ -106,6 +120,9 @@ test("live home, floor, problem and search use the same ids", async () => {
   assert.equal(problem.floorTopic, 102);
   assert.equal(problem.floorPost, 3);
   assert.equal(problem.sourceId, "source-01");
+  const source = sourceView((await callApi(fetch, origin, { path: "/api/v1/sources/source-01" })).body);
+  assert.equal(source.source.id, "source-01");
+  assert.equal(source.source.problemUid, "Q-A");
   const found = searchView((await callApi(fetch, origin, { path: "/api/v1/search?q=" + encodeURIComponent("数论") })).body, "数论");
   assert.equal(found.items[0].id, "Q-A");
   const news = newsDetailView((await callApi(fetch, origin, { path: "/api/v1/news/news-demo-01" })).body);

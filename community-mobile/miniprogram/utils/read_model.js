@@ -42,7 +42,8 @@ function discussionView(payload, message) {
     return {
       ...post,
       excerpt: source.slice(0, 40),
-      longFormula: /pmatrix|\\begin\{/.test(source)
+      longFormula: /pmatrix|\\begin\{/.test(source),
+      contentBlocks: contentBlocks(source)
     };
   });
   return {
@@ -54,6 +55,27 @@ function discussionView(payload, message) {
     message: payload.targetState === "missing" ? "没有这一楼。" : payload.targetState === "withdrawn" ? "这一楼已经撤下。" : "",
     longFormula: posts.some((post) => post.longFormula)
   };
+}
+
+function contentBlocks(source) {
+  return String(source).split(/(\$\$[\s\S]*?\$\$|```[\s\S]*?```)/g)
+    .filter(Boolean)
+    .map((text) => {
+      if (text.startsWith("$$") && text.endsWith("$$")) {
+        return { type: "formula", text: text.slice(2, -2) };
+      }
+      if (text.startsWith("```") && text.endsWith("```")) {
+        return { type: "code", text: text.slice(3, -3) };
+      }
+      return { type: "text", text };
+    });
+}
+
+function sourceView(payload, message) {
+  if (!payload) {
+    return { source: null, state: "error", message: message || "这个来源暂时不能读取。" };
+  }
+  return { source: payload, state: "ok", message: "" };
 }
 
 function problemView(payload, message) {
@@ -94,4 +116,4 @@ function newsDetailView(item, message) {
   };
 }
 
-module.exports = { homeView, discussionView, problemView, searchView, newsDetailView };
+module.exports = { homeView, discussionView, problemView, searchView, newsDetailView, sourceView };

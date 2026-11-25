@@ -111,6 +111,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with _conn(request) as conn:
             return problem_detail(conn, _origin(request), uid)
 
+    @app.get("/api/v1/sources/{source_id}")
+    def api_source(source_id: str, request: Request):
+        with _conn(request) as conn:
+            return source_detail(conn, source_id)
+
     @app.get("/api/v1/search")
     def api_search(request: Request, q: str = "", scope: str = "all", cursor: str | None = None, limit: int = 20):
         with _conn(request) as conn:

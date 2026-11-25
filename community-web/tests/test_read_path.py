@@ -91,6 +91,15 @@ def test_w09_problem_alias_and_timeline(client):
     assert missing.status_code == 404
 
 
+def test_public_source_api(client):
+    source = client.get("/api/v1/sources/source-01")
+    assert source.status_code == 200
+    assert source.json()["id"] == "source-01"
+    assert source.json()["problemUid"] == "Q-A"
+    assert source.json()["note"] == "这是可分发的合成来源，不是正式文献。"
+    assert client.get("/api/v1/sources/unknown-source").status_code == 404
+
+
 def test_w12_news_paths_and_withdrawn(client):
     page = client.get("/news/news-demo-01")
     assert page.status_code == 200

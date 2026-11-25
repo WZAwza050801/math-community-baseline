@@ -1,7 +1,7 @@
 import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
 import 'package:community_app/read_path.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();

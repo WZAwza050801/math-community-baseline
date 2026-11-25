@@ -13,6 +13,9 @@ test("live home, floor and problem match the shared fixture", { skip: !process.e
   const problem = await (await fetch(`${base}/api/v1/problems/Q-A`)).json();
   assert.equal(problem.problemUid, demo.problemQA.problemUid);
   assert.equal(problem.overallStatus, demo.problemQA.overallStatus);
+  const source = await (await fetch(`${base}/api/v1/sources/source-01`)).json();
+  assert.equal(source.problemUid, problem.problemUid);
+  assert.equal(source.id, demo.floor.sourceId);
   const login = await (await fetch(`${base}/api/v1/auth/login`, {
     method: "POST",
     headers: { "content-type": "application/json" },

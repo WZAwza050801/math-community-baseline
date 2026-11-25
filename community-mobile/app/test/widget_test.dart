@@ -12,14 +12,222 @@ void main() {
   });
 
   test('shared fixture keeps the website ids', () {
-    expect(bundle.topTopicIds, [102, 101, 103, 104, 105, 106, 107, 108, 109, 110]);
+    expect(bundle.topTopicIds, [
+      102,
+      101,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109,
+      110,
+    ]);
     expect(bundle.floorLink['topicId'], 102);
     expect(bundle.floorLink['postNumber'], 3);
     expect(bundle.problem['problemUid'], 'Q-A');
     expect(bundle.problem['overallStatus'], 'pending_verification');
   });
 
-  testWidgets('news reaches floor 3, the problem, the source, and back', (WidgetTester tester) async {
+  testWidgets('withdrawn discussion does not show fixture content', (
+    tester,
+  ) async {
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') {
+          return {
+            'news': bundle.news,
+            'topTopics': bundle.topTopics,
+            'topicsState': 'ok',
+          };
+        }
+        throw ApiException(404, '这个讨论已经撤下或不存在。');
+      },
+    );
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    expect(find.text('这个讨论已经撤下或不存在。'), findsOneWidget);
+    expect(find.byKey(const Key('post-3')), findsNothing);
+    expect(find.byKey(const Key('quote-floor')), findsNothing);
+  });
+
+  testWidgets('withdrawn floor cannot be quoted, liked, or reported', (
+    tester,
+  ) async {
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') {
+          return {
+            'news': bundle.news,
+            'topTopics': bundle.topTopics,
+            'topicsState': 'ok',
+          };
+        }
+        return {
+          'topic': {'id': 102, 'title': '讨论 102'},
+          'posts': [],
+          'targetPostNumber': 3,
+          'targetState': 'withdrawn',
+          'problemUids': ['Q-B'],
+        };
+      },
+    );
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    expect(find.text('这一楼已经撤下。'), findsOneWidget);
+    expect(find.byKey(const Key('quote-floor')), findsNothing);
+    expect(find.byKey(const Key('like-floor')), findsNothing);
+    expect(find.byKey(const Key('report-floor')), findsNothing);
+  });
+
+  testWidgets('withdrawn live news does not show fixture content', (
+    tester,
+  ) async {
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') {
+          return {
+            'news': bundle.news,
+            'topTopics': bundle.topTopics,
+            'topicsState': 'ok',
+          };
+        }
+        throw ApiException(404, '这篇内容已经撤下或不存在。');
+      },
+    );
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('news-news-demo-01')));
+    await tester.pumpAndSettle();
+    expect(find.text('这篇内容已经撤下或不存在。'), findsOneWidget);
+    expect(find.text('学院简讯：数论讨论进入第三楼'), findsNothing);
+    expect(find.byKey(const Key('open-floor')), findsNothing);
+  });
+
+  testWidgets('live problem and source keep the server ids and return path', (
+    tester,
+  ) async {
+    final paths = <String>[];
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        paths.add(path);
+        if (path == '/api/v1/home') {
+          return {
+            'news': bundle.news,
+            'topTopics': bundle.topTopics,
+            'topicsState': 'ok',
+          };
+        }
+        if (path == '/api/v1/problems/Q-A') {
+          return {
+            'problemUid': 'Q-A',
+            'title': '服务端问题标题',
+            'statement': '服务端陈述',
+            'assumptions': '紧性假设',
+            'overallStatusLabel': '当前状态待核验',
+            'events': [
+              {
+                'id': 'E1',
+                'occurredOn': '2024',
+                'datePrecision': 'year',
+                'scope': 'overall',
+                'verificationStatus': 'submitted',
+              },
+            ],
+            'sources': [
+              {'id': 'source-01', 'title': '服务端来源标题', 'locator': '第 2 节'},
+            ],
+            'discussions': [
+              {'topicId': 102, 'postNumber': 3},
+            ],
+          };
+        }
+        if (path == '/api/v1/sources/source-01') {
+          return {
+            'id': 'source-01',
+            'title': '服务端来源标题',
+            'locator': '第 2 节',
+            'note': '来源核验说明',
+          };
+        }
+        if (path == '/api/v1/discussions/102?postNumber=3') {
+          return bundle.discussion(102)!;
+        }
+        throw ApiException(404, '没有这个公开内容。');
+      },
+    );
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-problem')));
+    await tester.pumpAndSettle();
+    expect(find.text('服务端问题标题'), findsOneWidget);
+    expect(find.textContaining('2024（只记年份）'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('source-source-01')));
+    await tester.pumpAndSettle();
+    expect(find.text('来源核验说明'), findsOneWidget);
+    expect(paths, contains('/api/v1/sources/source-01'));
+    Navigator.of(tester.element(find.byType(SourcePage))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('back-floor')));
+    await tester.pumpAndSettle();
+    expect(paths, contains('/api/v1/discussions/102?postNumber=3'));
+    expect(
+      paths
+          .where((path) => path == '/api/v1/discussions/102?postNumber=3')
+          .length,
+      1,
+    );
+  });
+
+  testWidgets(
+    'live community page uses the server topic list and empty state',
+    (tester) async {
+      final paths = <String>[];
+      final api = CommunityApi(
+        origin: 'http://127.0.0.1',
+        send: (method, path, json, token) async {
+          paths.add(path);
+          if (path == '/api/v1/home') {
+            return {
+              'news': bundle.news,
+              'topTopics': bundle.topTopics,
+              'topicsState': 'ok',
+            };
+          }
+          if (path == '/api/v1/communities') {
+            return bundle.raw['communities'] as Map<String, dynamic>;
+          }
+          if (path == '/api/v1/communities/empty-seminar') {
+            return bundle.raw['emptyCommunity'] as Map<String, dynamic>;
+          }
+          throw ApiException(404, '专题不存在。');
+        },
+      );
+      await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('社区'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('community-empty-seminar')));
+      await tester.pumpAndSettle();
+      expect(find.text('这个专题还没有公开主题。'), findsOneWidget);
+      expect(paths, contains('/api/v1/communities/empty-seminar'));
+    },
+  );
+
+  testWidgets('news reaches floor 3, the problem, the source, and back', (
+    WidgetTester tester,
+  ) async {
     await tester.pumpWidget(CommunityApp(bundle: bundle));
     await tester.tap(find.byKey(const Key('news-news-demo-01')));
     await tester.pumpAndSettle();
@@ -27,22 +235,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('post-3')), findsOneWidget);
     expect(find.textContaining('pmatrix'), findsOneWidget);
+    final formulaWidth = tester
+        .getSize(find.byKey(const Key('formula-block-0')))
+        .width;
+    final viewportWidth =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    expect(formulaWidth, lessThanOrEqualTo(viewportWidth));
     expect(find.textContaining('\$100'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('open-problem')));
     await tester.pumpAndSettle();
     expect(find.text('当前状态待核验'), findsOneWidget);
-    expect(find.text('2024（只记年份）'), findsOneWidget);
+    expect(find.textContaining('2024（只记年份）'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('open-source')));
+    await tester.tap(find.byKey(const Key('source-source-01')));
     await tester.pumpAndSettle();
     expect(find.text('合成讲义：紧性假设笔记'), findsOneWidget);
+    Navigator.of(tester.element(find.byType(SourcePage))).pop();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('back-floor')));
     await tester.tap(find.byKey(const Key('back-floor')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('post-3')), findsOneWidget);
   });
 
-  testWidgets('search, empty community, and missing discussion', (WidgetTester tester) async {
+  testWidgets('search, empty community, and missing discussion', (
+    WidgetTester tester,
+  ) async {
     await tester.pumpWidget(CommunityApp(bundle: bundle));
     await tester.tap(find.byKey(const Key('open-search')));
     await tester.pumpAndSettle();
@@ -66,7 +285,9 @@ void main() {
     expect(find.text('这个讨论已经撤下或不存在。'), findsOneWidget);
   });
 
-  testWidgets('report, block, logout, and closure use different actions', (WidgetTester tester) async {
+  testWidgets('report, block, logout, and closure use different actions', (
+    WidgetTester tester,
+  ) async {
     final calls = <String>[];
     final api = CommunityApi(
       origin: 'http://127.0.0.1',
@@ -79,6 +300,20 @@ void main() {
             'topicsState': 'ok',
           };
         }
+        if (path.startsWith('/api/v1/news/')) {
+          final slug = path.split('/').last;
+          final item = bundle.news.firstWhere((row) => row['slug'] == slug);
+          return {
+            ...item,
+            'body': item['summary'],
+            'byline': '合成编辑',
+            'sourceUrl': 'https://example.test/source',
+            'problemUids': slug == 'news-demo-01' ? ['Q-A'] : <String>[],
+            'discussion': slug == 'news-demo-01'
+                ? {'topicId': 102, 'postNumber': 3}
+                : null,
+          };
+        }
         if (path.startsWith('/api/v1/discussions/')) {
           return bundle.discussion(102)!;
         }
@@ -86,7 +321,11 @@ void main() {
           return {'liked': true, 'likeCount': 1};
         }
         if (path == '/api/v1/reports') {
-          return {'reportId': 'rep-widget', 'pointsChanged': false, 'state': 'open'};
+          return {
+            'reportId': 'rep-widget',
+            'pointsChanged': false,
+            'state': 'open',
+          };
         }
         if (path.startsWith('/api/v1/me/blocks/')) {
           return {'handle': path.split('/').last, 'blocked': method == 'PUT'};
@@ -103,7 +342,7 @@ void main() {
                 'appealState': 'none',
                 'topicId': 102,
                 'postNumber': 2,
-              }
+              },
             ],
           };
         }
@@ -114,7 +353,11 @@ void main() {
           return {'ok': true, 'accountClosed': false};
         }
         if (path == '/api/v1/account/closure') {
-          return {'closureId': 'cls-widget', 'duplicate': false, 'wechatUnbindOnly': false};
+          return {
+            'closureId': 'cls-widget',
+            'duplicate': false,
+            'wechatUnbindOnly': false,
+          };
         }
         return {};
       },
@@ -127,7 +370,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('open-floor')));
     await tester.pumpAndSettle();
-    expect(calls.any((call) => call.contains('/api/v1/discussions/102')), isTrue);
+    expect(
+      calls.any((call) => call.contains('/api/v1/discussions/102')),
+      isTrue,
+    );
     await tester.ensureVisible(find.byKey(const Key('like-floor')));
     await tester.tap(find.byKey(const Key('like-floor')));
     await tester.pumpAndSettle();
@@ -139,7 +385,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls.any((call) => call.contains('/like')), isTrue);
     expect(calls, contains('POST /api/v1/reports'));
-    expect(calls.any((call) => call.startsWith('PUT /api/v1/me/blocks/')), isTrue);
+    expect(
+      calls.any((call) => call.startsWith('PUT /api/v1/me/blocks/')),
+      isTrue,
+    );
 
     Navigator.of(tester.element(find.byType(DiscussionPage))).pop();
     await tester.pumpAndSettle();
@@ -151,31 +400,63 @@ void main() {
     final accountScroll = find.descendant(
       of: find.byType(AccountTab),
       matching: find.byWidgetPredicate(
-        (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
       ),
     );
-    await tester.scrollUntilVisible(find.byKey(const Key('load-reputation')), 400, scrollable: accountScroll);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('load-reputation')),
+      400,
+      scrollable: accountScroll,
+    );
     await tester.tap(find.byKey(const Key('load-reputation')));
     await tester.pumpAndSettle();
     expect(calls, contains('GET /api/v1/me/reputation'));
-    await tester.scrollUntilVisible(find.byKey(const Key('reputation-dec-widget')), 200, scrollable: accountScroll);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('reputation-dec-widget')),
+      200,
+      scrollable: accountScroll,
+    );
     await tester.tap(find.byKey(const Key('reputation-dec-widget')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('appeal-reason')), '这是独立申诉。');
-    await tester.scrollUntilVisible(find.byKey(const Key('submit-appeal')), 200, scrollable: accountScroll);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('submit-appeal')),
+      200,
+      scrollable: accountScroll,
+    );
     await tester.tap(find.byKey(const Key('submit-appeal')));
     await tester.pumpAndSettle();
     expect(calls, contains('POST /api/v1/me/appeals'));
-    await tester.scrollUntilVisible(find.byKey(const Key('block-handle')), 400, scrollable: accountScroll);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('block-handle')),
+      400,
+      scrollable: accountScroll,
+    );
     await tester.enterText(find.byKey(const Key('block-handle')), 'qiao-bei');
-    await tester.scrollUntilVisible(find.byKey(const Key('block-user')), 200, scrollable: accountScroll);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('block-user')),
+      200,
+      scrollable: accountScroll,
+    );
     await tester.tap(find.byKey(const Key('block-user')));
     await tester.pumpAndSettle();
     expect(calls, contains('PUT /api/v1/me/blocks/qiao-bei'));
-    await tester.scrollUntilVisible(find.textContaining('不是只退出这一台设备'), 400, scrollable: accountScroll);
+    await tester.scrollUntilVisible(
+      find.textContaining('不是只退出这一台设备'),
+      400,
+      scrollable: accountScroll,
+    );
     expect(find.textContaining('不是只解除微信绑定'), findsOneWidget);
-    await tester.enterText(find.byKey(const Key('closure-confirmation')), '注销社区账号');
-    await tester.scrollUntilVisible(find.byKey(const Key('close-account')), 200, scrollable: accountScroll);
+    await tester.enterText(
+      find.byKey(const Key('closure-confirmation')),
+      '注销社区账号',
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('close-account')),
+      200,
+      scrollable: accountScroll,
+    );
     await tester.drag(accountScroll, const Offset(0, -220));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('close-account')));

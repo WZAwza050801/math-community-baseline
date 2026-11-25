@@ -35,6 +35,12 @@ if (problem.problemUid !== "Q-A" || problem.overallStatus !== "pending_verificat
   process.exit(1);
 }
 
+const source = await get("/api/v1/sources/source-01");
+if (source.id !== demo.floor.sourceId || source.problemUid !== problem.problemUid) {
+  console.error("source/problem ids diverge", { source, problemUid: problem.problemUid });
+  process.exit(1);
+}
+
 const search = await get("/api/v1/search?q=" + encodeURIComponent("数论"));
 if (!search.items?.[0] || search.items[0].id !== "Q-A") {
   console.error("search 数论 first hit is not Q-A", search.items?.[0]);
@@ -48,6 +54,7 @@ console.log(
       topTopicIds: liveIds,
       floor: { topicId: 102, postNumber: 3, likeCount: third.likeCount ?? 0 },
       problem: { uid: "Q-A", status: problem.overallStatus },
+      source: { id: source.id, problemUid: source.problemUid },
       searchFirst: search.items[0].id,
       ok: true
     },

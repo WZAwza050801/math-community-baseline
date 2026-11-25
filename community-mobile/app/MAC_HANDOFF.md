@@ -1,6 +1,6 @@
 # Mac / iOS 交接
 
-本机 Windows 已跑通共用 Dart 层。iOS 模拟器、签名和 TestFlight 要在有 Xcode 的 Mac 上做。
+本机 Windows 已跑通 Flutter 共用层与 Android API 35 虚拟设备。App 的新闻、专题、讨论、问题和来源阅读路径使用网站公开 API；iOS 模拟器、签名、真机和 TestFlight 仍要在有 Xcode 的 Mac 上验收。
 
 ## 要拷过去的目录
 
@@ -38,10 +38,11 @@ App 默认请求 `http://127.0.0.1:8000`。模拟器里本机回环可用；真�
 1. `flutter test` 全绿（阅读路径、隔离登录/发帖/引用/举报申诉、屏蔽与注销）。
 2. `flutter run` 打开新闻 `news-demo-01` → 讨论 102 第 3 楼 → 问题 Q-A → 来源 → 回原楼。
 3. 用 `lin.an@campus.example` / `fixture-password` 登录，改资料、看通知、发表证明。
-4. iOS 工程签名、模拟器与 TestFlight 按 `community-design/research/iOS首版项目规划书.md` 的 I 线卡片单独记回执。
+4. 复验新闻、专题、讨论、问题和来源接口路径；从问题页返回已打开的楼层时应回到原页面。
+5. iOS 工程签名、模拟器与 TestFlight 按 `community-design/research/iOS首版项目规划书.md` 的 I 线卡片单独记回执。
 
 ## 明确缺口
 
-- Android APK：仍可在 Windows 上装 Android SDK 后继续，不必等 Mac。
+- Android API 35 虚拟设备：Windows 上已安装 debug APK 并通过核心阅读路径；实体设备仍待验收。
 - 微信小程序：需要微信开发者工具和 AppID，与 Mac 无关。
 - Discourse、真实邮件、商店公开提交：仍要凭据与授权。
