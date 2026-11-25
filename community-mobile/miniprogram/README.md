@@ -21,6 +21,8 @@ uv run --locked uvicorn site_app.main:app --host 127.0.0.1 --port 8000
 
 在微信开发者工具中导入本目录并编译；暂时没有正式 AppID 时，保留项目配置里的 `touristappid`。该本机地址只用于开发工具模拟器；真机验收还需可从手机访问的开发机地址，并按微信后台配置合法域名与 HTTPS。
 
+微信开发者工具的 GUI 导入和编译不要求开启 IDE Service Port。只有使用 `cli.bat` 自动检查登录状态、导入或预览时才需要在工具的“设置 → 安全设置”里手动打开 Service Port。当前本机查询确认该端口关闭；可直接在 GUI 继续，不需要为手动导入而开启它。
+
 ## 测试
 
 使用 Node.js 22。Windows 可在工作区根目录执行 `. .\enter-community-env.ps1`，将当前 PowerShell 会话切换到项目采用的 C 盘共享工具。

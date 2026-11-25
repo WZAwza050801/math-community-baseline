@@ -65,4 +65,4 @@
 - Flutter `flutter test --concurrency=1`：11 passed；`flutter analyze`：No issues found。
 - Android 在 `community-mobile/app/android` 运行 `gradlew.bat assembleDebug --init-script gradle-mirrors.init.gradle "-Pdart-defines=Q09NTVVOSVRZX09SSUdJTj1odHRwOi8vMTAuMC4yLjI6ODAwMA=="`，`BUILD SUCCESSFUL`。当前 APK `community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk` 为 182,580,750 字节，SHA-256 `F552AD1240C316536D9572B633B524430669572734E9D355575102903C31DE91`，API origin 是 `http://10.0.2.2:8000`。`adb devices -l` 无连接设备；既有 Android 35 AVD 验收不等于实体手机验收。
 - 微信开发者工具进程仍在运行。`cli.bat islogin` 确认 IDE Service Port 关闭并要求在 GUI 中手动确认；本轮取消，没有更改安全设置。基本信息是否已提交和正式 AppID 尚未确认，项目导入、GUI 编译和页面验收待后续执行。
-- 网站、小程序逻辑、Flutter/Android 代码没有因本轮复核而改动。下一步需用户在微信后台提交基本信息，并在开发者工具“设置 → 安全设置”开启 Service Port 后，才能继续 CLI/GUI 导入与编译检查；若只用 GUI 导入，可先保留 `touristappid` 做本机预览。
+- 网站、小程序逻辑、Flutter/Android 代码没有因本轮复核而改动。下一步需用户确认基本信息已提交，然后可在开发者工具 GUI 导入 `community-mobile/miniprogram/`，以 `touristappid` 做本机编译；Service Port 只影响 CLI 自动化，手动 GUI 操作不依赖它。本轮未开启该端口。
