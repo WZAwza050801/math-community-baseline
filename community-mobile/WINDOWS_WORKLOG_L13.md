@@ -57,3 +57,12 @@
 - 更新 `community-web/README.md`：将旧的 `D:\flutter` 路径更正为 `C:\DevToolchain\Flutter`，列明 Flutter/Dart/Android SDK 基线及模拟器 APK 的 API 地址和产物归属。
 - 仅做文档静态核对：代码围栏成对、Mac 手册涉及的项目目录与 W07 公开试样在快照中存在。没有 Mac/Xcode，本轮未运行任何 iOS 构建或模拟器命令。
 - 两份文档已同步到 `community-local-baseline` 本地提交 `1675696`；未推送，服务器检出未改。
+
+## 2026-11-26 当前工作区复核
+
+- 网站 `uv run --locked pytest -q`：30 passed，1 条既有 Starlette/httpx 弃用警告；L14 专项测试 11 passed，负载记录在 `community-web/ops/performance.md`。
+- 小程序 Node 22.23.2 实站 `node --test`：18 passed、0 failed、0 skipped；`node community-mobile/scripts/cross_check.mjs` 返回 `ok: true`。核对了热帖顺序、102#3、Q-A 状态、来源关联与搜索首项。参与流程测试在临时 SQLite 上启动隔离网站；实站一致性用例只读取数据并创建演示登录会话。
+- Flutter `flutter test --concurrency=1`：11 passed；`flutter analyze`：No issues found。
+- Android 在 `community-mobile/app/android` 运行 `gradlew.bat assembleDebug --init-script gradle-mirrors.init.gradle "-Pdart-defines=Q09NTVVOSVRZX09SSUdJTj1odHRwOi8vMTAuMC4yLjI6ODAwMA=="`，`BUILD SUCCESSFUL`。当前 APK `community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk` 为 182,580,750 字节，SHA-256 `F552AD1240C316536D9572B633B524430669572734E9D355575102903C31DE91`，API origin 是 `http://10.0.2.2:8000`。`adb devices -l` 无连接设备；既有 Android 35 AVD 验收不等于实体手机验收。
+- 微信开发者工具进程仍在运行。`cli.bat islogin` 确认 IDE Service Port 关闭并要求在 GUI 中手动确认；本轮取消，没有更改安全设置。基本信息是否已提交和正式 AppID 尚未确认，项目导入、GUI 编译和页面验收待后续执行。
+- 网站、小程序逻辑、Flutter/Android 代码没有因本轮复核而改动。下一步需用户在微信后台提交基本信息，并在开发者工具“设置 → 安全设置”开启 Service Port 后，才能继续 CLI/GUI 导入与编译检查；若只用 GUI 导入，可先保留 `touristappid` 做本机预览。
