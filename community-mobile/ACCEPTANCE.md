@@ -78,7 +78,7 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 ### 2026-11-26 当前工作区复核
 
 - 网站 `uv run --locked pytest -q`：30 passed，1 条既有 Starlette/httpx 弃用警告；L14 专项测试另为 11 passed，负载报告见 `community-web/ops/performance.md`。
-- 小程序 Node 22.23.2 实站 `node --test`：18 passed、0 failed、0 skipped；`node community-mobile/scripts/cross_check.mjs` 返回 `ok: true`，核对首页热帖顺序、102#3、Q-A、`source-01` 与搜索。参与流程测试自行启动隔离网站和临时 SQLite；实站一致性用例只读取对象并用演示账号登录。
+- 小程序 Node 22.23.2 实站 `node --test`：21 passed、0 failed、0 skipped；新增静态检查确认 16 个 `app.json` 路由的 JS/JSON/WXML 文件存在，工程 JSON 可解析，JS 可解析。`node community-mobile/scripts/cross_check.mjs` 返回 `ok: true`，核对首页热帖顺序、102#3、Q-A、`source-01` 与搜索。参与流程测试自行启动隔离网站和临时 SQLite；实站一致性用例只读取对象并用演示账号登录。静态检查不替代微信开发者工具编译。
 - Flutter `flutter test --concurrency=1`：11 passed；`flutter analyze`：No issues found。
 - Android 在 `community-mobile/app/android` 执行 `gradlew.bat assembleDebug --init-script gradle-mirrors.init.gradle "-Pdart-defines=Q09NTVVOSVRZX09SSUdJTj1odHRwOi8vMTAuMC4yLjI6ODAwMA=="`，`BUILD SUCCESSFUL`。当前 APK 为 182,580,750 字节，SHA-256 `F552AD1240C316536D9572B633B524430669572734E9D355575102903C31DE91`；使用模拟器 API origin `http://10.0.2.2:8000`。`adb devices -l` 无连接设备；此前 Android 35 AVD 路径记录是虚拟设备验收，不是实体手机验收。
 - 微信开发者工具进程在本机运行。`cli.bat islogin` 再次提示 IDE Service Port 关闭并等待手动确认；本轮取消查询，没有开启端口。用户已填基本信息，但提交结果与正式 AppID 尚未确认；工程导入、GUI 编译与页面路径仍待验。

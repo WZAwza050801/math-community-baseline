@@ -33,4 +33,4 @@ uv run --locked uvicorn site_app.main:app --host 127.0.0.1 --port 8000
 node --test
 ```
 
-测试使用 Node.js 22。默认纯逻辑测试覆盖共享 ID、撤下/错误状态、公式块和来源返回；`participate.test.js`、`read_model.test.js` 会自己拉起隔离网站进程并使用临时 SQLite。可选地设置 `COMMUNITY_LIVE=1` 与 `COMMUNITY_ORIGIN=http://127.0.0.1:8000`，与正在运行的网站核对实时对象。
+测试使用 Node.js 22。测试覆盖共享 ID、撤下/错误状态、公式块、来源返回，以及 `app.json` 路由文件、JSON 配置和 JavaScript 语法检查；这些静态检查不等同于微信开发者工具编译。`participate.test.js`、`read_model.test.js` 会自己拉起隔离网站进程并使用临时 SQLite。可选地设置 `COMMUNITY_LIVE=1` 与 `COMMUNITY_ORIGIN=http://127.0.0.1:8000`，与正在运行的网站核对实时对象。
