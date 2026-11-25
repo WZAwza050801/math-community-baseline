@@ -20,3 +20,12 @@ flutter build apk --debug
 ```
 
 APK 默认在 `build/app/outputs/flutter-apk/app-debug.apk`。真机需开启 USB 调试，并把 App 请求 origin 改成电脑局域网地址。仍没有 Mac / Xcode，iOS 模拟器与 TestFlight 见 `MAC_HANDOFF.md`。
+
+若默认 Maven 站点访问超时，可在完成 `flutter pub get --enforce-lockfile` 后使用项目的可选镜像配置。在 `community-mobile/app/android` 执行：
+
+```powershell
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+./gradlew.bat assembleDebug --init-script gradle-mirrors.init.gradle
+```
+
+该命令使用阿里云 Google/Central 镜像及 Flutter 中国镜像，只影响本次 Gradle 调用；各镜像的可用性取决于网络。
