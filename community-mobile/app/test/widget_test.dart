@@ -32,6 +32,177 @@ void main() {
     expect(bundle.problem['overallStatus'], 'pending_verification');
   });
 
+  testWidgets('restores the discussion target after process restoration', (
+    tester,
+  ) async {
+    await tester.pumpWidget(CommunityApp(bundle: bundle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('news-news-demo-01')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-floor')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-problem')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('source-source-01')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('合成讲义：紧性假设笔记'), findsOneWidget);
+    await tester.restartAndRestore();
+    await tester.pumpAndSettle();
+    expect(find.text('合成讲义：紧性假设笔记'), findsOneWidget);
+
+    Navigator.of(tester.element(find.byType(SourcePage))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('back-floor')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('post-3')), findsOneWidget);
+  });
+
+  testWidgets('restores the search query and refreshes its result list', (
+    tester,
+  ) async {
+    await tester.pumpWidget(CommunityApp(bundle: bundle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('search-box')), '数论');
+    await tester.tap(find.byKey(const Key('run-search')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('hit-Q-A')), findsOneWidget);
+
+    await tester.restartAndRestore();
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('search-box')))
+          .controller!
+          .text,
+      '数论',
+    );
+    expect(find.byKey(const Key('hit-Q-A')), findsOneWidget);
+  });
+
+  testWidgets('restores a pending proof intent only for its account', (
+    tester,
+  ) async {
+    final requests = <Map<String, dynamic>>[];
+    var serverCreatedTopics = 0;
+    final api =
+        CommunityApi(
+            origin: 'http://127.0.0.1',
+            send: (method, path, json, token) async {
+              if (path == '/api/v1/home') {
+                return {
+                  'news': bundle.news,
+                  'topTopics': bundle.topTopics,
+                  'topicsState': 'ok',
+                };
+              }
+              if (path == '/api/v1/auth/login') {
+                final accountB = json!['email'] == 'other@outside.example';
+                return {
+                  'token': accountB ? 'session-b' : 'session-a',
+                  'user': {
+                    'forumUserId': accountB ? 18 : 17,
+                    'handle': accountB ? 'lin-yi' : 'lin-an',
+                    'nickname': accountB ? '林一' : '林安',
+                    'bio': '',
+                    'researchAreas': <String>[],
+                    'campusBadgeVisible': false,
+                  },
+                };
+              }
+              if (path == '/api/v1/me/notifications') {
+                return {'items': <Object>[]};
+              }
+              if (path == '/api/v1/discussions' && method == 'POST') {
+                requests.add(Map<String, dynamic>.from(json!));
+                if (requests.length == 1) {
+                  serverCreatedTopics++;
+                  throw ApiException(503, '服务器已写入，但响应在网络中丢失。');
+                }
+                return {'topicId': 117, 'state': 'pending'};
+              }
+              return {};
+            },
+          )
+          ..token = 'session-a'
+          ..user = {'forumUserId': 17, 'handle': 'lin-an'};
+
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('proof-title')));
+    await tester.enterText(find.byKey(const Key('proof-title')), '可恢复证明');
+    await tester.ensureVisible(find.byKey(const Key('proof-body')));
+    await tester.enterText(find.byKey(const Key('proof-body')), '共享唯一意图键');
+    await tester.ensureVisible(find.byKey(const Key('publish-proof')));
+    await tester.tap(find.byKey(const Key('publish-proof')));
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(1));
+    final intentId = requests.single['intentId'];
+
+    api.token = null;
+    api.user = null;
+    await tester.restartAndRestore();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final restoredAccountScroll = find.descendant(
+      of: find.byType(AccountTab),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
+    await tester.drag(restoredAccountScroll, const Offset(0, 1200));
+    await tester.pumpAndSettle();
+    expect(find.text('重新登录后恢复该账号的证明草稿。'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('login-button')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('proof-title')))
+          .controller!
+          .text,
+      '可恢复证明',
+    );
+    await tester.ensureVisible(find.byKey(const Key('publish-proof')));
+    await tester.tap(find.byKey(const Key('publish-proof')));
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(2));
+    expect(requests.last['intentId'], intentId);
+    expect(requests.last['title'], '可恢复证明');
+    expect(serverCreatedTopics, 1);
+
+    final accountScroll = find.descendant(
+      of: find.byType(AccountTab),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
+    await tester.drag(accountScroll, const Offset(0, 900));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('login-email')));
+    await tester.enterText(
+      find.byKey(const Key('login-email')),
+      'other@outside.example',
+    );
+    await tester.tap(find.byKey(const Key('login-button')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('proof-title')))
+          .controller!
+          .text,
+      isEmpty,
+    );
+  });
+
   testWidgets('withdrawn discussion does not show fixture content', (
     tester,
   ) async {
@@ -472,26 +643,29 @@ void main() {
     (WidgetTester tester) async {
       final requests = <Map<String, dynamic>>[];
       final firstResponse = Completer<Map<String, dynamic>>();
-      final api = CommunityApi(
-        origin: 'http://127.0.0.1',
-        send: (method, path, json, token) async {
-          if (path == '/api/v1/home') {
-            return {
-              'news': bundle.news,
-              'topTopics': bundle.topTopics,
-              'topicsState': 'ok',
-            };
-          }
-          if (path == '/api/v1/discussions' && method == 'POST') {
-            requests.add(Map<String, dynamic>.from(json!));
-            if (requests.length == 1) {
-              return firstResponse.future;
-            }
-            return {'topicId': 116 + requests.length, 'state': 'pending'};
-          }
-          return {};
-        },
-      )..token = 'session-token';
+      final api =
+          CommunityApi(
+              origin: 'http://127.0.0.1',
+              send: (method, path, json, token) async {
+                if (path == '/api/v1/home') {
+                  return {
+                    'news': bundle.news,
+                    'topTopics': bundle.topTopics,
+                    'topicsState': 'ok',
+                  };
+                }
+                if (path == '/api/v1/discussions' && method == 'POST') {
+                  requests.add(Map<String, dynamic>.from(json!));
+                  if (requests.length == 1) {
+                    return firstResponse.future;
+                  }
+                  return {'topicId': 116 + requests.length, 'state': 'pending'};
+                }
+                return {};
+              },
+            )
+            ..token = 'session-token'
+            ..user = {'forumUserId': 17, 'handle': 'lin-an'};
 
       await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
       await tester.pumpAndSettle();
@@ -538,6 +712,9 @@ void main() {
 
       expect(requests, hasLength(2));
       expect(requests[1]['intentId'], requests[0]['intentId']);
+      await tester.drag(accountScroll, const Offset(0, 1200));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('publish-proof')));
       expect(
         tester.widget<ListTile>(find.byKey(const Key('publish-proof'))).onTap,
         isNull,

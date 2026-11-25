@@ -15,6 +15,7 @@ class CommunityApp extends StatelessWidget {
       api: api,
       child: MaterialApp(
         title: '数学社区',
+        restorationScopeId: 'math-community',
         theme: ThemeData(
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2AA8C4)),
         ),
@@ -43,6 +44,55 @@ class CommunityScope extends InheritedWidget {
   bool updateShouldNotify(CommunityScope oldWidget) => api != oldWidget.api;
 }
 
+void _pushRestorableRoute(
+  BuildContext context,
+  Map<String, Object?> arguments,
+) {
+  Navigator.of(context)
+      .restorablePush<void>(_restoreCommunityRoute, arguments: arguments);
+}
+
+// Flutter requires restorable route builders to be static entry points.
+// https://api.flutter.dev/flutter/widgets/Navigator/restorablePush.html
+@pragma('vm:entry-point')
+Route<void> _restoreCommunityRoute(BuildContext context, Object? arguments) {
+  final args = Map<String, Object?>.from(arguments! as Map);
+  final scope = CommunityScope.of(context);
+  final bundle = scope.bundle;
+  final api = scope.api;
+  final Widget page = switch (args['type']) {
+    'search' => SearchPage(bundle: bundle, api: api),
+    'news' => NewsPage(bundle: bundle, slug: args['slug'] as String, api: api),
+    'discussion' => DiscussionPage(
+      bundle: bundle,
+      topicId: args['topicId'] as int,
+      postNumber: args['postNumber'] as int,
+      api: api,
+    ),
+    'problem' => ProblemPage(
+      bundle: bundle,
+      uid: args['uid'] as String,
+      returnTopicId: args['returnTopicId'] as int?,
+      returnPostNumber: args['returnPostNumber'] as int?,
+      api: api,
+    ),
+    'source' => SourcePage(
+      bundle: bundle,
+      sourceId: args['sourceId'] as String,
+      api: api,
+    ),
+    'community' => CommunityPage(
+      bundle: bundle,
+      slug: args['slug'] as String,
+      name: args['name'] as String,
+      empty: args['empty'] == true,
+      api: api,
+    ),
+    _ => throw ArgumentError.value(args['type'], 'type', '未知的恢复路由'),
+  };
+  return MaterialPageRoute<void>(builder: (_) => page);
+}
+
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key, required this.bundle, this.api});
 
@@ -53,8 +103,22 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
-  int index = 0;
+class _HomeShellState extends State<HomeShell> with RestorationMixin {
+  final RestorableInt index = RestorableInt(0);
+
+  @override
+  String get restorationId => 'home-shell';
+
+  @override
+  void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
+    registerForRestoration(index, 'selected-tab');
+  }
+
+  @override
+  void dispose() {
+    index.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -72,21 +136,16 @@ class _HomeShellState extends State<HomeShell> {
             key: const Key('open-search'),
             tooltip: '搜索',
             onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      SearchPage(bundle: widget.bundle, api: widget.api),
-                ),
-              );
+              _pushRestorableRoute(context, {'type': 'search'});
             },
             icon: const Icon(Icons.search),
           ),
         ],
       ),
-      body: pages[index],
+      body: pages[index.value],
       bottomNavigationBar: NavigationBar(
-        selectedIndex: index,
-        onDestinationSelected: (value) => setState(() => index = value),
+        selectedIndex: index.value,
+        onDestinationSelected: (value) => setState(() => index.value = value),
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.article_outlined),
@@ -156,6 +215,7 @@ class _NewsTabState extends State<NewsTab> {
   @override
   Widget build(BuildContext context) {
     return ListView(
+      restorationId: 'news-home',
       children: [
         if (loading) const ListTile(title: Text('正在读取网站首页…')),
         if (message.isNotEmpty)
@@ -176,15 +236,10 @@ class _NewsTabState extends State<NewsTab> {
               title: Text(item['title'] as String),
               subtitle: Text((item['sourceName'] as String?) ?? ''),
               onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => NewsPage(
-                      bundle: widget.bundle,
-                      slug: item['slug'] as String,
-                      api: widget.api,
-                    ),
-                  ),
-                );
+                _pushRestorableRoute(context, {
+                  'type': 'news',
+                  'slug': item['slug'] as String,
+                });
               },
             ),
         const ListTile(title: Text('十大热帖')),
@@ -310,6 +365,7 @@ class _NewsPageState extends State<NewsPage> {
     return Scaffold(
       appBar: AppBar(title: Text(current['title'] as String)),
       body: ListView(
+        restorationId: 'news-${widget.slug}',
         children: [
           ListTile(title: Text((current['summary'] as String?) ?? '')),
           if (current['body'] is String)
@@ -433,6 +489,7 @@ class _DiscussionPageState extends State<DiscussionPage> {
     return Scaffold(
       appBar: AppBar(title: Text(title)),
       body: ListView(
+        restorationId: 'discussion-${widget.topicId}-${widget.postNumber}',
         children: [
           if (loading) const ListTile(title: Text('正在读取网站讨论…')),
           if (error != null) ListTile(title: Text(error!)),
@@ -693,6 +750,7 @@ class _ProblemPageState extends State<ProblemPage> {
     return Scaffold(
       appBar: AppBar(title: Text(item['problemUid'] as String)),
       body: ListView(
+        restorationId: 'problem-${widget.uid}',
         children: [
           ListTile(title: Text(item['title'] as String)),
           ListTile(title: Text(item['overallStatusLabel'] as String)),
@@ -735,15 +793,10 @@ class _ProblemPageState extends State<ProblemPage> {
               key: Key('source-${source['id']}'),
               title: Text(source['title'] as String),
               subtitle: Text(source['locator'] as String? ?? ''),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => SourcePage(
-                    bundle: widget.bundle,
-                    sourceId: source['id'] as String,
-                    api: widget.api,
-                  ),
-                ),
-              ),
+              onTap: () => _pushRestorableRoute(context, {
+                'type': 'source',
+                'sourceId': source['id'] as String,
+              }),
             ),
         ],
       ),
@@ -839,6 +892,7 @@ class _SourcePageState extends State<SourcePage> {
     return Scaffold(
       appBar: AppBar(title: Text(item['title'] as String)),
       body: ListView(
+        restorationId: 'source-${widget.sourceId}',
         children: [
           ListTile(title: Text(item['note'] as String? ?? '')),
           if (item['locator'] is String)
@@ -909,6 +963,7 @@ class _CommunityTabState extends State<CommunityTab> {
   @override
   Widget build(BuildContext context) {
     return ListView(
+      restorationId: 'community-index',
       children: [
         if (widget.api != null)
           ListTile(
@@ -923,17 +978,12 @@ class _CommunityTabState extends State<CommunityTab> {
           ListTile(
             key: Key('community-${item['slug']}'),
             title: Text(item['name'] as String),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => CommunityPage(
-                  bundle: widget.bundle,
-                  slug: item['slug'] as String,
-                  name: item['name'] as String,
-                  empty: item['empty'] == true,
-                  api: widget.api,
-                ),
-              ),
-            ),
+            onTap: () => _pushRestorableRoute(context, {
+              'type': 'community',
+              'slug': item['slug'] as String,
+              'name': item['name'] as String,
+              'empty': item['empty'] == true,
+            }),
           ),
       ],
     );
@@ -1040,6 +1090,7 @@ class _CommunityPageState extends State<CommunityPage> {
     return Scaffold(
       appBar: AppBar(title: Text(item['name'] as String? ?? widget.name)),
       body: ListView(
+        restorationId: 'community-${widget.slug}',
         children: [
           if ((item['description'] as String?)?.isNotEmpty == true &&
               !(item['empty'] == true && item['description'] == '这个专题还没有公开主题。'))
@@ -1082,6 +1133,7 @@ class ProblemTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final problem = bundle.problem;
     return ListView(
+      restorationId: 'problem-index',
       children: [
         ListTile(
           key: const Key('problem-Q-A'),
@@ -1099,6 +1151,11 @@ int _proofIntentCounter = 0;
 String _newProofIntent() =>
     'app-proof-${DateTime.now().microsecondsSinceEpoch}-${_proofIntentCounter++}';
 
+String? _accountKey(Map<String, dynamic>? user) {
+  final forumUserId = user?['forumUserId'];
+  return forumUserId?.toString();
+}
+
 class AccountTab extends StatefulWidget {
   const AccountTab({super.key, this.api});
 
@@ -1108,7 +1165,7 @@ class AccountTab extends StatefulWidget {
   State<AccountTab> createState() => _AccountTabState();
 }
 
-class _AccountTabState extends State<AccountTab> {
+class _AccountTabState extends State<AccountTab> with RestorationMixin {
   final email = TextEditingController(text: 'lin.an@campus.example');
   final password = TextEditingController(text: 'fixture-password');
   final nickname = TextEditingController();
@@ -1116,19 +1173,51 @@ class _AccountTabState extends State<AccountTab> {
   final researchAreas = TextEditingController();
   final blockHandle = TextEditingController();
   final confirmation = TextEditingController();
-  final title = TextEditingController();
-  final body = TextEditingController();
+  final title = RestorableTextEditingController();
+  final body = RestorableTextEditingController();
+  final proofIntent = RestorableString(_newProofIntent());
+  final proofWasSubmitted = RestorableBool(false);
+  final proofResultPending = RestorableBool(false);
+  final proofOwner = RestorableStringN(null);
   final appealDecisionId = TextEditingController();
   final appealReason = TextEditingController();
   String message = '发表证明需要验证邮箱。';
-  String intentId = _newProofIntent();
   bool publishingProof = false;
-  bool proofSubmitted = false;
   bool campusBadgeVisible = false;
   List<Map<String, dynamic>> notifications = const [];
   List<Map<String, dynamic>> reputationEntries = const [];
   int? netPoints;
   String? trustLevel;
+
+  @override
+  String get restorationId => 'account-tab';
+
+  @override
+  void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
+    registerForRestoration(title, 'proof-title');
+    registerForRestoration(body, 'proof-body');
+    registerForRestoration(proofIntent, 'proof-intent');
+    registerForRestoration(proofWasSubmitted, 'proof-submitted');
+    registerForRestoration(proofResultPending, 'proof-result-pending');
+    registerForRestoration(proofOwner, 'proof-owner');
+    final owner = _accountKey(widget.api?.user);
+    if (owner != null && proofOwner.value == null) {
+      proofOwner.value = owner;
+    }
+  }
+
+  String? get currentAccountKey => _accountKey(widget.api?.user);
+
+  bool get canUseProofDraft =>
+      currentAccountKey != null && currentAccountKey == proofOwner.value;
+
+  void clearProofDraft() {
+    title.value.clear();
+    body.value.clear();
+    proofIntent.value = _newProofIntent();
+    proofWasSubmitted.value = false;
+    proofResultPending.value = false;
+  }
 
   @override
   void dispose() {
@@ -1139,10 +1228,14 @@ class _AccountTabState extends State<AccountTab> {
     researchAreas.dispose();
     blockHandle.dispose();
     confirmation.dispose();
-    title.dispose();
-    body.dispose();
     appealDecisionId.dispose();
     appealReason.dispose();
+    title.dispose();
+    body.dispose();
+    proofIntent.dispose();
+    proofWasSubmitted.dispose();
+    proofResultPending.dispose();
+    proofOwner.dispose();
     super.dispose();
   }
 
@@ -1152,14 +1245,25 @@ class _AccountTabState extends State<AccountTab> {
     try {
       final result = await api.login(email.text.trim(), password.text);
       final user = result['user'] as Map<String, dynamic>;
+      final accountKey = _accountKey(user);
+      if (accountKey == null) {
+        setState(() => message = '登录信息缺少账号标识，请重试。');
+        return;
+      }
       nickname.text = user['nickname'] as String? ?? '';
       bio.text = user['bio'] as String? ?? '';
       researchAreas.text = ((user['researchAreas'] as List?) ?? const []).join(
         '、',
       );
       setState(() {
+        if (proofOwner.value != null && proofOwner.value != accountKey) {
+          clearProofDraft();
+        }
+        proofOwner.value = accountKey;
         campusBadgeVisible = user['campusBadgeVisible'] == true;
-        message = '${user['handle']} ${user['forumUserId']}';
+        message = proofResultPending.value
+            ? '上次证明提交结果未确认，重试会复用原请求标识。'
+            : '${user['handle']} ${user['forumUserId']}';
       });
       await loadNotifications();
     } on ApiException catch (error) {
@@ -1226,24 +1330,29 @@ class _AccountTabState extends State<AccountTab> {
   }
 
   Future<void> publish() async {
-    if (publishingProof || proofSubmitted) return;
+    if (publishingProof || proofWasSubmitted.value) return;
     final api = widget.api;
-    if (api == null || api.token == null) {
-      setState(() => message = '请先登录。');
+    if (api == null || api.token == null || !canUseProofDraft) {
+      setState(() => message = '请先登录后再发表证明。');
       return;
     }
-    setState(() => publishingProof = true);
+    setState(() {
+      publishingProof = true;
+      proofResultPending.value = true;
+      message = '提交中…';
+    });
     try {
       final result = await api.createProof(
-        title: title.text.trim(),
-        sourceMarkdown: body.text.trim(),
-        intentId: intentId,
+        title: title.value.text.trim(),
+        sourceMarkdown: body.value.text.trim(),
+        intentId: proofIntent.value,
         problemUid: 'Q-A',
       );
       if (!mounted) return;
       setState(() {
         message = '主题 ${result['topicId']} ${result['state']}';
-        proofSubmitted = true;
+        proofWasSubmitted.value = true;
+        proofResultPending.value = false;
       });
     } on ApiException catch (error) {
       if (mounted) setState(() => message = error.message);
@@ -1257,10 +1366,11 @@ class _AccountTabState extends State<AccountTab> {
   }
 
   void proofDraftChanged() {
-    if (!proofSubmitted) return;
+    if (!proofWasSubmitted.value && !proofResultPending.value) return;
     setState(() {
-      proofSubmitted = false;
-      intentId = _newProofIntent();
+      proofWasSubmitted.value = false;
+      proofResultPending.value = false;
+      proofIntent.value = _newProofIntent();
       message = '证明内容已更改，可以作为新的提交发送。';
     });
   }
@@ -1273,7 +1383,11 @@ class _AccountTabState extends State<AccountTab> {
     }
     try {
       await api.logout();
-      setState(() => message = '已退出这一台设备，社区账号还在。');
+      setState(() {
+        clearProofDraft();
+        proofOwner.value = null;
+        message = '已退出这一台设备，社区账号还在。';
+      });
     } on ApiException catch (error) {
       setState(() => message = error.message);
     }
@@ -1313,9 +1427,11 @@ class _AccountTabState extends State<AccountTab> {
         confirmation: confirmation.text.trim(),
         intentId: 'app-close-01',
       );
-      setState(
-        () => message = '注销回执 ${result['closureId']}。网页、小程序和 App 的登录都已失效。',
-      );
+      setState(() {
+        clearProofDraft();
+        proofOwner.value = null;
+        message = '注销回执 ${result['closureId']}。网页、小程序和 App 的登录都已失效。';
+      });
     } on ApiException catch (error) {
       setState(() => message = error.message);
     }
@@ -1362,6 +1478,7 @@ class _AccountTabState extends State<AccountTab> {
   @override
   Widget build(BuildContext context) {
     return ListView(
+      restorationId: 'account-list',
       padding: const EdgeInsets.only(bottom: 120),
       children: [
         ListTile(title: Text(message)),
@@ -1381,31 +1498,41 @@ class _AccountTabState extends State<AccountTab> {
           title: const Text('登录'),
           onTap: login,
         ),
-        TextField(
-          key: const Key('proof-title'),
-          controller: title,
-          enabled: !publishingProof,
-          decoration: const InputDecoration(labelText: '证明标题'),
-          onChanged: (_) => proofDraftChanged(),
-        ),
-        TextField(
-          key: const Key('proof-body'),
-          controller: body,
-          enabled: !publishingProof,
-          decoration: const InputDecoration(labelText: '证明正文'),
-          onChanged: (_) => proofDraftChanged(),
-        ),
-        ListTile(
-          key: const Key('publish-proof'),
-          title: Text(
-            publishingProof
-                ? '提交中…'
-                : proofSubmitted
-                ? '已提交；修改后可再发'
-                : '发表证明',
+        if (canUseProofDraft) ...[
+          if (proofResultPending.value)
+            const ListTile(title: Text('上次证明提交结果未确认，重试会复用原请求标识。')),
+          TextField(
+            key: const Key('proof-title'),
+            controller: title.value,
+            enabled: !publishingProof,
+            decoration: const InputDecoration(labelText: '证明标题'),
+            onChanged: (_) => proofDraftChanged(),
           ),
-          onTap: publishingProof || proofSubmitted ? null : publish,
-        ),
+          TextField(
+            key: const Key('proof-body'),
+            controller: body.value,
+            enabled: !publishingProof,
+            decoration: const InputDecoration(labelText: '证明正文'),
+            onChanged: (_) => proofDraftChanged(),
+          ),
+          ListTile(
+            key: const Key('publish-proof'),
+            title: Text(
+              publishingProof
+                  ? '提交中…'
+                  : proofWasSubmitted.value
+                  ? '已提交；修改后可再发'
+                  : '发表证明',
+            ),
+            onTap: publishingProof || proofWasSubmitted.value ? null : publish,
+          ),
+        ] else
+          ListTile(
+            key: const Key('proof-draft-locked'),
+            title: Text(
+              proofOwner.value == null ? '登录后可编辑和发表证明。' : '重新登录后恢复该账号的证明草稿。',
+            ),
+          ),
         TextField(
           key: const Key('profile-nickname'),
           controller: nickname,
@@ -1537,21 +1664,34 @@ class SearchPage extends StatefulWidget {
   State<SearchPage> createState() => _SearchPageState();
 }
 
-class _SearchPageState extends State<SearchPage> {
-  final controller = TextEditingController();
+class _SearchPageState extends State<SearchPage> with RestorationMixin {
+  final query = RestorableTextEditingController();
   List<Map<String, dynamic>> items = const [];
   String message = '请输入要查找的内容。';
   bool loading = false;
 
   @override
+  String get restorationId => 'search-page';
+
+  @override
+  void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
+    registerForRestoration(query, 'query');
+    if (query.value.text.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) runQuery();
+      });
+    }
+  }
+
+  @override
   void dispose() {
-    controller.dispose();
+    query.dispose();
     super.dispose();
   }
 
   Future<void> runQuery() async {
-    final query = controller.text.trim();
-    if (query.isEmpty) {
+    final value = query.value.text.trim();
+    if (value.isEmpty) {
       setState(() {
         items = const [];
         message = '请输入要查找的内容。';
@@ -1560,7 +1700,7 @@ class _SearchPageState extends State<SearchPage> {
     }
     final api = widget.api ?? CommunityScope.of(context).api;
     if (api == null) {
-      final found = widget.bundle.search(query);
+      final found = widget.bundle.search(value);
       setState(() {
         items = found;
         message = found.isEmpty ? '没有找到公开内容。' : '';
@@ -1573,7 +1713,7 @@ class _SearchPageState extends State<SearchPage> {
     });
     try {
       final body = await api.getPublic(
-        '/api/v1/search?q=${Uri.encodeQueryComponent(query)}',
+        '/api/v1/search?q=${Uri.encodeQueryComponent(value)}',
       );
       final found = ((body['items'] as List?) ?? const [])
           .cast<Map<String, dynamic>>();
@@ -1596,12 +1736,14 @@ class _SearchPageState extends State<SearchPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('搜索')),
       body: ListView(
+        restorationId: 'search-results',
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
             child: TextField(
               key: const Key('search-box'),
-              controller: controller,
+              controller: query.value,
+              restorationId: 'search-query',
               decoration: const InputDecoration(labelText: '搜索'),
             ),
           ),
@@ -1729,16 +1871,11 @@ void openDiscussion(
   int postNumber, {
   CommunityApi? api,
 }) {
-  Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => DiscussionPage(
-        bundle: bundle,
-        topicId: topicId,
-        postNumber: postNumber,
-        api: api ?? CommunityScope.of(context).api,
-      ),
-    ),
-  );
+  _pushRestorableRoute(context, {
+    'type': 'discussion',
+    'topicId': topicId,
+    'postNumber': postNumber,
+  });
 }
 
 void openProblem(
@@ -1749,15 +1886,10 @@ void openProblem(
   int? returnPostNumber,
   CommunityApi? api,
 }) {
-  Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => ProblemPage(
-        bundle: bundle,
-        uid: uid,
-        returnTopicId: returnTopicId,
-        returnPostNumber: returnPostNumber,
-        api: api ?? CommunityScope.of(context).api,
-      ),
-    ),
-  );
+  _pushRestorableRoute(context, {
+    'type': 'problem',
+    'uid': uid,
+    'returnTopicId': returnTopicId,
+    'returnPostNumber': returnPostNumber,
+  });
 }
