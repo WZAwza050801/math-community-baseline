@@ -59,6 +59,31 @@ async function request(origin, session, requestData) {
   return result.body;
 }
 
+async function getPage(origin, pathName, cookie) {
+  const response = await fetch(`${origin}${pathName}`, {
+    headers: cookie ? { Cookie: cookie } : {},
+  });
+  assert.equal(response.status, 200, `GET ${pathName} -> ${response.status}`);
+  return response.text();
+}
+
+async function loginWebsite(origin) {
+  const response = await fetch(`${origin}/login`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      email: "lin.an@campus.example",
+      password: "fixture-password",
+      next: "/account",
+    }),
+    redirect: "manual",
+  });
+  assert.equal(response.status, 303);
+  const cookie = response.headers.get("set-cookie")?.split(";", 1)[0];
+  assert.ok(cookie?.startsWith("session="), "website login did not set its session cookie");
+  return cookie;
+}
+
 async function loginMini(origin) {
   const body = await request(origin, null, {
     method: "POST",
@@ -121,6 +146,25 @@ async function main() {
   server.stdout.on("data", (data) => { serverLog += data.toString(); });
   server.stderr.on("data", (data) => { serverLog += data.toString(); });
   await waitForServer(origin);
+
+  const webCookie = await loginWebsite(origin);
+  const webMeResponse = await fetch(`${origin}/api/v1/me`, { headers: { Cookie: webCookie } });
+  assert.equal(webMeResponse.status, 200);
+  const webMe = await webMeResponse.json();
+  assert.equal(webMe.forumUserId, "user-a");
+  const webHome = await getPage(origin, "/", null);
+  assert.ok(webHome.includes("学院简讯：数论讨论进入第三楼"));
+  assert.equal((webHome.match(/class="hot-title"/g) || []).length, 10);
+  assert.match(webHome, /class="hot-title" href="\/discussions\/102"/);
+  const webFloor = await getPage(origin, "/discussions/102?postNumber=3", null);
+  assert.ok(webFloor.includes('id="post-3"'));
+  assert.ok(webFloor.includes("仍需紧性假设"));
+  const webProblem = await getPage(origin, "/problems/Q-A", null);
+  assert.ok(webProblem.includes('href="/sources/source-01"'));
+  assert.ok(webProblem.includes('href="/discussions/102#post-3"'));
+  const webSource = await getPage(origin, "/sources/source-01", null);
+  assert.ok(webSource.includes('href="/problems/Q-A"'));
+  assert.ok(webSource.includes('href="/discussions/102#post-3"'));
 
   const mini = await loginMini(origin);
   const home = await request(origin, null, { path: "/api/v1/home" });
@@ -185,12 +229,17 @@ async function main() {
   const appMine = await request(origin, miniAgain, { path: "/api/v1/me/posts" });
   const appPost = appMine.topics.find((topic) => topic.title === appTitle);
   assert.ok(appPost, "Mini Program client could not read the proof created by Flutter");
+  const webPosts = await getPage(origin, "/account/posts", webCookie);
+  assert.ok(webPosts.includes(miniTitle), "website session could not read the Mini Program proof");
+  assert.ok(webPosts.includes(appTitle), "website session could not read the Flutter proof");
   const afterBothWrites = await request(origin, null, { path: "/api/v1/problems/Q-A" });
   assert.equal(afterBothWrites.overallStatus, "pending_verification");
 
   console.log(JSON.stringify({
     origin,
     account: { handle: miniAgain.user.handle, communityUid: miniAgain.user.forumUserId },
+    websiteAccountUid: webMe.forumUserId,
+    websiteHtml: { homeHotCount: 10, floor: "102#3", problem: "Q-A", source: "source-01", readsBothSubmissions: true },
     topTopicIds: home.topTopics.slice(0, 10).map((item) => item.id),
     floor: { topicId: 102, postNumber: floor.targetPostNumber, state: floor.targetState },
     problem: { uid: problem.problemUid, statusAfterBothWrites: afterBothWrites.overallStatus },
