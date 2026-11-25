@@ -107,6 +107,7 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 
 - 路由闭合测试先在旧实现上失败，定位到专题、新闻、问题、搜索、来源及投稿跳转中的无效 `/index` 后缀；修复为 `app.json` 注册路径。新增静态闭合测试和公开分享路径/安全 ID/冷启动回退/撤下楼层标题测试。
 - Node 22.23.2，连接本机合成网站后 `node --test`：25 passed、0 failed、0 skipped；`cross_check.mjs` 返回 `ok: true`，核对热帖排序、102#3、Q-A `pending_verification`、`source-01` 与搜索首项。
+- 重跑 `node .\community-mobile\scripts\joint_acceptance.mjs`：`ok: true`。网站 Cookie、小程序、Flutter 的演示 UID 均为 `user-a`；热帖 10 条、102#3 → Q-A（`pending_verification`）→ `source-01` 一致；小程序主题 117 经 Flutter 读回，Flutter 主题 118 经小程序和网站读回，确认同一临时 SQLite。测试结束后本机演示站 `/health/live` 仍为 `live`。
 - 同轮回归：网站 30 passed，1 条既有 Starlette/httpx 弃用警告；Flutter 12 passed、1 个同库联合测试按设计跳过；`flutter analyze` 无问题。
 - Android debug 在 `app/android` 使用 Gradle 镜像脚本及 `COMMUNITY_ORIGIN=http://10.0.2.2:8000` 成功构建。APK 182,582,994 字节，SHA-256 `3B60954A2A3471BF34D5B91B14737ABEAD8A5E05BA5EE642C82CD0792C41FE3D`。Android 35 AVD 安装启动，UIAutomator 观察到首页合成新闻、十大热帖和四个导航入口；没有实体 Android 手机。
 - 微信开发者工具 Nightly v2.01.2601082 CLI 登录状态为 true，工程已打开；项目安全提示要求本机确认“信任并运行”，因此未取得模拟器 GUI 编译通过回执。本轮未上传体验版。真实微信分享仍需设备验收。

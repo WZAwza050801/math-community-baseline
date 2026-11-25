@@ -20,6 +20,7 @@
 
 - Windows 11，项目入口 `. .\enter-community-env.ps1`，Node 22.23.2。`community-mobile/miniprogram` 中设置 `COMMUNITY_LIVE=1`、`COMMUNITY_ORIGIN=http://127.0.0.1:8000` 后执行 `node --test`：25 passed、0 failed、0 skipped。
 - `. .\enter-community-env.ps1; node .\community-mobile\scripts\cross_check.mjs`：`ok: true`。网站与跨端夹具的热帖排序、102#3、Q-A 的 `pending_verification` 状态、`source-01` 关联和搜索首项一致。
+- 联合验收 `node .\community-mobile\scripts\joint_acceptance.mjs`：`ok: true`。网站 Cookie、小程序和 Flutter 均解析为 `user-a`；热帖 10 条、102#3、Q-A `pending_verification`、`source-01` 一致；小程序主题 117 可由 Flutter 读回，Flutter 主题 118 可由小程序与网站读回，三端指向同一临时 SQLite。脚本结束后原演示站 `/health/live` 仍返回 `live`。
 - 路由静态审计没有残留 `detail/index` 或 `submit/index` 页面目标。新闻、问题、楼层分享路径由纯逻辑测试验证；实际微信分享卡片及双设备冷启动仍需微信客户端验收。
 - 网站 `uv run --locked pytest -q`：30 passed，1 条既有 Starlette/httpx 弃用警告。
 - Flutter `flutter test --concurrency=1`：12 passed，1 个必须由 L15 同库联合脚本启动的用例按设计跳过；`flutter analyze`：No issues found。
