@@ -55,4 +55,4 @@ uv run python -m site_app.archive.importer rollback batch-a
 
 ## 还没接上的部分
 
-Discourse、真实邮件、微信 AppID、Mac / Xcode、真机验收和商店发布都还没有。本机 Flutter 在 `D:\flutter`，Android SDK 已可用，debug APK 见 `community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`。详见 `community-mobile/app/README.md` 和 `docs/worklog/STATUS.md`。
+Discourse、真实邮件、微信 AppID、Mac / Xcode、实体设备验收和商店发布都还没有。Windows 共用 Flutter 3.50.1 位于 `C:\DevToolchain\Flutter`，配套 Dart 为 3.14.0；Android SDK 位于 `%LOCALAPPDATA%\Android\Sdk`。最新 Android 35 模拟器 APK 在 `../community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`，使用 `10.0.2.2:8000` 作为 API origin；构建产物不纳入本地 Git 快照。Mac 步骤见 `../community-mobile/app/MAC_HANDOFF.md`，验收状态见 `../community-mobile/ACCEPTANCE.md`。
