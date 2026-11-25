@@ -48,3 +48,4 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - 追加后实站 Node 全量 `node --test`：18 passed、0 skipped；Flutter `flutter test --concurrency=1`：11 passed；`flutter analyze`：No issues found；网站 `uv run --locked pytest -q`：30 passed、1 条既有 Starlette/httpx 弃用警告。
 - 小程序与 Flutter 将 `$$...$$` 块级公式和 fenced code 拆成独立局部横向滚动区，普通正文按段落换行。Flutter widget 检查 `formula-block-0` 视口不超过设备宽；小程序 Node 检查公式/代码分块。微信页面布局仍待开发者工具验收。
 - 最终代码重新构建 Android debug APK 并在 API 35 AVD 强停后冷启动；UIAutomator 观察到首页新闻 → 102#3 → Q-A → source-01 → 原楼。公式水平滚动区为屏幕内局部视口，设备宽 1080 px、公式视口约 975 px。APK 使用模拟器地址 `10.0.2.2:8000`；真实 Android 手机待验。
+- 网站 W33 仍未完成 768/1440 视口截图和完整键盘焦点走查。既有 L9 记录仅覆盖 360 CSS px、链接/搜索框；当前会话未配置 Chrome DevTools MCP，Playwright 模块导入也失败，具体见 `WINDOWS_WORKLOG_L12.md`。

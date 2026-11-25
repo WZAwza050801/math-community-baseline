@@ -65,3 +65,8 @@ $target = (Resolve-Path '..\lib\main.dart').Path
 - Flutter 组件测试测量块级公式横向视口宽度不超过设备宽度；Windows API 35 AVD `app01-poc` 重新强停并冷启动最终 APK，从首页新闻到 102#3、Q-A、`source-01`，再回原楼。UIAutomator 树显示公式单独处于约 975/1080 px 的水平滚动视口，普通正文和金额在视口外按段显示。这里仍只算 Android 虚拟设备验收。
 - 最终 Android debug APK 使用仓库 `gradle-mirrors.init.gradle` 构建成功，仍在 `community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`，服务地址为模拟器 `http://10.0.2.2:8000`。已停止临时 8000 服务并关闭 AVD。隔离测试库 `C:\Users\31168\AppData\Local\Temp\community-l12-final-32416.sqlite` 尚留在系统临时目录：尝试删除时 Codex 自动审批策略拒绝了 `Remove-Item`，按要求没有改用其他手段删除。该文件为本轮合成夹具 SQLite。
 - 本轮修改及验收文件经审查已同步至独立本地快照；随本地提交保存，不推送远端。服务器检出、正式研究库未改。
+
+## 尚待的 Windows 浏览器验收
+
+- 网站既有记录只覆盖了 360 CSS px 溢出、公式容器局部横滚，以及 Tab/Enter 的链接和搜索框；768/1440 截图对照和完整焦点顺序仍未补验，见 `community-web/docs/worklog/STATUS.md` 的 W33 状态。
+- 按要求使用 `browser-testing-with-devtools` 技能核查浏览器工具，但当前会话没有 Chrome DevTools MCP 工具；可用的 `node_repl` 动态导入 Playwright 也报 `./index.js` 没有 default export。虽然机器装有 Chrome/Edge，本轮未将它们的人工/旁路操作冒充 DevTools 验收。需要工具可用后继续测桌面/窄屏截图、Tab/Enter、焦点归位和浏览器控制台。
