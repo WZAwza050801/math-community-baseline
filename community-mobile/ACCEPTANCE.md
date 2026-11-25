@@ -102,3 +102,12 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - widget 测试覆盖延迟失败后的同标识重试、提交中的输入锁定、成功后重复点击，以及编辑新证明后标识变化。先在旧行为上复现失败，修复后通过。
 - Flutter 全量测试 12 passed、1 个由 L15 联验脚本单独运行的用例 skipped；`flutter analyze` 无问题。Android debug `assembleDebug` 成功；API 35 AVD 安装启动最新 APK，UIAutomator 看到首页、新闻、热帖和四个导航入口。实体 Android 手机未连接。
 - APK SHA-256 `9DCB2227076B938BFE2525E18E3F57DF732A27FA898E3018B4A2FF30DED401AD`。完整命令和限制见 `community-mobile/WINDOWS_WORKLOG_L16.md`。源码、widget 测试和 L16 回执已同步至本地快照提交 `935a957`；GitHub 未推送，服务器检出未改。
+
+## 2026-11-26 L17 小程序路由闭合与公开分享
+
+- 路由闭合测试先在旧实现上失败，定位到专题、新闻、问题、搜索、来源及投稿跳转中的无效 `/index` 后缀；修复为 `app.json` 注册路径。新增静态闭合测试和公开分享路径/安全 ID/冷启动回退/撤下楼层标题测试。
+- Node 22.23.2，连接本机合成网站后 `node --test`：25 passed、0 failed、0 skipped；`cross_check.mjs` 返回 `ok: true`，核对热帖排序、102#3、Q-A `pending_verification`、`source-01` 与搜索首项。
+- 同轮回归：网站 30 passed，1 条既有 Starlette/httpx 弃用警告；Flutter 12 passed、1 个同库联合测试按设计跳过；`flutter analyze` 无问题。
+- Android debug 在 `app/android` 使用 Gradle 镜像脚本及 `COMMUNITY_ORIGIN=http://10.0.2.2:8000` 成功构建。APK 182,582,994 字节，SHA-256 `3B60954A2A3471BF34D5B91B14737ABEAD8A5E05BA5EE642C82CD0792C41FE3D`。Android 35 AVD 安装启动，UIAutomator 观察到首页合成新闻、十大热帖和四个导航入口；没有实体 Android 手机。
+- 微信开发者工具 Nightly v2.01.2601082 CLI 登录状态为 true，工程已打开；项目安全提示要求本机确认“信任并运行”，因此未取得模拟器 GUI 编译通过回执。本轮未上传体验版。真实微信分享仍需设备验收。
+- L17 源码、夹具、测试和工作日志已同步 `community-local-baseline`，代码与工作日志提交 `8bab143`。本验收页通过后续文档提交记录。未推送 GitHub，服务器检出未改。详细命令和限制见 `community-mobile/WINDOWS_WORKLOG_L17.md`。
