@@ -101,4 +101,4 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - Flutter「我的」页不再让独立证明共用固定 `intentId`。提交中锁定输入和重复按钮；错误后保留标识供同稿重试；提交成功后重复点击不再发请求，编辑标题或正文后才开始新提交并换新标识。
 - widget 测试覆盖延迟失败后的同标识重试、提交中的输入锁定、成功后重复点击，以及编辑新证明后标识变化。先在旧行为上复现失败，修复后通过。
 - Flutter 全量测试 12 passed、1 个由 L15 联验脚本单独运行的用例 skipped；`flutter analyze` 无问题。Android debug `assembleDebug` 成功；API 35 AVD 安装启动最新 APK，UIAutomator 看到首页、新闻、热帖和四个导航入口。实体 Android 手机未连接。
-- APK SHA-256 `9DCB2227076B938BFE2525E18E3F57DF732A27FA898E3018B4A2FF30DED401AD`。完整命令和限制见 `community-mobile/WINDOWS_WORKLOG_L16.md`。代码与验收页待同步至本地快照；未推送或改服务器。
+- APK SHA-256 `9DCB2227076B938BFE2525E18E3F57DF732A27FA898E3018B4A2FF30DED401AD`。完整命令和限制见 `community-mobile/WINDOWS_WORKLOG_L16.md`。源码、widget 测试和 L16 回执已同步至本地快照提交 `935a957`；GitHub 未推送，服务器检出未改。
