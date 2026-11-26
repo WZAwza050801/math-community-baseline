@@ -416,12 +416,19 @@ test("two isolated servers with the same account id do not exchange tokens or dr
     assert.equal(ready, true);
     let stored = await login("lin.an@campus.example");
     stored.drafts = { proof: { title: "仅第一站草稿" } };
-    let activeOrigin = secondOrigin;
+    const app = { globalData: { apiBase: origin } };
+    let demoPort;
+    let modal;
+    let pageDefinition;
     const sentHeaders = [];
-    global.getApp = () => ({ globalData: { apiBase: activeOrigin } });
+    global.getApp = () => app;
+    global.Page = (value) => { pageDefinition = value; };
     global.wx = {
-      getStorageSync: () => JSON.stringify(stored),
-      setStorageSync: (_, value) => { stored = JSON.parse(value); },
+      getSystemInfoSync: () => ({ platform: 'devtools' }),
+      getAccountInfoSync: () => ({ miniProgram: { envVersion: 'develop' } }),
+      getStorageSync: (key) => key === 'community.devPort' ? demoPort : JSON.stringify(stored),
+      setStorageSync: (key, value) => { if (key === 'community.devPort') demoPort = value; else stored = JSON.parse(value); },
+      showModal: (options) => { modal = options; },
       request(options) {
         sentHeaders.push(options.header);
         fetch(options.url, {
@@ -432,6 +439,18 @@ test("two isolated servers with the same account id do not exchange tokens or dr
       }
     };
     const { loadSession, saveSession, request } = require("../utils/net");
+    const mePath = require.resolve('../pages/me/index');
+    delete require.cache[mePath];
+    require(mePath);
+    const page = Object.assign({}, pageDefinition, { data: { ...pageDefinition.data }, noticeVisible: true,
+      setData(value) { Object.assign(this.data, value); } });
+    page.editDemoPort({ detail: { value: String(port) } });
+    page.changeDemoPort();
+    assert.equal(app.globalData.apiBase, origin);
+    modal.success({ confirm: true });
+    assert.equal(app.globalData.apiBase, secondOrigin);
+    assert.equal(stored.token, null);
+    assert.equal(stored.suspendedDrafts[0].drafts.proof.title, '仅第一站草稿');
     const denied = await request("/api/v1/me");
     assert.equal(denied.status, 401);
     assert.equal(sentHeaders[0].Authorization, undefined);
@@ -442,7 +461,10 @@ test("two isolated servers with the same account id do not exchange tokens or dr
     assert.equal(newSession.user.forumUserId, "user-a");
     assert.equal(newSession.drafts.proof, undefined);
     saveSession(newSession);
-    activeOrigin = origin;
+    page.editDemoPort({ detail: { value: new URL(origin).port } });
+    page.changeDemoPort();
+    modal.success({ confirm: true });
+    assert.equal(app.globalData.apiBase, origin);
     const firstLogin = await callApi(fetch, origin, { method: "POST", path: "/api/v1/auth/login",
       json: { email: "lin.an@campus.example", password } });
     const recovered = loginSession(loadSession(), firstLogin.body, origin);

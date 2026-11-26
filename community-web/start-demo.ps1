@@ -16,7 +16,10 @@ $listener.ExclusiveAddressUse = $true
 try {
   $listener.Start()
 } catch {
-  throw "本机端口 $Port 已被占用，未改动正在运行的服务。可指定其他端口，例如 .\start-demo.ps1 -Port 8997。小程序默认仍访问 8000。"
+  if ($Port -eq 8997) {
+    throw '本机端口 8997 已被占用，未改动正在运行的服务。请选择其他空闲端口，例如 start-demo.ps1 -Port 8998。'
+  }
+  throw "本机端口 $Port 已被占用，未改动正在运行的服务。可双击 start-demo-8997.cmd 启动另一个本机演示。"
 } finally {
   $listener.Stop()
 }
@@ -32,7 +35,7 @@ $env:PUBLIC_ORIGIN = "http://127.0.0.1:$Port"
 Write-Host "数学社区合成数据演示：$env:PUBLIC_ORIGIN"
 Write-Host "本机演示数据库：$env:COMMUNITY_DB"
 Write-Host '请勿录入真实个人或研究数据。关闭此窗口或按 Ctrl+C 停止服务。'
-if ($Port -ne 8000) { Write-Host '注意：微信小程序默认仍访问 127.0.0.1:8000，不会自动连接此端口。' }
+if ($Port -ne 8000) { Write-Host '小程序默认访问 8000；微信开发者工具开发版可在“我的 - 本机演示连接”切换到本端口。' }
 
 Push-Location $PSScriptRoot
 try {

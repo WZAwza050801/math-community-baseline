@@ -1,5 +1,12 @@
 <view class="wrap">
   <view class="title">我的</view>
+  <view wx:if="{{devToolsVisible}}" class="panel">
+    <view class="hot-title">本机演示连接</view>
+    <view class="meta">仅在微信开发者工具的开发版显示，填写网站启动时使用的端口。</view>
+    <input type="number" value="{{devPort}}" bindinput="editDemoPort" placeholder="例如 8997" />
+    <button size="mini" bindtap="changeDemoPort">切换本机服务</button>
+    <view wx:if="{{devStatus}}" class="meta">{{devStatus}}</view>
+  </view>
   <view wx:if="{{!signedIn}}">
     <view class="meta">访客可以阅读。发表证明、质疑、举报和查看风评需要登录。</view>
     <view class="row" bindtap="login">登录</view>

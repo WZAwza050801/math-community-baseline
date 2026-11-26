@@ -1,6 +1,7 @@
 const { appealBody, closureBody, logoutSession, expireSession, publicUserView, rememberDraft,
   beginAccountClosure, endAccountClosure } = require("../../utils/client");
 const { loadSession, saveSession, request, origin } = require("../../utils/net");
+const { isLocalDevtools, demoPort, localOrigin } = require("../../utils/dev_environment");
 
 function sameSession(a, b) {
   return a.token === b.token && a.generation === b.generation &&
@@ -70,11 +71,56 @@ Page({
     reputationState: "loading",
     notificationsState: "loading",
     profileState: "loading",
-    openingNotice: ""
+    openingNotice: "",
+    devToolsVisible: false, devPort: '8000', devStatus: ''
   },
   onShow() {
     this.noticeVisible = true;
+    const visible = isLocalDevtools();
+    const match = /^http:\/\/127\.0\.0\.1:(\d{1,5})$/.exec(origin());
+    this.setData({ devToolsVisible: visible, devPort: match ? match[1] : '8000', devStatus: '' });
     this.refresh();
+  },
+  editDemoPort(event) {
+    if (!isLocalDevtools()) return;
+    this.setData({ devPort: String(event.detail.value), devStatus: '' });
+  },
+  changeDemoPort() {
+    if (!isLocalDevtools() || !this.noticeVisible) return;
+    const input = this.data.devPort;
+    const port = demoPort(input);
+    if (!port) { this.setData({ devStatus: '请输入 1 到 65535 的本机端口。' }); return; }
+    const previous = origin();
+    const target = localOrigin(port);
+    if (previous === target) { this.setData({ devStatus: '当前已连接此本机地址。' }); return; }
+    wx.showModal({
+      title: '切换本机演示服务？',
+      content: '切换后需重新登录；原服务草稿保留在本机，未保存的资料会清空。',
+      confirmText: '确认切换',
+      success: (answer) => {
+        if (!answer.confirm || !this.noticeVisible || !isLocalDevtools() || origin() !== previous || this.data.devPort !== input) return;
+        const app = getApp();
+        if (!app || !app.globalData) { this.setData({ devStatus: '无法读取本机配置，服务没有切换。' }); return; }
+        try {
+          wx.setStorageSync('community.devPort', String(port));
+        } catch (_) {
+          this.setData({ devStatus: '无法保存本机端口，服务没有切换。' });
+          return;
+        }
+        app.globalData.apiBase = target;
+        this.refreshEpoch = (this.refreshEpoch || 0) + 1;
+        this.noticeEpoch = (this.noticeEpoch || 0) + 1;
+        this.noticeInFlight = null;
+        this.displayOwner = null;
+        this.profileEdits = {};
+        this.setData({ ...emptyPrivate(), devPort: String(port), devStatus: `已切换至 ${target}，请重新登录。` });
+        this.refresh().catch(() => {
+          if (this.noticeVisible && isLocalDevtools() && origin() === target) {
+            this.setData({ devStatus: '已切换服务，但账号记录读取失败，请检查本机存储。' });
+          }
+        });
+      }
+    });
   },
   onHide() {
     this.noticeVisible = false;
