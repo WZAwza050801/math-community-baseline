@@ -144,3 +144,91 @@ test("intent conflict stays pending until the existing submission is recovered",
   assert.equal(mounted.page.data.ok, true);
   assert.equal(mounted.page.data.submissionPending, false);
 });
+
+test("pending revision recovers the current topic without posting again", async () => {
+  const mounted = mountComposer({
+    mode: "revise",
+    draft: {
+      intentId: "revise-intent-01",
+      topicId: "117",
+      expectedVersion: "2",
+      sourceMarkdown: "补充假设后的修订稿。",
+      submissionPending: true
+    },
+    respond(options) {
+      assert.equal(options.method, "GET");
+      return {
+        status: 200,
+        body: { found: true, kind: "revision", topicId: 117, postNumber: 1, state: "pending", version: 3 }
+      };
+    }
+  });
+  mounted.definition.onLoad.call(mounted.page, { mode: "revise", topicId: "117", expectedVersion: "2" });
+
+  await mounted.definition.submit.call(mounted.page);
+
+  assert.equal(mounted.requests.length, 1);
+  assert.equal(mounted.requests[0].url, "http://127.0.0.1:8000/api/v1/me/submissions/revision/revise-intent-01");
+  assert.equal(mounted.page.data.ok, true);
+  assert.match(mounted.page.data.message, /主题 117/);
+  assert.equal(mounted.stored.drafts.revise.submissionPending, undefined);
+});
+
+test("pending revision with no server record replays its exact original intent", async () => {
+  const mounted = mountComposer({
+    mode: "revise",
+    draft: {
+      intentId: "revise-intent-02",
+      topicId: "117",
+      expectedVersion: "2",
+      sourceMarkdown: "同一份修订稿。",
+      submissionPending: true
+    },
+    respond(options) {
+      if (options.method === "GET") return { status: 200, body: { found: false } };
+      return { status: 200, body: { topicId: 117, state: "pending", version: 3 } };
+    }
+  });
+  mounted.definition.onLoad.call(mounted.page, { mode: "revise", topicId: "117", expectedVersion: "2" });
+
+  await mounted.definition.submit.call(mounted.page);
+
+  assert.deepEqual(mounted.requests.map((request) => request.method), ["GET", "POST"]);
+  assert.equal(mounted.requests[0].url, "http://127.0.0.1:8000/api/v1/me/submissions/revision/revise-intent-02");
+  assert.equal(mounted.requests[1].url, "http://127.0.0.1:8000/api/v1/discussions/117/revisions");
+  assert.deepEqual(mounted.requests[1].data, {
+    sourceMarkdown: "同一份修订稿。",
+    expectedVersion: 2,
+    intentId: "revise-intent-02"
+  });
+  assert.equal(mounted.page.data.ok, true);
+  assert.equal(mounted.page.data.submissionPending, false);
+});
+
+test("revision version conflict after status miss unlocks the draft for refresh", async () => {
+  const mounted = mountComposer({
+    mode: "revise",
+    draft: {
+      intentId: "revise-intent-03",
+      topicId: "117",
+      expectedVersion: "2",
+      sourceMarkdown: "旧版本修订稿。",
+      submissionPending: true
+    },
+    respond(options) {
+      if (options.method === "GET") return { status: 200, body: { found: false } };
+      return {
+        status: 409,
+        body: { error: { code: "version_conflict", message: "内容已有新版本，请刷新后核对。" } }
+      };
+    }
+  });
+  mounted.definition.onLoad.call(mounted.page, { mode: "revise", topicId: "117", expectedVersion: "2" });
+
+  await mounted.definition.submit.call(mounted.page);
+
+  assert.deepEqual(mounted.requests.map((request) => request.method), ["GET", "POST"]);
+  assert.equal(mounted.page.data.submissionPending, false);
+  assert.equal(mounted.stored.drafts.revise.submissionPending, false);
+  assert.match(mounted.page.data.message, /返回「我的发布」刷新/);
+});

@@ -1758,10 +1758,10 @@ def _my_posts(conn, user) -> dict:
 
 
 def _submission_status(conn, user, kind: str, intent_id: str) -> dict:
-    actions = {"topic": "create-topic", "reply": "reply"}
+    actions = {"topic": "create-topic", "reply": "reply", "revision": "revise"}
     action = actions.get(kind)
     if action is None:
-        raise ApiError(422, "invalid_field", "提交类型无效。", {"kind": "请选择主题或回复。"})
+        raise ApiError(422, "invalid_field", "提交类型无效。", {"kind": "请选择主题、回复或修订。"})
     if not INTENT.fullmatch(intent_id):
         raise ApiError(422, "invalid_field", "请求标识无效。", {"intentId": "请求标识无效。"})
 
@@ -1775,7 +1775,7 @@ def _submission_status(conn, user, kind: str, intent_id: str) -> dict:
     original = json.loads(intent["response_json"])
     topic_id = int(original["topicId"])
     post_number = int(original.get("postNumber", 1))
-    if kind == "topic":
+    if kind in {"topic", "revision"}:
         current = conn.execute(
             "SELECT state, version FROM topics WHERE id = ? AND author_id = ?",
             (topic_id, user["forum_user_id"]),

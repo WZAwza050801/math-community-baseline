@@ -198,6 +198,84 @@ def test_w36_reply_submission_status(client):
     }
 
 
+def test_w37_revision_submission_status_is_private_and_current(client):
+    author = login(client, "lin.an@campus.example")
+    created = client.post(
+        "/api/v1/discussions",
+        headers=author,
+        json={
+            "communityId": "number-theory",
+            "title": "退回修订状态测试",
+            "sourceMarkdown": "初稿。",
+            "intentId": "revision-topic-01",
+        },
+    )
+    topic_id = created.json()["topicId"]
+    staff = login(client, "s1@campus.example")
+    client.post(
+        f"/api/v1/staff/topics/{topic_id}/decision",
+        headers=staff,
+        json={
+            "action": "return",
+            "reason": "请补充关键假设。",
+            "expectedVersion": 1,
+            "intentId": "revision-return-01",
+        },
+    )
+    intent_id = "revision-submit-01"
+    revised = client.post(
+        f"/api/v1/discussions/{topic_id}/revisions",
+        headers=author,
+        json={
+            "sourceMarkdown": "补充假设后的修订稿。",
+            "expectedVersion": 2,
+            "intentId": intent_id,
+        },
+    )
+    assert revised.status_code == 200
+    status = client.get(
+        f"/api/v1/me/submissions/revision/{intent_id}", headers=author
+    )
+    assert status.status_code == 200
+    assert status.json() == {
+        "found": True,
+        "kind": "revision",
+        "topicId": topic_id,
+        "postNumber": 1,
+        "state": "pending",
+        "version": 3,
+        "submissionId": f"topic-{topic_id}",
+    }
+    assert status.headers["cache-control"] == "private, no-store"
+    assert "sourceMarkdown" not in status.json()
+
+    other = login(client, "qiao.bei@outside.example")
+    hidden = client.get(
+        f"/api/v1/me/submissions/revision/{intent_id}", headers=other
+    )
+    assert hidden.json() == {"found": False}
+    assert client.get(
+        "/api/v1/me/submissions/revision/revision-unknown-01", headers=author
+    ).json() == {"found": False}
+
+    approved = client.post(
+        f"/api/v1/staff/topics/{topic_id}/decision",
+        headers=staff,
+        json={
+            "action": "approve",
+            "reason": "修订可公开。",
+            "expectedVersion": 3,
+            "intentId": "revision-approve-01",
+        },
+    )
+    assert approved.json()["state"] == "published"
+    current = client.get(
+        f"/api/v1/me/submissions/revision/{intent_id}", headers=author
+    ).json()
+    assert current["state"] == "published"
+    assert current["version"] == 4
+
+
 def test_w20_quote_and_like(client):
     author = login(client, "qiao.bei@outside.example")
     body = {

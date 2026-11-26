@@ -36,10 +36,14 @@ Page({
         : mode === "revise"
           ? "保留退回理由可见。修订后重新进入审核，原主题编号不变。"
           : "公开讲解自己的证明。专题先审时，提交后只在「我的」里显示待审。",
-      expectedVersion: query.expectedVersion || "",
+      expectedVersion: draft.submissionPending
+        ? draft.expectedVersion || query.expectedVersion || ""
+        : query.expectedVersion || draft.expectedVersion || "",
       communityId: query.communityId || draft.communityId || "number-theory",
       problemUid: query.problemUid || draft.problemUid || "",
-      topicId: query.topicId || "",
+      topicId: draft.submissionPending
+        ? draft.topicId || query.topicId || ""
+        : query.topicId || draft.topicId || "",
       postNumber: query.postNumber || "",
       excerpt: query.excerpt ? decodeURIComponent(query.excerpt) : draft.excerpt || "",
       title: draft.title || "",
@@ -58,6 +62,8 @@ Page({
       sourceMarkdown: field === "sourceMarkdown" ? value : this.data.sourceMarkdown,
       problemUid: field === "problemUid" ? value : this.data.problemUid,
       communityId: this.data.communityId,
+      topicId: this.data.topicId,
+      expectedVersion: this.data.expectedVersion,
       excerpt: this.data.excerpt,
       submissionPending: false
     });
@@ -78,7 +84,7 @@ Page({
     }
     const submissionKind = this.data.mode === "proof"
       ? "topic"
-      : this.data.mode === "question" ? "reply" : null;
+      : this.data.mode === "question" ? "reply" : "revision";
     const recoveringUnknown = Boolean(submissionKind && this.submissionPending);
     this.setData({ submitting: true, message: "" });
     if (submissionKind) {
@@ -89,6 +95,8 @@ Page({
         sourceMarkdown: this.data.sourceMarkdown,
         problemUid: this.data.problemUid,
         communityId: this.data.communityId,
+        topicId: this.data.topicId,
+        expectedVersion: this.data.expectedVersion,
         excerpt: this.data.excerpt,
         submissionPending: true
       });
@@ -96,6 +104,7 @@ Page({
       this.setData({ submissionPending: true });
     }
     let result;
+    let statusNotFound = false;
     if (recoveringUnknown) {
       const status = await request(
         `/api/v1/me/submissions/${submissionKind}/${encodeURIComponent(this.intentId)}`,
@@ -114,6 +123,8 @@ Page({
       } else if (!status.body || status.body.found !== false) {
         this.setData({ submitting: false, ok: false, message: "提交状态无法识别，请稍后重试。" });
         return;
+      } else {
+        statusNotFound = true;
       }
     }
     if (!result && this.data.mode === "question") {
@@ -149,7 +160,12 @@ Page({
       });
     }
     if (!result.ok) {
-      const unknown = submissionKind && (result.status === 0 || result.status >= 500 || result.status === 409);
+      const revisionConflict = this.data.mode === "revise"
+        && recoveringUnknown
+        && statusNotFound
+        && result.status === 409
+        && result.error && result.error.code === "version_conflict";
+      const unknown = submissionKind && (result.status === 0 || result.status >= 500 || (result.status === 409 && !revisionConflict));
       if (submissionKind) {
         this.submissionPending = Boolean(unknown);
         const next = rememberDraft(loadSession(), this.data.mode, {
@@ -158,12 +174,17 @@ Page({
           sourceMarkdown: this.data.sourceMarkdown,
           problemUid: this.data.problemUid,
           communityId: this.data.communityId,
+          topicId: this.data.topicId,
+          expectedVersion: this.data.expectedVersion,
           excerpt: this.data.excerpt,
           submissionPending: this.submissionPending
         });
         saveSession(next);
       }
-      this.setData({ ok: false, message: (result.error && result.error.message) || "提交没有完成。可以再试一次。" });
+      const message = revisionConflict
+        ? "稿件版本已变化。请返回「我的发布」刷新后重新打开修订。"
+        : (result.error && result.error.message) || "提交没有完成。可以再试一次。";
+      this.setData({ ok: false, message });
       this.setData({ submitting: false, submissionPending: this.submissionPending });
       return;
     }
