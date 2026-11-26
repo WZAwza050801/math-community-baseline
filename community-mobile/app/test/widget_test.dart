@@ -1850,6 +1850,7 @@ void main() {
     final discussion = bundle.raw['discussion102'] as Map<String, dynamic>;
     final posts = discussion['posts'] as List;
     final post = posts.cast<Map<String, dynamic>>().firstWhere((item) => item['postNumber'] == 3);
+    post.remove('blocks');
     post['sourceMarkdown'] = '代码 `\$\$x^2\$\$` 是例子。\n\n\$\$y^2\$\$\n\n```tex\n\$\$z^2\$\$\n```';
     await tester.pumpWidget(CommunityApp(bundle: bundle));
     await tester.tap(find.byKey(const Key('news-news-demo-01')));
@@ -1888,6 +1889,7 @@ void main() {
   testWidgets('inline math delimiter inside code stays literal', (tester) async {
     final discussion = bundle.raw['discussion102'] as Map<String, dynamic>;
     final post = (discussion['posts'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['postNumber'] == 3);
+    post.remove('blocks');
     post['sourceMarkdown'] = r'代码 `\(x\)` 后面 \(y\) 和 $100。';
     await tester.pumpWidget(CommunityApp(bundle: bundle));
     await tester.tap(find.byKey(const Key('news-news-demo-01')));
@@ -1897,6 +1899,43 @@ void main() {
     expect(find.textContaining(r'代码 `\(x\)` 后面'), findsOneWidget);
     expect(find.byKey(const Key('math-inline-0')), findsOneWidget);
     expect(find.byKey(const Key('math-inline-1')), findsNothing);
+  });
+
+  testWidgets('discussion uses server blocks for code and formulas', (tester) async {
+    final discussion = bundle.raw['discussion102'] as Map<String, dynamic>;
+    final post = (discussion['posts'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['postNumber'] == 3);
+    post['sourceMarkdown'] = r'旧来源 $$wrong$$';
+    post['blocks'] = [
+      {'type': 'paragraph', 'inlines': [
+        {'type': 'text', 'text': '金额 \$100，公式 '}, {'type': 'formula', 'text': 'x^2'},
+        {'type': 'link', 'text': '来源', 'href': '/sources/source-01'}]},
+      {'type': 'code', 'text': 'x^2'},
+      {'type': 'formula', 'display': true, 'text': 'y^2'},
+    ];
+    await tester.pumpWidget(CommunityApp(bundle: bundle));
+    await tester.tap(find.byKey(const Key('news-news-demo-01')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-floor')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('math-inline-0')), findsOneWidget);
+    expect(find.byKey(const Key('math-display-0')), findsOneWidget);
+    expect(find.textContaining('/sources/source-01'), findsOneWidget);
+    expect(find.text('x^2'), findsOneWidget);
+    expect(find.textContaining('wrong'), findsNothing);
+  });
+
+  testWidgets('unknown discussion blocks fall back to source text', (tester) async {
+    final discussion = bundle.raw['discussion102'] as Map<String, dynamic>;
+    final post = (discussion['posts'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['postNumber'] == 3);
+    post['sourceMarkdown'] = '保留原文 \$\$y^2\$\$';
+    post['blocks'] = [{'type': 'new-kind', 'text': '不支持'}];
+    await tester.pumpWidget(CommunityApp(bundle: bundle));
+    await tester.tap(find.byKey(const Key('news-news-demo-01')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-floor')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('保留原文'), findsOneWidget);
+    expect(find.byKey(const Key('math-display-0')), findsOneWidget);
   });
 
   testWidgets('news reaches floor 3, the problem, the source, and back', (

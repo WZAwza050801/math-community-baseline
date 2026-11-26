@@ -46,7 +46,7 @@ function discussionView(payload, message) {
       ...post,
       excerpt: source.slice(0, 40),
       longFormula: /pmatrix|\\begin\{/.test(source),
-      contentBlocks: contentBlocks(source, mathBudget)
+      contentBlocks: contentBlocks(source, mathBudget, post.blocks)
     };
   });
   const problemUids = Array.isArray(payload.problemUids)
@@ -64,7 +64,43 @@ function discussionView(payload, message) {
   };
 }
 
-function contentBlocks(source, mathBudget) {
+function structuredBlocks(source, blocks, mathBudget) {
+  if (!Array.isArray(blocks) || (!blocks.length && source.trim())) return null;
+  const valid = blocks.every((block) => block && (
+    (['formula', 'code'].includes(block.type) && typeof block.text === 'string') ||
+    (block.type === 'paragraph' && Array.isArray(block.inlines) && block.inlines.every((item) =>
+      item && ['text', 'code', 'link', 'formula'].includes(item.type) && typeof item.text === 'string'))
+  ));
+  if (!valid) return null;
+  return blocks.map((block) => {
+    if (block.type === 'formula') return { type: 'formula', text: block.text, nodes: renderFormula(block.text, true, mathBudget) };
+    if (block.type === 'code') return { type: 'code', text: block.text, nodes: null };
+    const nodes = [];
+    let text = '';
+    let hasFormula = false;
+    for (const item of block.inlines) {
+      if (item.type === 'formula') {
+        const original = `\\(${item.text}\\)`;
+        text += original;
+        const formula = renderFormula(item.text, false, mathBudget);
+        if (formula) { nodes.push(...formula); hasFormula = true; }
+        else nodes.push({ type: 'text', text: original });
+      } else {
+        const value = item.type === 'link' && typeof item.href === 'string' && item.href
+          ? `${item.text} (${item.href})` : item.text;
+        text += value;
+        nodes.push(item.type === 'code'
+          ? { name: 'span', attrs: { style: 'font-family:monospace' }, children: [{ type: 'text', text: value }] }
+          : { type: 'text', text: value });
+      }
+    }
+    return { type: 'text', text, nodes: hasFormula ? nodes : null };
+  });
+}
+
+function contentBlocks(source, mathBudget, serverBlocks) {
+  const structured = structuredBlocks(source, serverBlocks, mathBudget);
+  if (structured) return structured;
   const text = String(source);
   const blocks = [];
   const pattern = /```[\s\S]*?```|`(?:(?!\n\s*\n)[^`])+`|\$\$[\s\S]*?\$\$/g;

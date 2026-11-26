@@ -748,6 +748,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
                 child: SingleChildScrollView(
                   child: _FloorBody(
                     text: (target['sourceMarkdown'] as String?) ?? '',
+                    blocks: target['blocks'] is List ? target['blocks'] as List : null,
                   ),
                 ),
               ),
@@ -836,6 +837,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
               ),
               subtitle: _FloorBody(
                 text: (post['sourceMarkdown'] as String?) ?? '',
+                blocks: post['blocks'] is List ? post['blocks'] as List : null,
               ),
             ),
         ],
@@ -845,12 +847,99 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
 }
 
 class _FloorBody extends StatelessWidget {
-  const _FloorBody({required this.text});
+  const _FloorBody({required this.text, this.blocks});
 
   final String text;
+  final List<dynamic>? blocks;
+
+  bool get _hasValidBlocks {
+    final value = blocks;
+    if (value == null || (value.isEmpty && text.trim().isNotEmpty)) return false;
+    for (final block in value) {
+      if (block is! Map) return false;
+      if (block['type'] == 'formula' || block['type'] == 'code') {
+        if (block['text'] is! String) return false;
+      } else if (block['type'] == 'paragraph' && block['inlines'] is List) {
+        for (final item in block['inlines'] as List) {
+          if (item is! Map || !{'text', 'code', 'link', 'formula'}.contains(item['type']) || item['text'] is! String) {
+            return false;
+          }
+        }
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Widget _structured(BuildContext context, BoxConstraints constraints) {
+    final widgets = <Widget>[];
+    var displayIndex = 0;
+    var inlineIndex = 0;
+    for (final dynamic value in blocks!) {
+      final block = value as Map;
+      if (block['type'] == 'paragraph') {
+        final spans = <InlineSpan>[];
+        for (final dynamic value in block['inlines'] as List) {
+          final item = value as Map;
+          final source = item['text'] as String;
+          if (item['type'] == 'formula') {
+            spans.add(WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: _MathExpression(source: source, index: inlineIndex++, display: false),
+                ),
+              ),
+            ));
+          } else {
+            final href = item['type'] == 'link' ? item['href'] : null;
+            spans.add(TextSpan(
+              text: href is String && href.isNotEmpty ? '$source ($href)' : source,
+              style: item['type'] == 'code' ? const TextStyle(fontFamily: 'monospace') : null,
+            ));
+          }
+        }
+        widgets.add(Padding(padding: const EdgeInsets.only(bottom: 8), child: Text.rich(TextSpan(children: spans))));
+      } else if (block['type'] == 'formula') {
+        final index = displayIndex++;
+        widgets.add(Container(
+          key: Key('formula-block-$index'),
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: _MathExpression(source: block['text'] as String, index: index, display: true),
+          ),
+        ));
+      } else {
+        widgets.add(Container(
+          padding: const EdgeInsets.all(8),
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Text(block['text'] as String, softWrap: false),
+          ),
+        ));
+      }
+    }
+    if (displayIndex > 0 || inlineIndex > 0) {
+      widgets.add(Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Text('点按公式可查看、复制源码。', style: Theme.of(context).textTheme.bodySmall),
+      ));
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: widgets);
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (_hasValidBlocks) return LayoutBuilder(builder: _structured);
     final pattern = RegExp(r'(```.*?```|`(?:(?!\n\s*\n)[^`])+`|\$\$.*?\$\$|\\\(.*?\\\))', dotAll: true);
     final matches = pattern.allMatches(text).toList();
     if (matches.isEmpty) return Text(text);

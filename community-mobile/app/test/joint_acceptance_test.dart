@@ -38,6 +38,9 @@ void main() {
           .cast<Map<String, dynamic>>()
           .firstWhere((post) => post['postNumber'] == 3);
       expect((third['sourceMarkdown'] as String).contains('仍需紧性假设'), isTrue);
+      final blocks = (third['blocks'] as List).cast<Map<String, dynamic>>();
+      expect(blocks.any((block) => block['type'] == 'code' && (block['text'] as String).contains('pending')), isTrue);
+      expect(blocks.any((block) => block['type'] == 'formula' && (block['text'] as String).contains('pmatrix')), isTrue);
 
       final problem = await api.getPublic('/api/v1/problems/Q-A');
       expect(problem['problemUid'], 'Q-A');

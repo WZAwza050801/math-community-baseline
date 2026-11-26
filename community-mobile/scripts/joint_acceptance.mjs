@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const { callApi, createSession, loginSession, proofBody } = require("../miniprogram/utils/client.js");
-const { problemView } = require("../miniprogram/utils/read_model.js");
+const { discussionView, problemView } = require("../miniprogram/utils/read_model.js");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const mobileRoot = path.resolve(here, "..");
 const projectRoot = path.resolve(mobileRoot, "..");
@@ -179,7 +179,14 @@ async function main() {
   const floor = await request(origin, null, { path: "/api/v1/discussions/102?postNumber=3" });
   assert.equal(floor.targetPostNumber, 3);
   assert.equal(floor.targetState, "visible");
-  assert.ok(floor.posts.find((post) => post.postNumber === 3).sourceMarkdown.includes("仍需紧性假设"));
+  const floorThree = floor.posts.find((post) => post.postNumber === 3);
+  assert.ok(floorThree.sourceMarkdown.includes("仍需紧性假设"));
+  const structuredCode = floorThree.blocks.find((block) => block.type === 'code');
+  const structuredMath = floorThree.blocks.find((block) => block.type === 'formula' && block.text.includes('pmatrix'));
+  const miniFloor = discussionView(floor).posts.find((post) => post.postNumber === 3);
+  assert.equal(miniFloor.contentBlocks.find((block) => block.type === 'code').text, structuredCode.text);
+  assert.ok(miniFloor.contentBlocks.some((block) => block.type === 'formula' && block.text === structuredMath.text && block.nodes));
+  assert.ok(webFloor.includes('class="code-block"') && webFloor.includes('pmatrix'));
   const problem = await request(origin, null, { path: "/api/v1/problems/Q-A" });
   assert.equal(problem.problemUid, "Q-A");
   assert.equal(problem.overallStatus, "pending_verification");
@@ -301,6 +308,7 @@ async function main() {
     websiteHtml: { homeHotCount: 10, floor: "102#3", problem: "Q-A", source: "source-01", readsBothSubmissions: true },
     topTopicIds: home.topTopics.slice(0, 10).map((item) => item.id),
     floor: { topicId: 102, postNumber: floor.targetPostNumber, state: floor.targetState },
+    contentBlocks: { codeAndFormulaMatchWebsite: true },
     problem: { uid: problem.problemUid, statusAfterBothWrites: afterBothWrites.overallStatus },
     evidence: { basisId: basis.eventId, decisionId: conclusion.eventId, before: verified.overallStatus,
       after: afterWithdrawal.overallStatus, sameAcrossClients: true },

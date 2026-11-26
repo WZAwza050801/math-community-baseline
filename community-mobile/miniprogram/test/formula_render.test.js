@@ -48,3 +48,31 @@ test('inline math preserves prose, money, code and unsupported source', () => {
   assert.ok(blocks.some((block) => block.type === 'text' && block.nodes));
   assert.ok(blocks.some((block) => block.type === 'formula' && block.nodes && block.text === 'z^2'));
 });
+
+test('server blocks determine code and formula boundaries when supplied', () => {
+  const post = {
+    postNumber: 3,
+    sourceMarkdown: '旧来源 $$wrong$$',
+    blocks: [
+      { type: 'paragraph', inlines: [{ type: 'text', text: '金额 $100，公式 ' }, { type: 'formula', text: 'x^2' },
+        { type: 'link', text: '来源', href: '/sources/source-01' }] },
+      { type: 'code', text: 'x^2' },
+      { type: 'formula', display: true, text: 'y^2' }
+    ]
+  };
+  const result = discussionView({ posts: [post] }).posts[0].contentBlocks;
+  assert.equal(result.length, 3);
+  assert.equal(result[1].type, 'code');
+  assert.equal(result[1].text, 'x^2');
+  assert.equal(result[2].text, 'y^2');
+  assert.ok(result[0].nodes && result[2].nodes);
+  assert.ok(result[0].text.includes('/sources/source-01'));
+  assert.ok(!JSON.stringify(result).includes('wrong'));
+});
+
+test('unknown server blocks fall back to original text', () => {
+  const result = discussionView({ posts: [{ postNumber: 3, sourceMarkdown: '保留原文 $$y^2$$',
+    blocks: [{ type: 'new-kind', text: '不支持' }] }] }).posts[0].contentBlocks;
+  assert.ok(result.some((block) => block.type === 'text' && block.text.includes('保留原文')));
+  assert.ok(result.some((block) => block.type === 'formula' && block.text === 'y^2'));
+});
