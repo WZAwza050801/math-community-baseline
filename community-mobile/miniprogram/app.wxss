@@ -15,6 +15,7 @@ page { background: #e8eaed; color: #24292e; font-size: 30rpx; }
 .formula { max-width: 100%; box-sizing: border-box; overflow-x: auto; white-space: pre; background: #fff; }
 .formula-scroll { width: 100%; white-space: nowrap; }
 .post-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.content-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .code-block { max-width: 100%; box-sizing: border-box; overflow-x: auto; white-space: pre; font-family: monospace; }
 .state { color: #c44536; }
 .empty { color: #6a737d; }

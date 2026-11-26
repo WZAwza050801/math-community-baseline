@@ -3,6 +3,7 @@ const { shareCard } = require("../../utils/client");
 const { loadSession, request } = require("../../utils/net");
 const { discussionView } = require("../../utils/read_model");
 const { readLifecycle } = require("../../utils/read_lifecycle");
+const { contentLink } = require("../../utils/content_links");
 
 function fixtureMode() {
   const app = getApp();
@@ -92,6 +93,33 @@ Page({
     const post = (this.data.posts || []).find((item) => Number(item.postNumber) === number);
     if (!post || typeof post.sourceMarkdown !== 'string') return;
     wx.setClipboardData({ data: post.sourceMarkdown });
+  },
+  openContentLink(event) {
+    if (!this.readVisible || this.data.readLoading) return;
+    const number = positiveId(event.currentTarget.dataset.number);
+    const blockIndex = Number(event.currentTarget.dataset.block);
+    const linkIndex = Number(event.currentTarget.dataset.link);
+    if (!Number.isInteger(blockIndex) || !Number.isInteger(linkIndex) || blockIndex < 0 || linkIndex < 0) return;
+    const post = (this.data.posts || []).find((item) => Number(item.postNumber) === number);
+    const block = post && (post.contentBlocks || [])[blockIndex];
+    const item = block && (block.links || [])[linkIndex];
+    const target = item && contentLink(item.href);
+    if (!target) return;
+    const epoch = this.readEpoch;
+    if (target.kind === 'copy') {
+      wx.setClipboardData({ data: target.href, fail: () => {
+        if (this.readVisible && this.readEpoch === epoch) this.setData({ notice: '复制链接失败，请重试。' });
+      } });
+      return;
+    }
+    let url;
+    if (target.kind === 'problem') url = `/pages/problems/detail?uid=${target.id}&topicId=${this.topicId}&postNumber=${number}`;
+    if (target.kind === 'source') url = `/pages/source/index?id=${target.id}&topicId=${this.topicId}&postNumber=${number}`;
+    if (target.kind === 'news') url = `/pages/news/detail?slug=${target.id}`;
+    if (target.kind === 'discussion') url = `/pages/discussion/detail?topicId=${target.topicId}&postNumber=${target.postNumber}`;
+    if (url) wx.navigateTo({ url, fail: () => {
+      if (this.readVisible && this.readEpoch === epoch) this.setData({ notice: '链接暂时无法打开，请返回后重试。' });
+    } });
   },
   report(event) {
     wx.navigateTo({

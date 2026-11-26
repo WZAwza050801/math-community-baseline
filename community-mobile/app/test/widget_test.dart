@@ -6,6 +6,7 @@ import 'package:community_app/read_path.dart';
 import 'package:community_app/report_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _MemoryReportStore extends ReportStore {
@@ -1922,6 +1923,109 @@ void main() {
     expect(find.textContaining('/sources/source-01'), findsOneWidget);
     expect(find.text('x^2'), findsOneWidget);
     expect(find.textContaining('wrong'), findsNothing);
+  });
+
+  testWidgets('body source link rechecks target and returns to the original floor', (tester) async {
+    var floorWithdrawn = false;
+    var floorReads = 0;
+    final post = <String, dynamic>{
+      'postNumber': 1, 'sourceMarkdown': '合成来源', 'likeCount': 0,
+      'author': {'handle': 'lin-an', 'nickname': '林安'},
+      'blocks': [
+        {'type': 'paragraph', 'inlines': [
+          {'type': 'link', 'text': '合成来源', 'href': '/sources/source-01'},
+          {'type': 'link', 'text': '不安全', 'href': 'javascript:alert(1)'}
+        ]}
+      ]
+    };
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+      if (path == '/api/v1/discussions/102?postNumber=1') {
+        floorReads++;
+        return {'topic': {'title': '测试讨论'}, 'posts': floorWithdrawn ? [] : [post],
+          'targetPostNumber': 1, 'targetState': floorWithdrawn ? 'withdrawn' : 'visible', 'problemUids': []};
+      }
+      if (path == '/api/v1/sources/source-01') throw ApiException(404, '来源已经撤下。');
+      throw ApiException(404, '不存在。');
+    });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 1, api: api);
+    await tester.pumpAndSettle();
+    expect(find.text('打开：合成来源'), findsOneWidget);
+    expect(find.text('打开：不安全'), findsNothing);
+    await tester.tap(find.text('打开：合成来源'));
+    await tester.pumpAndSettle();
+    expect(find.text('来源已经撤下。'), findsOneWidget);
+    floorWithdrawn = true;
+    Navigator.of(tester.element(find.byType(SourcePage))).pop();
+    await tester.pumpAndSettle();
+    expect(floorReads, 2);
+    expect(find.text('这一楼已经撤下。'), findsOneWidget);
+    expect(find.text('打开：合成来源'), findsNothing);
+  });
+
+  testWidgets('body links open supported targets and copy external addresses', (tester) async {
+    final discussion = bundle.raw['discussion102'] as Map<String, dynamic>;
+    final post = (discussion['posts'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['postNumber'] == 1);
+    post['sourceMarkdown'] = '链接';
+    post['blocks'] = [
+      {'type': 'paragraph', 'inlines': [
+        {'type': 'link', 'text': '问题', 'href': '/problems/Q-A'},
+        {'type': 'link', 'text': '楼层', 'href': '/discussions/102?postNumber=3#post-3'},
+        {'type': 'link', 'text': '新闻', 'href': '/news/news-demo-01'},
+        {'type': 'link', 'text': '论文', 'href': 'https://example.org/paper'},
+        {'type': 'link', 'text': '无效', 'href': '//evil.example/x'},
+        {'type': 'link', 'text': '错楼', 'href': '/discussions/102?postNumber=3#post-4'},
+        {'type': 'link', 'text': '越界', 'href': '/discussions/9007199254740992#post-1'},
+        {'type': 'link', 'text': '伪装', 'href': 'https://good.example@evil.example/x'},
+      ]}
+    ];
+    String? copied;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(CommunityApp(bundle: bundle));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 1);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('打开：问题'));
+    await tester.tap(find.text('打开：问题'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProblemPage), findsOneWidget);
+    Navigator.of(tester.element(find.byType(ProblemPage))).pop();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('打开：楼层'));
+    await tester.tap(find.text('打开：楼层'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<DiscussionPage>(find.byType(DiscussionPage).last).postNumber, 3);
+    Navigator.of(tester.element(find.byType(DiscussionPage).last)).pop();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('打开：新闻'));
+    await tester.tap(find.text('打开：新闻'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NewsPage), findsOneWidget);
+    Navigator.of(tester.element(find.byType(NewsPage))).pop();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('复制链接：论文'));
+    await tester.tap(find.text('复制链接：论文'));
+    await tester.pumpAndSettle();
+    expect(copied, 'https://example.org/paper');
+    ScaffoldMessenger.of(tester.element(find.byType(DiscussionPage))).hideCurrentSnackBar();
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') throw PlatformException(code: 'unavailable');
+      return null;
+    });
+    await tester.tap(find.text('复制链接：论文'));
+    await tester.pumpAndSettle();
+    expect(find.text('复制链接失败，请重试。'), findsOneWidget);
+    expect(find.text('打开：无效'), findsNothing);
+    expect(find.text('打开：错楼'), findsNothing);
+    expect(find.text('打开：越界'), findsNothing);
+    expect(find.text('复制链接：伪装'), findsNothing);
   });
 
   testWidgets('unknown discussion blocks fall back to source text', (tester) async {

@@ -1,5 +1,6 @@
 /** 把网站公开 JSON 收成小程序页面状态。不依赖 wx。 */
 const { renderFormula, renderInlineText } = require('./math_render');
+const { contentLink } = require('./content_links');
 
 function homeView(payload, message, forced) {
   if (forced === "loading") {
@@ -76,6 +77,7 @@ function structuredBlocks(source, blocks, mathBudget) {
     if (block.type === 'formula') return { type: 'formula', text: block.text, nodes: renderFormula(block.text, true, mathBudget) };
     if (block.type === 'code') return { type: 'code', text: block.text, nodes: null };
     const nodes = [];
+    const links = [];
     let text = '';
     let hasFormula = false;
     for (const item of block.inlines) {
@@ -86,6 +88,8 @@ function structuredBlocks(source, blocks, mathBudget) {
         if (formula) { nodes.push(...formula); hasFormula = true; }
         else nodes.push({ type: 'text', text: original });
       } else {
+        const link = item.type === 'link' ? contentLink(item.href) : null;
+        if (link) links.push({ title: item.text, href: item.href, actionLabel: link.kind === 'copy' ? '复制链接：' : '打开：' });
         const value = item.type === 'link' && typeof item.href === 'string' && item.href
           ? `${item.text} (${item.href})` : item.text;
         text += value;
@@ -94,7 +98,7 @@ function structuredBlocks(source, blocks, mathBudget) {
           : { type: 'text', text: value });
       }
     }
-    return { type: 'text', text, nodes: hasFormula ? nodes : null };
+    return { type: 'text', text, nodes: hasFormula ? nodes : null, links };
   });
 }
 

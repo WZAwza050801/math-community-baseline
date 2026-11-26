@@ -50,6 +50,54 @@ test('copy source uses the current visible floor and stops after the page hides'
   assert.equal(copied.length, 1);
 });
 
+test('open source from body keeps the originating floor and refuses stale actions', async () => {
+  const { page, navigation } = mount('../pages/discussion/detail', demo.discussion102);
+  await page.onLoad({ topicId: '102', postNumber: '3' });
+  const post = page.data.posts.find((item) => item.postNumber === 3);
+  const blockIndex = post.contentBlocks.findIndex((block) => (block.links || []).some((link) => link.href === '/sources/source-01'));
+  assert.ok(blockIndex >= 0);
+  const linkIndex = post.contentBlocks[blockIndex].links.findIndex((link) => link.href === '/sources/source-01');
+  const event = { currentTarget: { dataset: { number: 3, block: blockIndex, link: linkIndex } } };
+  page.openContentLink(event);
+  assert.deepEqual(navigation, ['/pages/source/index?id=source-01&topicId=102&postNumber=3']);
+  page.onHide();
+  page.openContentLink(event);
+  assert.equal(navigation.length, 1);
+});
+
+test('body links use checked paths, copy external links, and ignore stale failures', async () => {
+  const post = { postNumber: 3, postId: 3, sourceMarkdown: '链接', author: { nickname: '测试' }, blocks: [
+    { type: 'paragraph', inlines: [
+      { type: 'link', text: '问题', href: '/problems/Q-A' },
+      { type: 'link', text: '楼层', href: '/discussions/102?postNumber=4#post-4' },
+      { type: 'link', text: '新闻', href: '/news/news-demo-01' },
+      { type: 'link', text: '论文', href: 'https://example.org/paper' },
+      { type: 'link', text: '无效', href: 'javascript:alert(1)' }
+    ] }
+  ] };
+  const { page } = mount('../pages/discussion/detail', { topic: { title: '测试' }, posts: [post], targetState: 'visible' });
+  const opened = [];
+  const copied = [];
+  global.wx.navigateTo = (options) => opened.push(options);
+  global.wx.setClipboardData = ({ data }) => copied.push(data);
+  await page.onLoad({ topicId: '102', postNumber: '3' });
+  for (let link = 0; link < 4; link++) page.openContentLink({ currentTarget: { dataset: { number: 3, block: 0, link } } });
+  assert.deepEqual(opened.map((item) => item.url), [
+    '/pages/problems/detail?uid=Q-A&topicId=102&postNumber=3',
+    '/pages/discussion/detail?topicId=102&postNumber=4',
+    '/pages/news/detail?slug=news-demo-01'
+  ]);
+  assert.deepEqual(copied, ['https://example.org/paper']);
+  global.wx.setClipboardData = ({ fail }) => fail();
+  page.openContentLink({ currentTarget: { dataset: { number: 3, block: 0, link: 3 } } });
+  assert.equal(page.data.notice, '复制链接失败，请重试。');
+  page.openContentLink({ currentTarget: { dataset: { number: 3, block: 0, link: 4 } } });
+  assert.equal(opened.length, 3);
+  page.onHide();
+  opened[0].fail();
+  assert.notEqual(page.data.notice, '链接暂时无法打开，请返回后重试。');
+});
+
 test('problem and its evidence keep the visited floor rather than the first linked floor', async () => {
   const { page, navigation } = mount('../pages/problems/detail', demo.problemQA);
   await page.onLoad({ uid: 'Q-A', topicId: '102', postNumber: '4' });

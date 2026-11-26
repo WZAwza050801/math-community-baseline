@@ -15,13 +15,14 @@
       <view class="author">{{post.author.nickname}}</view>
       <view class="body">
         <view>第 {{post.postNumber}} 楼</view>
-        <block wx:for="{{post.contentBlocks}}" wx:for-item="content" wx:key="index">
+        <block wx:for="{{post.contentBlocks}}" wx:for-item="content" wx:for-index="contentIndex" wx:key="index">
           <view wx:if="{{content.type === 'formula'}}" class="formula">
             <scroll-view wx:if="{{content.nodes}}" class="formula-scroll" scroll-x="{{true}}"><rich-text nodes="{{content.nodes}}" /></scroll-view>
             <text wx:else selectable="{{true}}">{{content.text}}</text>
           </view>
           <view wx:elif="{{content.type === 'code'}}" class="code-block">{{content.text}}</view>
           <view wx:else class="post-text"><rich-text wx:if="{{content.nodes}}" nodes="{{content.nodes}}" /><text wx:else selectable="{{true}}">{{content.text}}</text></view>
+          <button wx:for="{{content.links}}" wx:for-item="link" wx:for-index="linkIndex" wx:key="index" class="content-link" size="mini" data-number="{{post.postNumber}}" data-block="{{contentIndex}}" data-link="{{linkIndex}}" bindtap="openContentLink">{{link.actionLabel}}{{link.title}}</button>
         </block>
         <button size="mini" data-number="{{post.postNumber}}" bindtap="copyFloorSource">复制本楼正文</button>
       </view>

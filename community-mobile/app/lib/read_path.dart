@@ -749,6 +749,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
                   child: _FloorBody(
                     text: (target['sourceMarkdown'] as String?) ?? '',
                     blocks: target['blocks'] is List ? target['blocks'] as List : null,
+                    topicId: widget.topicId,
+                    postNumber: target['postNumber'] as int?,
                   ),
                 ),
               ),
@@ -838,6 +840,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
               subtitle: _FloorBody(
                 text: (post['sourceMarkdown'] as String?) ?? '',
                 blocks: post['blocks'] is List ? post['blocks'] as List : null,
+                topicId: widget.topicId,
+                postNumber: post['postNumber'] as int?,
               ),
             ),
         ],
@@ -846,11 +850,39 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   }
 }
 
+Map<String, Object?>? _contentLinkTarget(Object? value) {
+  if (value is! String) return null;
+  final entity = RegExp(r'^/(problems|sources|news)/([A-Za-z0-9][A-Za-z0-9_-]{0,79})$').firstMatch(value);
+  if (entity != null) {
+    final id = entity.group(2)!;
+    return switch (entity.group(1)) {
+      'problems' => {'type': 'problem', 'uid': id},
+      'sources' => {'type': 'source', 'sourceId': id},
+      'news' => {'type': 'news', 'slug': id},
+      _ => null,
+    };
+  }
+  final floor = RegExp(r'^/discussions/([1-9]\d{0,15})(?:\?postNumber=([1-9]\d{0,15}))?(?:#post-([1-9]\d{0,15}))?$').firstMatch(value);
+  if (floor != null) {
+    if (floor.group(2) != null && floor.group(3) != null && floor.group(2) != floor.group(3)) return null;
+    final topicId = int.tryParse(floor.group(1)!);
+    final postNumber = int.tryParse(floor.group(2) ?? floor.group(3) ?? '1');
+    if (topicId == null || postNumber == null || topicId > 9007199254740991 || postNumber > 9007199254740991) return null;
+    return {'type': 'discussion', 'topicId': topicId, 'postNumber': postNumber};
+  }
+  if (RegExp(r'^https://[a-z0-9.-]+(?::[0-9]{1,5})?(?:[/?#][^\s\\]*)?$', caseSensitive: false).hasMatch(value)) {
+    return {'type': 'copy', 'href': value};
+  }
+  return null;
+}
+
 class _FloorBody extends StatelessWidget {
-  const _FloorBody({required this.text, this.blocks});
+  const _FloorBody({required this.text, this.blocks, this.topicId, this.postNumber});
 
   final String text;
   final List<dynamic>? blocks;
+  final int? topicId;
+  final int? postNumber;
 
   bool get _hasValidBlocks {
     final value = blocks;
@@ -880,6 +912,7 @@ class _FloorBody extends StatelessWidget {
       final block = value as Map;
       if (block['type'] == 'paragraph') {
         final spans = <InlineSpan>[];
+        final links = <Widget>[];
         for (final dynamic value in block['inlines'] as List) {
           final item = value as Map;
           final source = item['text'] as String;
@@ -896,6 +929,33 @@ class _FloorBody extends StatelessWidget {
             ));
           } else {
             final href = item['type'] == 'link' ? item['href'] : null;
+            final destination = _contentLinkTarget(href);
+            if (destination != null) {
+              final copy = destination['type'] == 'copy';
+              links.add(ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                child: OutlinedButton(
+                  onPressed: () async {
+                    if (copy) {
+                      try {
+                        await Clipboard.setData(ClipboardData(text: destination['href'] as String));
+                        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('链接已复制。')));
+                      } catch (_) {
+                        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('复制链接失败，请重试。')));
+                      }
+                      return;
+                    }
+                    final args = Map<String, Object?>.of(destination);
+                    if (args['type'] == 'problem' && topicId != null && postNumber != null) {
+                      args['returnTopicId'] = topicId;
+                      args['returnPostNumber'] = postNumber;
+                    }
+                    _pushRestorableRoute(context, args);
+                  },
+                  child: Text('${copy ? '复制链接：' : '打开：'}$source', maxLines: 2, overflow: TextOverflow.ellipsis),
+                ),
+              ));
+            }
             spans.add(TextSpan(
               text: href is String && href.isNotEmpty ? '$source ($href)' : source,
               style: item['type'] == 'code' ? const TextStyle(fontFamily: 'monospace') : null,
@@ -903,6 +963,7 @@ class _FloorBody extends StatelessWidget {
           }
         }
         widgets.add(Padding(padding: const EdgeInsets.only(bottom: 8), child: Text.rich(TextSpan(children: spans))));
+        if (links.isNotEmpty) widgets.add(Wrap(spacing: 8, runSpacing: 4, children: links));
       } else if (block['type'] == 'formula') {
         final index = displayIndex++;
         widgets.add(Container(
