@@ -424,10 +424,132 @@ class DiscussionPage extends StatefulWidget {
   State<DiscussionPage> createState() => _DiscussionPageState();
 }
 
-class _DiscussionPageState extends State<DiscussionPage> {
+class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin {
   Map<String, dynamic>? discussion;
   String? error;
   bool loading = false;
+  final replyBody = RestorableTextEditingController();
+  final replyExcerpt = RestorableString('');
+  final replyIntent = RestorableString(_newReplyIntent());
+  final replyOwner = RestorableStringN(null);
+  final replyOpen = RestorableBool(false);
+  final replyPending = RestorableBool(false);
+  final replySubmitted = RestorableBool(false);
+  bool submittingReply = false;
+  String replyMessage = '';
+
+  @override
+  String get restorationId => 'reply-${widget.topicId}-${widget.postNumber}';
+
+  @override
+  void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
+    registerForRestoration(replyBody, 'body');
+    registerForRestoration(replyExcerpt, 'excerpt');
+    registerForRestoration(replyIntent, 'intent');
+    registerForRestoration(replyOwner, 'owner');
+    registerForRestoration(replyOpen, 'open');
+    registerForRestoration(replyPending, 'pending');
+    registerForRestoration(replySubmitted, 'submitted');
+  }
+
+  @override
+  void dispose() {
+    replyBody.dispose();
+    replyExcerpt.dispose();
+    replyIntent.dispose();
+    replyOwner.dispose();
+    replyOpen.dispose();
+    replyPending.dispose();
+    replySubmitted.dispose();
+    super.dispose();
+  }
+
+  void startReply(Map<String, dynamic> target) {
+    final api = widget.api ?? CommunityScope.of(context).api;
+    final owner = _accountKey(api?.user);
+    if (api?.token == null || owner == null) {
+      setState(() => replyMessage = '请先登录。');
+      return;
+    }
+    if (replyPending.value) {
+      setState(() => replyMessage = '请先确认上一次回复的结果。');
+      return;
+    }
+    if (replyOpen.value && !replySubmitted.value && replyOwner.value == owner) {
+      setState(() => replyMessage = '请继续编辑当前回复。');
+      return;
+    }
+    final source = target['sourceMarkdown'] as String? ?? '';
+    setState(() {
+      replyBody.value.clear();
+      replyExcerpt.value = source.length > 80 ? source.substring(0, 80) : source;
+      replyIntent.value = _newReplyIntent();
+      replyOwner.value = owner;
+      replyOpen.value = true;
+      replySubmitted.value = false;
+      replyMessage = '';
+    });
+  }
+
+  Future<void> submitReply() async {
+    final api = widget.api ?? CommunityScope.of(context).api;
+    if (submittingReply || replySubmitted.value) return;
+    if (api?.token == null || _accountKey(api?.user) != replyOwner.value) {
+      setState(() => replyMessage = '请使用原账号登录后继续。');
+      return;
+    }
+    final text = replyBody.value.text.trim();
+    if (text.isEmpty) {
+      setState(() => replyMessage = '请填写回复内容。');
+      return;
+    }
+    final recovering = replyPending.value;
+    var checkingStatus = recovering;
+    setState(() {
+      submittingReply = true;
+      replyPending.value = true;
+      replyMessage = '正在提交回复…';
+    });
+    try {
+      Map<String, dynamic>? result;
+      if (recovering) {
+        final status = await api!.submissionStatus(kind: 'reply', intentId: replyIntent.value);
+        checkingStatus = false;
+        if (status['found'] == true) {
+          result = status;
+        } else if (status['found'] != false) {
+          throw const FormatException('回复状态无法识别。');
+        }
+      }
+      result ??= await api!.quoteFloor(
+        topicId: widget.topicId,
+        postNumber: widget.postNumber,
+        excerpt: replyExcerpt.value,
+        sourceMarkdown: text,
+        intentId: replyIntent.value,
+      );
+      if (!mounted) return;
+      setState(() {
+        replyPending.value = false;
+        replySubmitted.value = true;
+        replyMessage = result!['state'] == 'pending'
+            ? '回复已提交，等待审核。'
+            : '回复已发布：第 ${result['postNumber']} 楼。';
+      });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        if (!checkingStatus && error.status >= 400 && error.status < 500 && error.status != 409) {
+          replyPending.value = false;
+        }
+        replyMessage = error.message;
+      });
+    } catch (_) {
+      if (mounted) setState(() => replyMessage = '回复结果尚未确认，请保持内容不变后重试。');
+    } finally {
+      if (mounted) setState(() => submittingReply = false);
+    }
+  }
 
   @override
   void initState() {
@@ -497,52 +619,26 @@ class _DiscussionPageState extends State<DiscussionPage> {
             ListTile(
               key: const Key('quote-floor'),
               title: Text('对第 ${widget.postNumber} 楼提出质疑'),
-              onTap: () async {
-                final api = widget.api ?? CommunityScope.of(context).api;
-                if (api == null || api.token == null) {
-                  ScaffoldMessenger.of(context)
-                      .showSnackBar(const SnackBar(content: Text('请先登录。')));
-                  return;
-                }
-                try {
-                  final intentId =
-                      'app-floor-quote-${widget.topicId}-${widget.postNumber}';
-                  final prior = await api.submissionStatus(
-                    kind: 'reply',
-                    intentId: intentId,
-                  );
-                  late final Map<String, dynamic> result;
-                  if (prior['found'] == true) {
-                    result = prior;
-                  } else if (prior['found'] == false) {
-                    result = await api.quoteFloor(
-                      topicId: widget.topicId,
-                      postNumber: widget.postNumber,
-                      excerpt: '仍需紧性假设',
-                      sourceMarkdown: '这一步是否还需要紧性假设？',
-                      intentId: intentId,
-                    );
-                  } else {
-                    throw ApiException(502, '无法确认上次引用楼层的状态。');
-                  }
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          '已引用第 ${widget.postNumber} 楼，新楼层 ${result['postNumber']}',
-                        ),
-                      ),
-                    );
-                    await reload();
-                  }
-                } on ApiException catch (error) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context)
-                        .showSnackBar(SnackBar(content: Text(error.message)));
-                  }
-                }
-              },
+              onTap: () => startReply(target),
             ),
+          if (!replyOpen.value && replyMessage.isNotEmpty)
+            ListTile(title: Text(replyMessage)),
+          if (replyOpen.value && _accountKey(widget.api?.user) == replyOwner.value && widget.api?.token != null) ...[
+            ListTile(title: Text('引用第 ${widget.postNumber} 楼'), subtitle: Text(replyExcerpt.value)),
+            TextField(
+              key: const Key('quote-body'),
+              controller: replyBody.value,
+              enabled: !submittingReply && !replyPending.value && !replySubmitted.value,
+              maxLines: 5,
+              decoration: const InputDecoration(labelText: '回复内容'),
+            ),
+            ListTile(
+              key: const Key('submit-quote'),
+              title: Text(submittingReply ? '提交中…' : replySubmitted.value ? '已提交' : replyPending.value ? '确认 / 重试回复' : '提交回复'),
+              onTap: submittingReply || replySubmitted.value ? null : submitReply,
+            ),
+            if (replyMessage.isNotEmpty) ListTile(title: Text(replyMessage)),
+          ],
           for (final uid in problemUids)
             ListTile(
               key: Key(uid == 'Q-A' ? 'open-problem' : 'open-problem-$uid'),
@@ -1160,6 +1256,10 @@ class ProblemTab extends StatelessWidget {
 
 int _proofIntentCounter = 0;
 int _revisionIntentCounter = 0;
+int _replyIntentCounter = 0;
+
+String _newReplyIntent() =>
+    'app-reply-${DateTime.now().microsecondsSinceEpoch}-${_replyIntentCounter++}';
 
 String _newProofIntent() =>
     'app-proof-${DateTime.now().microsecondsSinceEpoch}-${_proofIntentCounter++}';

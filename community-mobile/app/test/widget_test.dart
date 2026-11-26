@@ -496,6 +496,7 @@ void main() {
   ) async {
     var statusQueries = 0;
     var replyWrites = 0;
+    final sent = <Map<String, dynamic>>[];
     final api =
         CommunityApi(
             origin: 'http://127.0.0.1',
@@ -512,7 +513,6 @@ void main() {
               }
               if (path.startsWith('/api/v1/me/submissions/reply/')) {
                 statusQueries += 1;
-                if (statusQueries == 1) return {'found': false};
                 return {
                   'found': true,
                   'kind': 'reply',
@@ -526,7 +526,11 @@ void main() {
               if (path == '/api/v1/discussions/102/replies' &&
                   method == 'POST') {
                 replyWrites += 1;
-                throw ApiException(503, '服务器已写入，但响应丢失。');
+                sent.add(Map<String, dynamic>.from(json!));
+                if (replyWrites == 1) {
+                  throw ApiException(503, '服务器已写入，但响应丢失。');
+                }
+                return {'postNumber': 9, 'state': 'pending'};
               }
               return {};
             },
@@ -541,11 +545,37 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('quote-floor')));
     await tester.tap(find.byKey(const Key('quote-floor')));
     await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('quote-body')), '这是我写的数学问题。');
+    await tester.ensureVisible(find.byKey(const Key('submit-quote')));
+    await tester.tap(find.byKey(const Key('submit-quote')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('quote-body'))).enabled, isFalse);
+    await tester.tap(find.byKey(const Key('submit-quote')));
+    await tester.pumpAndSettle();
+    expect(statusQueries, 1);
+    expect(replyWrites, 1);
+    expect(sent.first['sourceMarkdown'], '这是我写的数学问题。');
+    expect((sent.first['quoteRef'] as Map)['excerpt'], isNotEmpty);
+
+    final discussionScroll = find.descendant(
+      of: find.byType(DiscussionPage),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
+    await tester.drag(discussionScroll.first, const Offset(0, 1000));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('quote-floor')));
     await tester.tap(find.byKey(const Key('quote-floor')));
     await tester.pumpAndSettle();
-
-    expect(statusQueries, 2);
-    expect(replyWrites, 1);
+    await tester.enterText(find.byKey(const Key('quote-body')), '同一楼的另一条回复。');
+    await tester.ensureVisible(find.byKey(const Key('submit-quote')));
+    await tester.tap(find.byKey(const Key('submit-quote')));
+    await tester.pumpAndSettle();
+    expect(replyWrites, 2);
+    expect(sent[1]['sourceMarkdown'], '同一楼的另一条回复。');
+    expect(sent[1]['intentId'], isNot(sent[0]['intentId']));
+    expect(find.text('回复已提交，等待审核。'), findsOneWidget);
   });
 
   testWidgets('withdrawn live news does not show fixture content', (
