@@ -290,6 +290,40 @@ def test_search_cursor_skips_news_withdrawn_after_snapshot(client):
     assert third['items'][0]['kind'] == 'discussion'
 
 
+@pytest.mark.parametrize('missing', ['', None])
+def test_news_with_missing_source_disappears_from_all_public_views_and_can_return(client, missing):
+    login = client.post('/api/v1/auth/login', json={'email': 'e@campus.example', 'password': 'fixture-password'}).json()
+    headers = {'Authorization': 'Bearer ' + login['token']}
+    first = client.get('/api/v1/search', params={'q': '数论', 'limit': 1}).json()
+    assert first['items'][0]['kind'] == 'problem' and first['nextCursor']
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        version = conn.execute("SELECT version FROM news WHERE id = 'news-demo-01'").fetchone()[0]
+    payload = {'expectedVersion': version, 'title': '来源缺失专用标题', 'summary': '私有化测试摘要',
+               'body': '隔离测试正文', 'sourceName': missing, 'sourceUrl': '/sources/source-01'}
+    saved = client.post('/api/v1/staff/news/news-demo-01', headers=headers, json=payload)
+    assert saved.status_code == 200
+    assert client.get('/api/v1/news/news-demo-01').status_code == 404
+    assert 'news-demo-01' not in [item['id'] for item in client.get('/api/v1/home').json()['news']]
+    assert '来源缺失专用标题' not in client.get('/').text
+    assert 'news-demo-01' not in [item['id'] for item in client.get('/api/v1/news').json()['items']]
+    stale = client.get('/api/v1/search', params={'q': '数论', 'limit': 1, 'cursor': first['nextCursor']}).json()
+    assert stale['items'] == [] and stale['nextCursor']
+    assert not any(item['id'] == 'news-demo-01' for item in client.get('/api/v1/search', params={'q': '来源缺失专用标题'}).json()['items'])
+    restored = client.post('/api/v1/staff/news/news-demo-01', headers=headers, json={
+        **payload, 'expectedVersion': saved.json()['version'], 'title': '恢复来源专用标题', 'sourceName': '合成来源'})
+    assert restored.status_code == 200
+    assert client.get('/api/v1/news/news-demo-01').status_code == 200
+    assert any(item['id'] == 'news-demo-01' for item in client.get('/api/v1/search', params={'q': '恢复来源专用标题'}).json()['items'])
+
+
+def test_news_search_rechecks_sources_when_index_is_stale(client):
+    first = client.get('/api/v1/search', params={'q': '数论', 'limit': 1}).json()
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute("UPDATE news SET source_url = '' WHERE id = 'news-demo-01'")
+    second = client.get('/api/v1/search', params={'q': '数论', 'limit': 1, 'cursor': first['nextCursor']}).json()
+    assert second['items'] == [] and second['nextCursor']
+
+
 def test_w03_seed_is_stable(tmp_path, monkeypatch):
     payloads = []
     for name in ("one", "two"):

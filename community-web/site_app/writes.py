@@ -1752,6 +1752,7 @@ def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
     if changed != 1:
         raise ApiError(409, "version_conflict", "稿件已有新版本，请刷新后核对。")
     _notify_changed_archive_problems(conn, previously_verified)
+    reindex(conn)
     return {"newsId": news_id, "state": current["state"], "version": current["version"] + 1}
 
 

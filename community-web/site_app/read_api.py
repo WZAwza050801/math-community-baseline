@@ -514,7 +514,7 @@ def _search_hit(conn: sqlite3.Connection, origin: str, row: sqlite3.Row) -> dict
         }
     if row["kind"] == "news":
         news = conn.execute("SELECT slug, title, summary, state FROM news WHERE id = ?", (row["entity_id"],)).fetchone()
-        if news is None or news["state"] != "published":
+        if news is None or not _news_public(conn, row["entity_id"]):
             return None
         return {
             "kind": "news",
@@ -585,7 +585,7 @@ def _published_news(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         conn.execute(
             """
             SELECT * FROM news
-            WHERE state = 'published' AND source_name IS NOT NULL AND source_url IS NOT NULL
+            WHERE state = 'published' AND COALESCE(source_name, '') != '' AND COALESCE(source_url, '') != ''
             ORDER BY published_at DESC, id ASC
             """
         )

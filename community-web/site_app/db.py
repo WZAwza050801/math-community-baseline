@@ -655,7 +655,7 @@ def reindex(conn: sqlite3.Connection) -> None:
     for row in conn.execute(
         """
         SELECT id, title, summary, body, published_at FROM news
-        WHERE state = 'published' AND source_name IS NOT NULL AND source_url IS NOT NULL
+        WHERE state = 'published' AND COALESCE(source_name, '') != '' AND COALESCE(source_url, '') != ''
         """
     ):
         docs.append(
