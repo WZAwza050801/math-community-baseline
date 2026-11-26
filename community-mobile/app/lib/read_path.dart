@@ -159,6 +159,7 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> with RestorationMixin {
   final RestorableInt index = RestorableInt(0);
+  final accountTabKey = GlobalKey<_AccountTabState>();
 
   @override
   String get restorationId => 'home-shell';
@@ -180,7 +181,7 @@ class _HomeShellState extends State<HomeShell> with RestorationMixin {
       NewsTab(bundle: widget.bundle, api: widget.api),
       CommunityTab(bundle: widget.bundle, api: widget.api),
       ProblemTab(bundle: widget.bundle, api: widget.api),
-      AccountTab(api: widget.api),
+      AccountTab(key: accountTabKey, api: widget.api),
     ];
     return Scaffold(
       appBar: AppBar(
@@ -199,7 +200,13 @@ class _HomeShellState extends State<HomeShell> with RestorationMixin {
       body: pages[index.value],
       bottomNavigationBar: NavigationBar(
         selectedIndex: index.value,
-        onDestinationSelected: (value) => setState(() => index.value = value),
+        onDestinationSelected: (value) async {
+          if (index.value == 3 && value != 3 &&
+              !(await (accountTabKey.currentState?.canLeaveAccount() ?? Future.value(true)))) {
+            return;
+          }
+          if (mounted) setState(() => index.value = value);
+        },
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.article_outlined),
@@ -2374,6 +2381,17 @@ String? _accountKey(Map<String, dynamic>? user) {
   return forumUserId?.toString();
 }
 
+class _AccountDiskSlot {
+  String? key;
+  Object? store;
+  bool loading = false;
+  bool scheduled = false;
+  Object? error;
+  int epoch = 0;
+  int writes = 0;
+  Future<String?>? revision;
+}
+
 class AccountTab extends StatefulWidget {
   const AccountTab({super.key, this.api});
 
@@ -2384,6 +2402,8 @@ class AccountTab extends StatefulWidget {
 }
 
 class _AccountTabState extends State<AccountTab> with RestorationMixin {
+  final accountProofDisk = _AccountDiskSlot();
+  final accountRevisionDisk = _AccountDiskSlot();
   final email = TextEditingController(text: 'lin.an@campus.example');
   final password = TextEditingController(text: 'fixture-password');
   final nickname = TextEditingController();
@@ -2470,6 +2490,246 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   }
 
   String? get currentAccountKey => _accountKey(widget.api?.user);
+
+  _AccountDiskSlot accountSlot(String kind) => kind == 'proof' ? accountProofDisk : accountRevisionDisk;
+
+  String accountDiskKey(CommunityApi api, String owner, String kind) => jsonEncode([api.origin, owner, kind]);
+
+  bool accountStorageReady(String kind) {
+    final api = widget.api;
+    final owner = currentAccountKey;
+    final store = api?.accountDraftStore;
+    if (store == null) return true;
+    final slot = accountSlot(kind);
+    return api?.token != null && owner != null && slot.key == accountDiskKey(api!, owner, kind) &&
+        identical(slot.store, store) && !slot.loading && slot.error == null && slot.revision != null;
+  }
+
+  bool accountHasDraft(String kind) => kind == 'proof'
+      ? title.value.text.isNotEmpty || body.value.text.isNotEmpty || proofResultPending.value || proofWasSubmitted.value
+      : revisionTopicId.value >= 0 || revisionBody.value.text.isNotEmpty ||
+          revisionResultPending.value || revisionWasSubmitted.value;
+
+  Map<String, dynamic> accountDraftData(String kind) => kind == 'proof'
+      ? {'title': title.value.text, 'body': body.value.text, 'intent': proofIntent.value,
+          'pending': proofResultPending.value, 'submitted': proofWasSubmitted.value}
+      : {'body': revisionBody.value.text, 'topicId': revisionTopicId.value,
+          'version': revisionExpectedVersion.value, 'intent': revisionIntent.value,
+          'pending': revisionResultPending.value, 'submitted': revisionWasSubmitted.value};
+
+  void applyAccountDraft(String kind, Map<String, dynamic> data) {
+    if (kind == 'proof') {
+      title.value.text = data['title'] as String;
+      body.value.text = data['body'] as String;
+      proofIntent.value = data['intent'] as String;
+      proofResultPending.value = data['pending'] as bool;
+      proofWasSubmitted.value = data['submitted'] as bool;
+    } else {
+      revisionBody.value.text = data['body'] as String;
+      revisionTopicId.value = data['topicId'] as int;
+      revisionExpectedVersion.value = data['version'] as int;
+      revisionIntent.value = data['intent'] as String;
+      revisionResultPending.value = data['pending'] as bool;
+      revisionWasSubmitted.value = data['submitted'] as bool;
+    }
+  }
+
+  Future<bool> saveAccountDraft(String kind) async {
+    final api = widget.api;
+    final owner = currentAccountKey;
+    final store = api?.accountDraftStore;
+    if (store == null) return true;
+    if (api?.token == null || owner == null || !accountStorageReady(kind) ||
+        (kind == 'proof' ? !canUseProofDraft : !canUseRevisionDraft)) {
+      return false;
+    }
+    final slot = accountSlot(kind);
+    final key = accountDiskKey(api!, owner, kind);
+    setState(() => slot.writes++);
+    final future = store.save(api.origin, owner, kind, accountDraftData(kind), expected: slot.revision!);
+    slot.revision = future;
+    try {
+      await future;
+      return true;
+    } catch (error) {
+      if (mounted && slot.key == key && identical(slot.store, store)) {
+        setState(() {
+          slot.error = error;
+          message = '草稿未能安全保存，请检查本机存储后重试。';
+        });
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => slot.writes--);
+    }
+  }
+
+  void scheduleAccountDiskLoad(String kind, CommunityApi api, String owner) {
+    final store = api.accountDraftStore;
+    final slot = accountSlot(kind);
+    if (store == null || slot.scheduled) return;
+    slot.scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      slot.scheduled = false;
+      if (!mounted || !identical(widget.api, api) || api.token == null ||
+          _accountKey(api.user) != owner || (kind == 'proof' ? !canUseProofDraft : !canUseRevisionDraft)) {
+        return;
+      }
+      final key = accountDiskKey(api, owner, kind);
+      if (slot.key == key && identical(slot.store, store)) return;
+      final epoch = ++slot.epoch;
+      setState(() {
+        slot.key = key;
+        slot.store = store;
+        slot.loading = true;
+        slot.error = null;
+        slot.revision = null;
+      });
+      store.load(api.origin, owner, kind).then((snapshot) {
+        if (!mounted || slot.epoch != epoch) return;
+        if (!identical(widget.api, api) || api.token == null || _accountKey(api.user) != owner ||
+            (kind == 'proof' ? !canUseProofDraft : !canUseRevisionDraft)) {
+          setState(() { slot.loading = false; slot.key = null; });
+          return;
+        }
+        final data = snapshot.data;
+        final local = accountHasDraft(kind);
+        final currentIntent = kind == 'proof' ? proofIntent.value : revisionIntent.value;
+        if (data != null && local && data['intent'] != currentIntent) {
+          setState(() {
+            slot.loading = false;
+            slot.error = StateError('草稿冲突');
+            message = '本机存在另一份草稿，原记录已保留。';
+          });
+          return;
+        }
+        setState(() {
+          slot.revision = Future.value(snapshot.revision);
+          slot.loading = false;
+          if (data != null && (!local || data['pending'] == true || data['submitted'] == true)) {
+            applyAccountDraft(kind, data);
+          }
+        });
+        if (local && (data == null || (data['pending'] != true && data['submitted'] != true))) {
+          saveAccountDraft(kind);
+        }
+      }, onError: (Object error, StackTrace stack) {
+        if (!mounted || slot.epoch != epoch) return;
+        if (!identical(widget.api, api) || api.token == null || _accountKey(api.user) != owner) {
+          setState(() { slot.loading = false; slot.key = null; });
+          return;
+        }
+        setState(() {
+          slot.loading = false;
+          slot.error = error;
+          message = '本机草稿无法读取，原记录已保留。';
+        });
+      });
+    });
+  }
+
+  Future<bool> canLeaveAccount() async {
+    if (accountProofDisk.writes > 0 || accountRevisionDisk.writes > 0 ||
+        accountProofDisk.loading || accountRevisionDisk.loading ||
+        accountProofDisk.scheduled || accountRevisionDisk.scheduled) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('正在读取或保存草稿，请稍候再切换。')));
+      return false;
+    }
+    if ((accountProofDisk.error == null || !accountHasDraft('proof')) &&
+        (accountRevisionDisk.error == null || !accountHasDraft('revision'))) {
+      return true;
+    }
+    final api = widget.api;
+    final token = api?.token;
+    final owner = currentAccountKey;
+    final proof = jsonEncode(accountDraftData('proof'));
+    final revision = jsonEncode(accountDraftData('revision'));
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('草稿尚未保存'),
+        content: const Text('切换页面可能丢失当前草稿。你可以先复制内容或重试保存。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('继续编辑')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('仍要离开')),
+        ],
+      ),
+    );
+    return mounted && confirmed == true && identical(widget.api, api) && api?.token == token &&
+        currentAccountKey == owner && jsonEncode(accountDraftData('proof')) == proof &&
+        jsonEncode(accountDraftData('revision')) == revision;
+  }
+
+  Future<void> discardAccountDisk(String kind) async {
+    final api = widget.api;
+    final owner = currentAccountKey;
+    final token = api?.token;
+    final store = api?.accountDraftStore;
+    if (api == null || owner == null || token == null || store == null) return;
+    final slot = accountSlot(kind);
+    final epoch = slot.epoch;
+    final active = jsonEncode(accountDraftData(kind));
+    try {
+      final fingerprint = await store.fingerprint(api.origin, owner, kind);
+      if (!mounted || fingerprint == null || !identical(widget.api, api) || api.token != token ||
+          currentAccountKey != owner || slot.epoch != epoch) {
+        return;
+      }
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(kind == 'proof' ? '清除本机证明记录？' : '清除本机修订记录？'),
+          content: const Text('清除后无法恢复该记录；如果曾提交，请先确认服务器上的结果。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+            TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('确认清除')),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true || !identical(widget.api, api) || api.token != token ||
+          currentAccountKey != owner || slot.epoch != epoch || jsonEncode(accountDraftData(kind)) != active) {
+        return;
+      }
+      final removed = await store.discard(api.origin, owner, kind, expected: Future.value(fingerprint));
+      if (!mounted || !identical(widget.api, api) || api.token != token ||
+          currentAccountKey != owner || slot.epoch != epoch) {
+        return;
+      }
+      setState(() {
+        if (removed) {
+          slot.key = null;
+          slot.error = null;
+          message = '本机记录已清除，正在重新读取。';
+        } else {
+          message = '本机记录已变化，请重新检查后再清除。';
+        }
+      });
+    } catch (_) {
+      if (mounted && identical(widget.api, api) && api.token == token && currentAccountKey == owner) {
+        setState(() => message = '本机记录未能清除，请检查应用存储。');
+      }
+    }
+  }
+
+  Widget accountDiskStatus(String kind) {
+    final slot = accountSlot(kind);
+    final name = kind == 'proof' ? '证明' : '修订';
+    if (slot.error == null) return ListTile(title: Text('正在读取本机$name 草稿…'));
+    return Column(children: [
+      ListTile(
+        title: Text('本机$name 草稿无法安全读取或保存，原记录已保留。'),
+        trailing: TextButton(
+          onPressed: () => setState(() { slot.key = null; slot.error = null; }),
+          child: const Text('重试'),
+        ),
+      ),
+      ListTile(
+        key: Key('discard-account-disk-$kind'),
+        title: Text('清除本机$name 记录'),
+        onTap: () => discardAccountDisk(kind),
+      ),
+    ]);
+  }
 
   bool get canUseProofDraft =>
       currentAccountKey != null && currentAccountKey == proofOwner.value &&
@@ -2587,6 +2847,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     final owner = currentAccountKey;
     final token = api?.token;
     if (api == null || token == null || owner == null) return;
+    if (!accountStorageReady('proof') || !accountStorageReady('revision')) {
+      setState(() => message = '请等待本机草稿读取完成，或先解决存储错误。');
+      return;
+    }
     final snapshot = savedDrafts.value;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -2600,7 +2864,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       ),
     );
     if (!mounted || confirmed != true || !identical(widget.api, api) || api.token != token ||
-        _accountKey(api.user) != owner || savedDrafts.value != snapshot) {
+        _accountKey(api.user) != owner || savedDrafts.value != snapshot ||
+        !accountStorageReady('proof') || !accountStorageReady('revision')) {
       return;
     }
     final records = readSavedDrafts();
@@ -2623,6 +2888,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
           ? '旧版草稿已恢复。'
           : '旧版草稿记录无法读取，原记录已保留。';
     });
+    if (accountHasDraft('proof')) saveAccountDraft('proof');
+    if (accountHasDraft('revision')) saveAccountDraft('revision');
   }
 
   Future<void> discardSavedDrafts() async {
@@ -2736,6 +3003,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   Future<void> login() async {
     final api = widget.api;
     if (api == null) return;
+    if (!await canLeaveAccount() || !mounted || !identical(widget.api, api)) return;
     try {
       final result = await api.login(email.text.trim(), password.text);
       if (!mounted || api.token != result['token']) return;
@@ -2883,6 +3151,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   }
 
   void openRevision(Map<String, dynamic> topic) {
+    if (!accountStorageReady('revision')) {
+      setState(() => message = '请等待本机修订草稿读取完成，或先解决存储错误。');
+      return;
+    }
     if (revisionResultPending.value || publishingRevision) {
       setState(() => message = '请先确认上一次修订结果，再切换稿件。');
       return;
@@ -2892,6 +3164,12 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     final version = topic['version'] as int?;
     if (sourceMarkdown == null || topicId == null || version == null) {
       setState(() => message = '暂时无法读取这份退回稿，请刷新本人发布列表。');
+      return;
+    }
+    if (revisionTopicId.value >= 0 && !revisionWasSubmitted.value) {
+      setState(() => message = revisionTopicId.value == topicId
+          ? '请继续编辑当前修订草稿。'
+          : '已有修订草稿，请先提交或放弃当前草稿。');
       return;
     }
     setState(() {
@@ -2904,6 +3182,64 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       revisionOwner.value = currentAccountKey;
       message = '已载入退回稿。补充内容后重新提交审核。';
     });
+    saveAccountDraft('revision');
+  }
+
+  Future<void> discardRevisionDraft() async {
+    final api = widget.api;
+    final owner = currentAccountKey;
+    final token = api?.token;
+    if (api == null || owner == null || token == null || !canUseRevisionDraft ||
+        revisionResultPending.value || publishingRevision || accountRevisionDisk.writes > 0 ||
+        !accountStorageReady('revision')) {
+      return;
+    }
+    final snapshot = jsonEncode(accountDraftData('revision'));
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('放弃当前修订草稿？'),
+        content: const Text('放弃后，本机的未提交修订内容无法恢复。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('确认放弃')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || !identical(widget.api, api) || api.token != token ||
+        currentAccountKey != owner || jsonEncode(accountDraftData('revision')) != snapshot ||
+        accountRevisionDisk.writes > 0 || !accountStorageReady('revision')) {
+      return;
+    }
+    final store = api.accountDraftStore;
+    if (store != null) {
+      final slot = accountRevisionDisk;
+      setState(() => slot.writes++);
+      try {
+        final removed = await store.discard(api.origin, owner, 'revision', expected: slot.revision!);
+        if (!mounted || !identical(widget.api, api) || api.token != token ||
+            currentAccountKey != owner || jsonEncode(accountDraftData('revision')) != snapshot) {
+          return;
+        }
+        if (!removed) {
+          setState(() { slot.error = StateError('修订草稿已变化'); message = '本机修订草稿已变化，原记录已保留。'; });
+          return;
+        }
+        setState(() { slot.key = null; slot.error = null; });
+      } catch (error) {
+        if (mounted && identical(widget.api, api) && api.token == token && currentAccountKey == owner) {
+          setState(() { slot.error = error; message = '未能放弃本机修订草稿，原记录已保留。'; });
+        }
+        return;
+      } finally {
+        if (mounted) setState(() => slot.writes--);
+      }
+    }
+    if (!mounted || !identical(widget.api, api) || api.token != token || currentAccountKey != owner) return;
+    setState(() {
+      clearRevisionDraft();
+      message = '已放弃当前修订草稿。';
+    });
   }
 
   Future<void> submitRevision() async {
@@ -2912,6 +3248,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     final topicId = revisionTopicId.value;
     if (api == null || api.token == null || !canUseRevisionDraft) {
       setState(() => message = '请先登录后再修订退回稿。');
+      return;
+    }
+    if (!accountStorageReady('revision')) {
+      setState(() => message = '请等待本机修订草稿读取完成，或先解决存储错误。');
       return;
     }
     if (topicId < 0 || revisionExpectedVersion.value < 1) {
@@ -2933,6 +3273,19 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       revisionResultPending.value = true;
       message = '正在提交修订…';
     });
+    final saved = await saveAccountDraft('revision');
+    if (!current()) {
+      if (mounted && revisionOperation == operation) setState(() => publishingRevision = false);
+      return;
+    }
+    if (!saved) {
+      setState(() {
+        revisionResultPending.value = recoveringUnknown;
+        publishingRevision = false;
+        message = '草稿未能安全保存，请检查本机存储后重试。';
+      });
+      return;
+    }
     try {
       if (recoveringUnknown) {
         final status = await api.submissionStatus(
@@ -2948,6 +3301,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             revisionResultPending.value = false;
             message = '主题 ${status['topicId']} 当前状态：${_submissionStateLabel(state)}。';
           });
+          saveAccountDraft('revision');
           await loadMyPosts(showMessage: false);
           return;
         }
@@ -2969,6 +3323,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         revisionResultPending.value = false;
         message = '主题 ${result['topicId']} ${_submissionStateLabel(result['state'])}。';
       });
+      saveAccountDraft('revision');
       await loadMyPosts(showMessage: false);
     } on ApiException catch (error) {
       if (!current()) return;
@@ -2988,6 +3343,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             ? '稿件版本已变化。请刷新本人发布列表后重新打开修订。'
             : error.message;
       });
+      saveAccountDraft('revision');
     } catch (_) {
       if (current()) {
         setState(() => message = '修订结果尚未确认。保持内容不变后重试。');
@@ -3031,6 +3387,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       setState(() => message = '请先登录后再发表证明。');
       return;
     }
+    if (!accountStorageReady('proof')) {
+      setState(() => message = '请等待本机证明草稿读取完成，或先解决存储错误。');
+      return;
+    }
     final requestToken = api.token;
     final requestOwner = proofOwner.value;
     final operation = ++proofOperation;
@@ -3043,6 +3403,19 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       proofResultPending.value = true;
       message = '提交中…';
     });
+    final saved = await saveAccountDraft('proof');
+    if (!current()) {
+      if (mounted && proofOperation == operation) setState(() => publishingProof = false);
+      return;
+    }
+    if (!saved) {
+      setState(() {
+        proofResultPending.value = recoveringUnknown;
+        publishingProof = false;
+        message = '草稿未能安全保存，请检查本机存储后重试。';
+      });
+      return;
+    }
     var checkingStatus = recoveringUnknown;
     try {
       if (recoveringUnknown) {
@@ -3058,6 +3431,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             proofWasSubmitted.value = true;
             proofResultPending.value = false;
           });
+          saveAccountDraft('proof');
           return;
         }
         if (status['found'] != false) {
@@ -3076,6 +3450,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         proofWasSubmitted.value = true;
         proofResultPending.value = false;
       });
+      saveAccountDraft('proof');
     } on ApiException catch (error) {
       if (current()) {
         setState(() {
@@ -3087,6 +3462,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             proofResultPending.value = false;
           }
         });
+        saveAccountDraft('proof');
       }
     } catch (_) {
       if (current()) {
@@ -3113,6 +3489,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       setState(() => message = '请先登录。');
       return;
     }
+    if (!await canLeaveAccount() || !mounted || !identical(widget.api, api) || api.token == null) return;
     final requestToken = api.token;
     try {
       await api.logout();
@@ -3181,9 +3558,15 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         intentId: 'app-close-01',
       );
       var replyDraftCleanupFailed = false;
-      if (closedOwner != null && api.replyDraftStore != null) {
+      if (closedOwner != null && (api.replyDraftStore != null || api.accountDraftStore != null)) {
         try {
-          await api.replyDraftStore!.clearAccount(api.origin, closedOwner);
+          if (api.accountDraftStore != null) {
+            await api.accountDraftStore!.clearAccount(api.origin, closedOwner);
+          }
+          if (api.replyDraftStore != null &&
+              !identical(api.accountDraftStore?.backing, api.replyDraftStore)) {
+            await api.replyDraftStore!.clearAccount(api.origin, closedOwner);
+          }
         } catch (_) {
           replyDraftCleanupFailed = true;
         }
@@ -3211,7 +3594,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         researchAreas.clear();
         message = '注销回执 ${result['closureId']}。网页、小程序和 App 的登录都已失效。'
             '${records == null ? '本机部分草稿记录无法读取，请检查或清除本机待恢复草稿。' : ''}'
-            '${replyDraftCleanupFailed ? '本机回复草稿未能清除，请检查应用存储。' : ''}';
+            '${replyDraftCleanupFailed ? '本机草稿未能全部清除，请检查应用存储。' : ''}';
       });
     } on ApiException catch (error) {
       if (mounted && api.token == requestToken) setState(() => message = error.message);
@@ -3264,6 +3647,20 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
 
   @override
   Widget build(BuildContext context) {
+    final api = widget.api;
+    final owner = currentAccountKey;
+    if (api?.token != null && owner != null && api?.accountDraftStore != null) {
+      if (canUseProofDraft && (accountProofDisk.key != accountDiskKey(api!, owner, 'proof') ||
+          !identical(accountProofDisk.store, api.accountDraftStore))) {
+        scheduleAccountDiskLoad('proof', api, owner);
+      }
+      if (canUseRevisionDraft && (accountRevisionDisk.key != accountDiskKey(api!, owner, 'revision') ||
+          !identical(accountRevisionDisk.store, api.accountDraftStore))) {
+        scheduleAccountDiskLoad('revision', api, owner);
+      }
+    }
+    final proofReady = accountStorageReady('proof');
+    final revisionReady = accountStorageReady('revision');
     return ListView(
       restorationId: 'account-list',
       padding: const EdgeInsets.only(bottom: 120),
@@ -3298,22 +3695,25 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             title: const Text('清除本机待恢复草稿'),
             onTap: discardSavedDrafts,
           ),
-        if (canUseProofDraft) ...[
+        if (canUseProofDraft && !proofReady) accountDiskStatus('proof'),
+        if (canUseProofDraft && (proofReady || accountProofDisk.error != null && accountHasDraft('proof'))) ...[
           if (proofResultPending.value)
             const ListTile(title: Text('上次证明提交结果未确认，重试前会先查询。')),
           TextField(
             key: const Key('proof-title'),
             controller: title.value,
             enabled: !publishingProof && !proofResultPending.value,
+            readOnly: !proofReady,
             decoration: const InputDecoration(labelText: '证明标题'),
-            onChanged: (_) => proofDraftChanged(),
+            onChanged: (_) { proofDraftChanged(); saveAccountDraft('proof'); },
           ),
           TextField(
             key: const Key('proof-body'),
             controller: body.value,
             enabled: !publishingProof && !proofResultPending.value,
+            readOnly: !proofReady,
             decoration: const InputDecoration(labelText: '证明正文'),
-            onChanged: (_) => proofDraftChanged(),
+            onChanged: (_) { proofDraftChanged(); saveAccountDraft('proof'); },
           ),
           _ContentPreview(controller: body.value, api: widget.api, name: 'proof'),
           ListTile(
@@ -3327,9 +3727,9 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
                   ? '确认 / 重试上次提交'
                   : '发表证明',
             ),
-            onTap: publishingProof || proofWasSubmitted.value ? null : publish,
+            onTap: !proofReady || publishingProof || proofWasSubmitted.value ? null : publish,
           ),
-        ] else
+        ] else if (!canUseProofDraft)
           ListTile(
             key: const Key('proof-draft-locked'),
             title: Text(
@@ -3401,7 +3801,9 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
                 },
               ),
         ],
-        if (canUseRevisionDraft && revisionTopicId.value >= 0) ...[
+        if (canUseRevisionDraft && !revisionReady) accountDiskStatus('revision'),
+        if (canUseRevisionDraft && revisionTopicId.value >= 0 &&
+            (revisionReady || accountRevisionDisk.error != null)) ...[
           if (revisionResultPending.value)
             const ListTile(
               key: Key('revision-pending'),
@@ -3413,7 +3815,9 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             enabled: !publishingRevision &&
                 !revisionResultPending.value &&
                 !revisionWasSubmitted.value,
+            readOnly: !revisionReady,
             decoration: const InputDecoration(labelText: '退回稿修订正文'),
+            onChanged: (_) => saveAccountDraft('revision'),
           ),
           _ContentPreview(controller: revisionBody.value, api: widget.api, name: 'revision'),
           ListTile(
@@ -3427,10 +3831,16 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
                   ? '确认 / 重试修订'
                   : '重新提交修订稿',
             ),
-            onTap: publishingRevision || revisionWasSubmitted.value
+            onTap: !revisionReady || publishingRevision || revisionWasSubmitted.value
                 ? null
                 : submitRevision,
           ),
+          if (!revisionResultPending.value && !publishingRevision && !revisionWasSubmitted.value)
+            ListTile(
+              key: const Key('discard-revision'),
+              title: const Text('放弃当前修订草稿'),
+              onTap: revisionReady ? discardRevisionDraft : null,
+            ),
         ],
         TextField(
           key: const Key('profile-nickname'),

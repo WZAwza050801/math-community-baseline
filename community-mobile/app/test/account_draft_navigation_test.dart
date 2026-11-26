@@ -1,0 +1,353 @@
+import 'dart:io';
+
+import 'package:community_app/account_draft_store.dart';
+import 'package:community_app/catalog.dart';
+import 'package:community_app/community_api.dart';
+import 'package:community_app/read_path.dart';
+import 'package:community_app/reply_draft_store.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+class FailingPendingAccountStore extends AccountDraftStore {
+  FailingPendingAccountStore(super.backing);
+
+  @override
+  Future<String> save(String origin, String owner, String kind, Map<String, dynamic> data,
+      {required Future<String?> expected}) {
+    if (data['pending'] == true) return Future.error(const FileSystemException('injected failure'));
+    return super.save(origin, owner, kind, data, expected: expected);
+  }
+}
+
+Future<void> waitUntil(WidgetTester tester, bool Function() check) async {
+  for (var i = 0; i < 150; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump();
+    if (check()) return;
+  }
+  fail('等待界面或本机存储超时');
+}
+
+Future<void> waitAccountDisk(WidgetTester tester) async {
+  await waitUntil(tester, () {
+    if (find.byType(AccountTab).evaluate().isEmpty) return false;
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    final proof = state.accountProofDisk;
+    final revision = state.accountRevisionDisk;
+    return proof.key != null && revision.key != null && !proof.loading && !revision.loading &&
+        proof.error == null && revision.error == null && proof.writes == 0 && revision.writes == 0;
+  });
+}
+
+Future<void> tapCentered(WidgetTester tester, Key key) async {
+  final finder = find.byKey(key);
+  await Scrollable.ensureVisible(tester.element(finder), alignment: 0.3);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+}
+
+void cleanupTemp(Directory dir) {
+  if (!dir.existsSync()) return;
+  final resolved = dir.resolveSymbolicLinksSync();
+  final temp = Directory.systemTemp.resolveSymbolicLinksSync();
+  if (Directory(resolved).parent.path != temp || !Directory(resolved).path.split(Platform.pathSeparator).last.startsWith('account-draft-test-')) {
+    throw StateError('unexpected test directory');
+  }
+  Directory(resolved).deleteSync(recursive: true);
+}
+
+void main() {
+  late DemoBundle bundle;
+  setUp(() => bundle = DemoBundle.loadFile('../contracts/v1/demo.json'));
+
+  testWidgets('proof draft survives switching bottom tabs', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    final api = CommunityApi(origin: 'http://test.example',
+      accountDraftStore: AccountDraftStore(ReplyDraftStore(directory: () async => dir)), send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    await tester.ensureVisible(find.byKey(const Key('proof-title')));
+    await tester.enterText(find.byKey(const Key('proof-title')), '跨栏目证明');
+    await tester.enterText(find.byKey(const Key('proof-body')), '正文保留');
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    await tester.tap(find.text('新闻'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    expect(tester.widget<TextField>(find.byKey(const Key('proof-title'))).controller!.text, '跨栏目证明');
+    expect(tester.widget<TextField>(find.byKey(const Key('proof-body'))).controller!.text, '正文保留');
+  });
+
+  testWidgets('pending revision survives switching bottom tabs and confirms prior submission', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    final writes = <Map<String, dynamic>>[];
+    final queries = <String>[];
+    final api = CommunityApi(origin: 'http://test.example',
+      accountDraftStore: AccountDraftStore(ReplyDraftStore(directory: () async => dir)), send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/me/posts') {
+        return {'topics': [
+          {'topicId': 221, 'title': '退回的证明', 'state': 'needs_revision',
+           'version': 2, 'reviewReason': '请补充假设', 'sourceMarkdown': '原稿'}], 'replies': <Object>[]};
+      }
+      if (path.startsWith('/api/v1/discussions/221/revisions')) {
+        writes.add(Map.of(json!));
+        throw ApiException(503, '响应丢失');
+      }
+      if (path.startsWith('/api/v1/me/submissions/revision/')) {
+        queries.add(path);
+        return {'found': true, 'state': 'pending', 'topicId': 221};
+      }
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    final scroll = find.descendant(of: find.byType(AccountTab), matching: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('load-my-posts')), 200, scrollable: scroll);
+    await tapCentered(tester, const Key('load-my-posts'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('revise-topic-221')), 200, scrollable: scroll);
+    await tapCentered(tester, const Key('revise-topic-221'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('revision-body')), 200, scrollable: scroll);
+    await tester.enterText(find.byKey(const Key('revision-body')), '修订后的正文');
+    await waitAccountDisk(tester);
+    await tester.scrollUntilVisible(find.byKey(const Key('submit-revision')), 200, scrollable: scroll);
+    await tapCentered(tester, const Key('submit-revision'));
+    await waitUntil(tester, () => writes.isNotEmpty);
+    await waitAccountDisk(tester);
+    expect(writes, hasLength(1));
+    expect(find.byKey(const Key('discard-revision')), findsNothing);
+    final intent = writes.single['intentId'];
+    await tester.tap(find.text('新闻'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    final newScroll = find.descendant(of: find.byType(AccountTab), matching: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('revision-body')), 200, scrollable: newScroll);
+    expect(tester.widget<TextField>(find.byKey(const Key('revision-body'))).controller!.text, '修订后的正文');
+    await tester.scrollUntilVisible(find.byKey(const Key('submit-revision')), 200, scrollable: newScroll);
+    await tapCentered(tester, const Key('submit-revision'));
+    await waitUntil(tester, () => queries.isNotEmpty);
+    await waitAccountDisk(tester);
+    expect(queries, ['/api/v1/me/submissions/revision/$intent']);
+    expect(writes, hasLength(1));
+  });
+
+  testWidgets('pending proof survives destroying app and restoring the account', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    final writes = <Map<String, dynamic>>[];
+    final queries = <String>[];
+    Future<Map<String, dynamic>> send(String method, String path, Map<String, dynamic>? json, String? token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/discussions' && method == 'POST') {
+        writes.add(Map.of(json!));
+        throw ApiException(503, '响应丢失');
+      }
+      if (path.startsWith('/api/v1/me/submissions/topic/')) {
+        queries.add(path);
+        return {'found': true, 'topicId': 117, 'state': 'pending'};
+      }
+      return {};
+    }
+    CommunityApi apiFor(String owner) => CommunityApi(origin: 'http://test.example', send: send,
+        accountDraftStore: AccountDraftStore(ReplyDraftStore(directory: () async => dir)))
+      ..token = 'session-$owner'..user = {'forumUserId': owner, 'handle': owner};
+    var api = apiFor('a');
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    await tester.enterText(find.byKey(const Key('proof-title')), '重启证明');
+    await tester.enterText(find.byKey(const Key('proof-body')), '重启正文');
+    await waitAccountDisk(tester);
+    await tester.ensureVisible(find.byKey(const Key('publish-proof')));
+    await tapCentered(tester, const Key('publish-proof'));
+    await waitUntil(tester, () => writes.length == 1);
+    await waitAccountDisk(tester);
+    final intent = writes.single['intentId'];
+    await tester.pumpWidget(const SizedBox());
+    api = apiFor('b');
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    expect(tester.widget<TextField>(find.byKey(const Key('proof-title'))).controller!.text, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    api = apiFor('a');
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    expect(tester.widget<TextField>(find.byKey(const Key('proof-title'))).controller!.text, '重启证明');
+    expect(tester.widget<TextField>(find.byKey(const Key('proof-body'))).controller!.text, '重启正文');
+    await tester.ensureVisible(find.byKey(const Key('publish-proof')));
+    await tapCentered(tester, const Key('publish-proof'));
+    await waitUntil(tester, () => queries.isNotEmpty);
+    expect(queries, ['/api/v1/me/submissions/topic/$intent']);
+    expect(writes, hasLength(1));
+    await waitAccountDisk(tester);
+  });
+
+  testWidgets('failed pending proof storage prevents post', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    var writes = 0;
+    final api = CommunityApi(origin: 'http://test.example',
+        accountDraftStore: FailingPendingAccountStore(ReplyDraftStore(directory: () async => dir)),
+        send: (method, path, json, token) async {
+          if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+          if (path == '/api/v1/discussions' && method == 'POST') writes++;
+          return {};
+        })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    await tester.enterText(find.byKey(const Key('proof-title')), '故障证明');
+    await tester.enterText(find.byKey(const Key('proof-body')), '故障正文');
+    await waitAccountDisk(tester);
+    await tester.ensureVisible(find.byKey(const Key('publish-proof')));
+    await tapCentered(tester, const Key('publish-proof'));
+    await waitUntil(tester, () {
+      final state = tester.state(find.byType(AccountTab)) as dynamic;
+      return state.accountProofDisk.error != null;
+    });
+    expect(writes, 0);
+    await tester.tap(find.text('新闻'));
+    await tester.pumpAndSettle();
+    expect(find.text('草稿尚未保存'), findsOneWidget);
+    await tester.tap(find.text('继续编辑'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AccountTab), findsOneWidget);
+  });
+
+  testWidgets('closure clears proof revision and reply only for the closed account', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    const origin = 'http://closure.example';
+    final backing = ReplyDraftStore(directory: () async => dir);
+    final drafts = AccountDraftStore(backing);
+    const proof = {'title': '私有证明', 'body': '内容', 'intent': 'proof-1', 'pending': true, 'submitted': false};
+    const revision = {'body': '私有修订', 'topicId': 221, 'version': 2, 'intent': 'revision-1', 'pending': true, 'submitted': false};
+    const reply = {'body': '私有回复', 'excerpt': '原文', 'intent': 'reply-1', 'pending': true, 'submitted': false};
+    await tester.runAsync(() async {
+      for (final owner in ['a', 'b']) {
+        await drafts.save(origin, owner, 'proof', proof, expected: Future.value(null));
+        await drafts.save(origin, owner, 'revision', revision, expected: Future.value(null));
+        await backing.save(origin, owner, 102, 3, reply, expected: Future.value(null));
+      }
+    });
+    var closures = 0;
+    final api = CommunityApi(origin: origin, replyDraftStore: backing, accountDraftStore: drafts,
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/account/closure') { closures++; return {'closureId': 'closed-a'}; }
+        return {'items': []};
+      })..token = 'session-a'..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    final scroll = find.descendant(of: find.byType(AccountTab), matching: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('closure-confirmation')), 350, scrollable: scroll);
+    await tester.enterText(find.byKey(const Key('closure-confirmation')), '注销社区账号');
+    await tester.scrollUntilVisible(find.byKey(const Key('close-account')), 200, scrollable: scroll);
+    await tapCentered(tester, const Key('close-account'));
+    final accountState = tester.state(find.byType(AccountTab)) as dynamic;
+    await waitUntil(tester, () => (accountState.message as String).contains('注销回执 closed-a'));
+    expect(closures, 1);
+    final records = await tester.runAsync(() async => [
+      (await drafts.load(origin, 'a', 'proof')).data,
+      (await drafts.load(origin, 'a', 'revision')).data,
+      (await backing.load(origin, 'a', 102, 3)).data,
+      (await drafts.load(origin, 'b', 'proof')).data,
+      (await drafts.load(origin, 'b', 'revision')).data,
+      (await backing.load(origin, 'b', 102, 3)).data,
+    ]);
+    expect(records, [null, null, null, proof, revision, reply]);
+  });
+
+  testWidgets('revision must be explicitly discarded before opening another draft', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    final api = CommunityApi(origin: 'http://test.example',
+      accountDraftStore: AccountDraftStore(ReplyDraftStore(directory: () async => dir)),
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/me/posts') {
+          return {'topics': [
+            {'topicId': 221, 'title': '退回稿 A', 'state': 'needs_revision', 'version': 2, 'sourceMarkdown': '原稿 A'},
+            {'topicId': 222, 'title': '退回稿 B', 'state': 'needs_revision', 'version': 3, 'sourceMarkdown': '原稿 B'},
+          ], 'replies': <Object>[]};
+        }
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    final scroll = find.descendant(of: find.byType(AccountTab), matching: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('load-my-posts')), 200, scrollable: scroll);
+    await tapCentered(tester, const Key('load-my-posts'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('revise-topic-221')), 200, scrollable: scroll);
+    await tapCentered(tester, const Key('revise-topic-221'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('revision-body')), 200, scrollable: scroll);
+    await tester.enterText(find.byKey(const Key('revision-body')), '已修改的 A');
+    await waitAccountDisk(tester);
+    await tester.scrollUntilVisible(find.byKey(const Key('revise-topic-221')), -200, scrollable: scroll);
+    await tapCentered(tester, const Key('revise-topic-221'));
+    await tester.scrollUntilVisible(find.byKey(const Key('revise-topic-222')), 200, scrollable: scroll);
+    await tapCentered(tester, const Key('revise-topic-222'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    expect(state.revisionBody.value.text, '已修改的 A');
+    expect(state.revisionTopicId.value, 221);
+    await tester.scrollUntilVisible(find.byKey(const Key('discard-revision')), 200, scrollable: scroll);
+    await tapCentered(tester, const Key('discard-revision'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(state.revisionBody.value.text, '已修改的 A');
+    await tapCentered(tester, const Key('discard-revision'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认放弃'));
+    await waitUntil(tester, () => state.revisionTopicId.value == -1);
+    await waitAccountDisk(tester);
+    final removed = await tester.runAsync(() => api.accountDraftStore!.load(api.origin, 'a', 'revision'));
+    expect(removed!.data, isNull);
+    await tester.scrollUntilVisible(find.byKey(const Key('revise-topic-222')), -200, scrollable: scroll);
+    await tapCentered(tester, const Key('revise-topic-222'));
+    await tester.pumpAndSettle();
+    await waitAccountDisk(tester);
+    expect(state.revisionBody.value.text, '原稿 B');
+    expect(state.revisionTopicId.value, 222);
+  });
+}

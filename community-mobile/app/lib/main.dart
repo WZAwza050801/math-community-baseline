@@ -2,6 +2,7 @@ import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
 import 'package:community_app/read_path.dart';
 import 'package:community_app/reply_draft_store.dart';
+import 'package:community_app/account_draft_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -35,9 +36,10 @@ class BootstrapApp extends StatelessWidget {
             home: Scaffold(body: Center(child: CircularProgressIndicator())),
           );
         }
+        final draftStore = ReplyDraftStore();
         return CommunityApp(
           bundle: snapshot.data!,
-          api: CommunityApi(origin: origin, replyDraftStore: ReplyDraftStore()),
+          api: CommunityApi(origin: origin, replyDraftStore: draftStore, accountDraftStore: AccountDraftStore(draftStore)),
         );
       },
     );
