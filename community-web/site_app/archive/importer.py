@@ -7,6 +7,7 @@ import json
 import sqlite3
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from site_app.db import connect, init_db, reindex
 from site_app.errors import ApiError
@@ -62,6 +63,7 @@ def apply_document(conn: sqlite3.Connection, document: dict, *, fail_after_rows:
             )
             if fail_after_rows is not None and index >= fail_after_rows:
                 raise ImportError("候选写入中断，当前公开批次保持不变。")
+        conn.execute("INSERT OR IGNORE INTO archive_withdrawn (problem_uid) SELECT item_key FROM archive_snapshot WHERE batch_id = ? AND kind = 'withdrawn' AND withdrawn = 1", (batch_id,))
         _project(conn, batch_id)
         previous = _active_id(conn)
         if previous and previous != batch_id:
@@ -123,6 +125,7 @@ def _validate(document: dict) -> tuple[list[dict], list[dict], dict]:
     public: list[dict] = []
     seen: set[str] = set()
     aliases: set[str] = set()
+    event_index: dict[str, tuple[str, dict]] = {}
     for item in problems:
         _reject_private(item)
         uid = str(item.get("problemUid", "")).strip()
@@ -146,12 +149,28 @@ def _validate(document: dict) -> tuple[list[dict], list[dict], dict]:
             aliases.add(alias)
         for event in item.get("events") or []:
             _reject_private(event)
+            event_id = event.get("id")
+            if not isinstance(event_id, str) or not event_id.strip() or event_id != event_id.strip() or event_id in event_index:
+                raise ImportError("事件编号缺失或重复。", {"problemUid": uid})
+            event_index[event_id] = (uid, event)
             if event.get("eventType") not in EVENT_TYPES or event.get("datePrecision") not in PRECISIONS:
                 raise ImportError("事件类型或日期精度无效。", {"problemUid": uid})
             if not str(event.get("occurredOn", "")).strip() or not str(event.get("sourceTitle", "")).strip():
                 raise ImportError("事件需要发生时间和来源标题。", {"problemUid": uid})
         seen.add(uid)
         public.append(item)
+    for event_id, (uid, event) in event_index.items():
+        target = event.get("supersedesId")
+        if event["eventType"] == "retraction" and not target:
+            raise ImportError("撤回事件必须指向原事件。", {"eventId": event_id})
+        visited = {event_id}
+        while target:
+            if not isinstance(target, str) or target not in event_index or event_index[target][0] != uid:
+                raise ImportError("更正或撤回必须指向同题事件。", {"eventId": event_id})
+            if target in visited:
+                raise ImportError("事件更正不能形成循环。", {"eventId": event_id})
+            visited.add(target)
+            target = event_index[target][1].get("supersedesId")
     public_ids = {item["problemUid"] for item in public}
     for item in public:
         parent = item.get("parentUid")
@@ -203,17 +222,81 @@ def _snapshot_rows(batch_id: str, public: list[dict], withdrawn: list[dict], car
 
 
 def _project(conn: sqlite3.Connection, batch_id: str) -> None:
+    conn.execute("INSERT OR IGNORE INTO archive_source_identity (id, problem_uid, href) SELECT id, problem_uid, href FROM sources WHERE problem_uid IS NOT NULL")
+    conn.execute("UPDATE archive_editor_events SET is_public = 0 WHERE id IN (SELECT id FROM events WHERE is_public = 0)")
+    conn.execute("INSERT OR IGNORE INTO archive_hidden_events (event_id) SELECT id FROM events WHERE is_public = 0")
+    problems = [json.loads(row["body_json"]) for row in conn.execute(
+        "SELECT body_json FROM archive_snapshot WHERE batch_id = ? AND kind = 'problem' AND withdrawn = 0 ORDER BY item_key",
+        (batch_id,),
+    )]
+    hidden = {row["problem_uid"] for row in conn.execute("SELECT problem_uid FROM archive_withdrawn")}
+    while True:
+        descendants = {item["problemUid"] for item in problems if item.get("parentUid") in hidden}
+        if descendants <= hidden:
+            break
+        hidden.update(descendants)
+    problems = [item for item in problems if item["problemUid"] not in hidden]
+    visible_ids = {item["problemUid"] for item in problems}
+    hidden_events = {row["event_id"] for row in conn.execute("SELECT event_id FROM archive_hidden_events")}
+    while True:
+        dependent = {event["id"] for item in problems for event in item.get("events") or []
+                     if event.get("supersedesId") in hidden_events}
+        if dependent <= hidden_events:
+            break
+        hidden_events.update(dependent)
+    editor_events = list(conn.execute("SELECT id, problem_uid, supersedes_id, source_href, is_public FROM archive_editor_events"))
+    editor_ids = {row["id"] for row in editor_events}
+    event_problems = {row["id"]: row["problem_uid"] for row in editor_events if row["is_public"]}
+    imported_events: dict[str, tuple[dict, dict]] = {}
+    source_ids = {source["id"] for item in problems for source in item.get("sources") or []}
+    for item in problems:
+        for source in item.get("sources") or []:
+            existing = conn.execute("SELECT problem_uid, href FROM archive_source_identity WHERE id = ?", (source["id"],)).fetchone()
+            if existing is not None and (existing["problem_uid"] != item["problemUid"] or existing["href"] != source["href"]):
+                raise ImportError("来源编号与既有问题或地址冲突，不能改指向。", {"sourceId": source["id"]})
+            conn.execute("INSERT OR IGNORE INTO archive_source_identity (id, problem_uid, href) VALUES (?, ?, ?)",
+                         (source["id"], item["problemUid"], source["href"]))
+        for event in item.get("events") or []:
+            if event.get("id") in editor_ids:
+                raise ImportError("批次事件编号与站内编辑事件冲突，不能覆盖。", {"eventId": event["id"]})
+            if event["id"] in hidden_events:
+                continue
+            if event.get("id") in event_problems:
+                raise ImportError("批次事件编号重复。", {"eventId": event.get("id")})
+            event_problems[event.get("id")] = item["problemUid"]
+            imported_events[event["id"]] = (item, event)
+    for event in editor_events:
+        if event["is_public"] and event["problem_uid"] in visible_ids and event["supersedes_id"]:
+            if event_problems.get(event["supersedes_id"]) != event["problem_uid"]:
+                raise ImportError("站内编辑引用的事件在候选批次缺失，不能切换。", {"eventId": event["supersedes_id"]})
+            if event["supersedes_id"] in imported_events:
+                item, candidate = imported_events[event["supersedes_id"]]
+                previous = conn.execute("SELECT * FROM events WHERE id = ?", (event["supersedes_id"],)).fetchone()
+                expected = (candidate["eventType"], candidate["occurredOn"], candidate["datePrecision"],
+                            candidate.get("scope") or item.get("scopeKind") or "overall",
+                            candidate.get("statementRef") or item["problemUid"], candidate["sourceTitle"],
+                            candidate.get("sourceHref"), candidate.get("verificationStatus") or "submitted",
+                            candidate.get("supersedesId"), candidate.get("contributorHandle"),
+                            1 if candidate.get("affectsOverall") else 0)
+                fields = ("event_type", "occurred_on", "date_precision", "scope", "statement_ref", "source_title",
+                          "source_href", "verification_status", "supersedes_id", "contributor_handle", "affects_overall")
+                if previous is None or previous["problem_uid"] != event["problem_uid"] or tuple(previous[field] for field in fields) != expected:
+                    raise ImportError("站内编辑引用的事件内容发生变化，不能直接改写。", {"eventId": event["supersedes_id"]})
+        if event["is_public"] and event["problem_uid"] in visible_ids and event["source_href"]:
+            try:
+                href = urlsplit(event["source_href"])
+            except ValueError:
+                continue
+            if not href.scheme and not href.netloc and href.path.startswith("/sources/"):
+                source_id = unquote(href.path[len("/sources/"):])
+                if source_id and "/" not in source_id and source_id not in source_ids:
+                    raise ImportError("站内编辑引用的来源在候选批次缺失，不能切换。", {"sourceId": source_id})
     conn.execute("DELETE FROM problem_aliases")
     conn.execute("DELETE FROM sources WHERE problem_uid IS NOT NULL")
     conn.execute("DELETE FROM events")
     conn.execute("DELETE FROM cards")
     conn.execute("DELETE FROM problems")
-    problems = conn.execute(
-        "SELECT body_json FROM archive_snapshot WHERE batch_id = ? AND kind = 'problem' AND withdrawn = 0 ORDER BY item_key",
-        (batch_id,),
-    ).fetchall()
-    for stored in problems:
-        item = json.loads(stored["body_json"])
+    for item in problems:
         conn.execute(
             """
             INSERT INTO problems (
@@ -242,6 +325,8 @@ def _project(conn: sqlite3.Connection, batch_id: str) -> None:
                 (source["id"], item["problemUid"], source["title"], source["locator"], source["href"]),
             )
         for event in item.get("events") or []:
+            if event["id"] in hidden_events:
+                continue
             conn.execute(
                 """
                 INSERT INTO events (
@@ -266,12 +351,16 @@ def _project(conn: sqlite3.Connection, batch_id: str) -> None:
                     1 if event.get("affectsOverall") else 0,
                 ),
             )
+    conn.execute("""INSERT INTO events SELECT e.* FROM archive_editor_events e
+                    JOIN problems p ON p.problem_uid = e.problem_uid""")
     cards = conn.execute(
         "SELECT body_json FROM archive_snapshot WHERE batch_id = ? AND kind = 'card' ORDER BY item_key",
         (batch_id,),
     ).fetchall()
     for stored in cards:
         card = json.loads(stored["body_json"])
+        if card.get("problemUid") and card["problemUid"] not in visible_ids:
+            continue
         conn.execute(
             "INSERT INTO cards (card_uid, problem_uid, isolation_reason) VALUES (?, ?, ?)",
             (card["cardUid"], card.get("problemUid"), card.get("isolationReason")),

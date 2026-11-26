@@ -1849,6 +1849,7 @@ def _add_event(conn, user, uid: str, payload: dict) -> dict:
             affects,
         ),
     )
+    conn.execute("INSERT INTO archive_editor_events SELECT * FROM events WHERE id = ?", (event_id,))
     status = derived_overall(conn, problem["parent_uid"] or uid)
     if problem["parent_uid"]:
         parent_status = derived_overall(conn, problem["parent_uid"])
@@ -2160,10 +2161,16 @@ def _digest(payload: dict) -> str:
 
 def _next_event_id(conn) -> str:
     numbers = []
-    for row in conn.execute("SELECT id FROM events"):
+    for row in conn.execute("SELECT id FROM events UNION SELECT id FROM archive_editor_events"):
         suffix = row["id"][1:]
         if row["id"].startswith("E") and suffix.isdigit():
             numbers.append(int(suffix))
+    for row in conn.execute("SELECT body_json FROM archive_snapshot WHERE kind = 'problem' AND withdrawn = 0"):
+        document = json.loads(row["body_json"])
+        for event in document.get("events") or []:
+            event_id = event.get("id") or ""
+            if isinstance(event_id, str) and event_id.startswith("E") and event_id[1:].isdigit():
+                numbers.append(int(event_id[1:]))
     return f"E{max(numbers, default=0) + 1}"
 
 

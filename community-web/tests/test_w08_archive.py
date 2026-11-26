@@ -73,6 +73,190 @@ def _batch(batch_id: str, title: str) -> dict:
     }
 
 
+def test_archive_switch_retains_editor_events_and_retraction_overlay(client):
+    db = Path(os.environ['COMMUNITY_DB'])
+    first = _batch('overlay-a', '保留站内编辑记录')
+    with connect(db) as conn:
+        apply_document(conn, first)
+    login = client.post('/api/v1/auth/login', json={'email': 'r@campus.example', 'password': 'fixture-password'})
+    headers = {'Authorization': 'Bearer ' + login.json()['token']}
+    payload = {'eventType': 'overall_verification', 'occurredOn': '2026-11-24', 'datePrecision': 'day',
+               'scope': 'overall', 'statementRef': 'Q-A 原题', 'sourceTitle': '站内总体核验',
+               'sourceHref': '/sources/source-01', 'affectsOverall': True, 'intentId': 'overlay-event-01'}
+    created = client.post('/api/v1/staff/problems/Q-A/events', headers=headers, json=payload)
+    assert created.status_code == 200, created.text
+    event_id = created.json()['eventId']
+    assert client.get('/api/v1/problems/Q-A').json()['overallStatus'] == 'verified'
+    second = _batch('overlay-b', '更新批次')
+    with connect(db) as conn:
+        apply_document(conn, second)
+    after = client.get('/api/v1/problems/Q-A').json()
+    assert after['title'] == '更新批次'
+    assert after['overallStatus'] == 'verified'
+    assert any(event['id'] == event_id and event['sourceTitle'] == '站内总体核验' for event in after['events'])
+    replay = client.post('/api/v1/staff/problems/Q-A/events', headers=headers, json=payload)
+    assert replay.status_code == 200 and replay.json()['eventId'] == event_id
+    with connect(db) as conn:
+        rollback(conn, 'overlay-a')
+    restored = client.get('/api/v1/problems/Q-A').json()
+    assert restored['overallStatus'] == 'verified'
+    assert any(event['id'] == event_id for event in restored['events'])
+    with connect(db) as conn:
+        rollback(conn, 'overlay-b')
+
+    collision = _batch('overlay-conflict', '冲突不可覆盖')
+    collision['problems'][0]['events'][0]['id'] = event_id
+    with connect(db) as conn:
+        with pytest.raises(ImportError, match='事件编号'):
+            apply_document(conn, collision)
+    assert client.get('/api/v1/problems/Q-A').json()['title'] == '更新批次'
+    assert any(event['id'] == event_id for event in client.get('/api/v1/problems/Q-A').json()['events'])
+
+    reused_source = _batch('overlay-source-conflict', '不可改指向')
+    reused_source['problems'][0]['sources'][0]['href'] = 'https://example.test/different-source'
+    reused_source['withdrawn'].append({'problemUid': 'Q-ROLLBACK', 'title': '失败事务不能撤下', 'withdrawn': True})
+    with connect(db) as conn:
+        with pytest.raises(ImportError, match='来源编号'):
+            apply_document(conn, reused_source)
+        assert conn.execute("SELECT 1 FROM archive_withdrawn WHERE problem_uid = 'Q-ROLLBACK'").fetchone() is None
+    assert client.get('/api/v1/sources/source-01').json()['href'] == '/sources/source-01'
+    missing_source = _batch('overlay-source-missing', '不可丢失来源')
+    missing_source['problems'][0]['sources'] = [{'id': 'other-source', 'title': '替代来源', 'locator': '一', 'href': 'https://example.test/other'}]
+    with connect(db) as conn:
+        with pytest.raises(ImportError, match='引用的来源'):
+            apply_document(conn, missing_source)
+    assert client.get('/api/v1/problems/Q-A').json()['title'] == '更新批次'
+
+    withdrawn = _batch('overlay-c', '不会公开')
+    withdrawn['problems'] = []
+    withdrawn['cards'] = []
+    withdrawn['withdrawn'] += [{'problemUid': 'Q-A', 'title': '撤下原题', 'withdrawn': True},
+                               {'problemUid': 'Q-B', 'title': '撤下特例', 'withdrawn': True}]
+    with connect(db) as conn:
+        apply_document(conn, withdrawn)
+        rollback(conn, 'overlay-a')
+    assert client.get('/api/v1/problems/Q-A').status_code == 404
+    assert client.get('/api/v1/problems/Q-B').status_code == 404
+    assert client.get('/api/v1/sources/source-01').status_code == 404
+    assert '站内总体核验' not in client.get('/api/v1/problems').text
+    assert client.get('/api/v1/search', params={'q': 'Q-A', 'scope': 'problem'}).json()['items'] == []
+    with connect(db) as conn:
+        assert conn.execute('SELECT source_title FROM archive_editor_events WHERE id = ?', (event_id,)).fetchone()[0] == '站内总体核验'
+
+
+def test_archive_migrates_legacy_editor_event_from_durable_receipt(client):
+    from site_app.db import init_db
+    db = Path(os.environ['COMMUNITY_DB'])
+    login = client.post('/api/v1/auth/login', json={'email': 'r@campus.example', 'password': 'fixture-password'})
+    headers = {'Authorization': 'Bearer ' + login.json()['token']}
+    result = client.post('/api/v1/staff/problems/Q-A/events', headers=headers, json={
+        'eventType': 'author_claim', 'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall',
+        'statementRef': 'Q-A', 'sourceTitle': '迁移前站内证据', 'intentId': 'legacy-editor-event'})
+    assert result.status_code == 200
+    event_id = result.json()['eventId']
+    with connect(db) as conn:
+        conn.execute('DROP TABLE IF EXISTS archive_editor_events')
+        conn.commit()
+    init_db(db)
+    init_db(db)
+    with connect(db) as conn:
+        apply_document(conn, _batch('legacy-recovery', '迁移后'))
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert any(event['id'] == event_id and event['sourceTitle'] == '迁移前站内证据' for event in detail['events'])
+
+
+def test_archive_switch_rejects_lost_editor_reference(client):
+    db = Path(os.environ['COMMUNITY_DB'])
+    with connect(db) as conn:
+        apply_document(conn, _batch('reference-a', '原始批次'))
+    login = client.post('/api/v1/auth/login', json={'email': 'r@campus.example', 'password': 'fixture-password'})
+    result = client.post('/api/v1/staff/problems/Q-A/events', headers={'Authorization': 'Bearer ' + login.json()['token']}, json={
+        'eventType': 'retraction', 'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall',
+        'statementRef': 'Q-A', 'sourceTitle': '撤回原记录', 'supersedesId': 'E1', 'intentId': 'reference-retraction'})
+    assert result.status_code == 200, result.text
+    candidate = _batch('reference-b', '不能丢失依据')
+    candidate['problems'][0]['events'] = []
+    with connect(db) as conn:
+        with pytest.raises(ImportError, match='引用的事件'):
+            apply_document(conn, candidate)
+    assert client.get('/api/v1/problems/Q-A').json()['title'] == '原始批次'
+    changed = _batch('reference-changed', '不能改写原事件')
+    changed['problems'][0]['events'][0]['statementRef'] = '另一命题'
+    with connect(db) as conn:
+        with pytest.raises(ImportError, match='引用的事件'):
+            apply_document(conn, changed)
+    assert client.get('/api/v1/problems/Q-A').json()['title'] == '原始批次'
+
+
+def test_archived_event_identifiers_are_not_reused(client):
+    db = Path(os.environ['COMMUNITY_DB'])
+    first = _batch('reserved-a', '第一批')
+    first['problems'][0]['events'][0]['id'] = 'E2'
+    with connect(db) as conn:
+        apply_document(conn, first)
+        apply_document(conn, _batch('reserved-b', '第二批'))
+    login = client.post('/api/v1/auth/login', json={'email': 'r@campus.example', 'password': 'fixture-password'})
+    result = client.post('/api/v1/staff/problems/Q-A/events', headers={'Authorization': 'Bearer ' + login.json()['token']}, json={
+        'eventType': 'author_claim', 'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall',
+        'statementRef': 'Q-A', 'sourceTitle': '新编辑证据', 'intentId': 'reserved-editor-event'})
+    assert result.status_code == 200 and result.json()['eventId'] != 'E2'
+    with connect(db) as conn:
+        rollback(conn, 'reserved-a')
+    assert any(event['id'] == result.json()['eventId'] for event in client.get('/api/v1/problems/Q-A').json()['events'])
+
+
+def test_archive_rejects_duplicate_missing_and_cyclic_event_links():
+    for target in ('missing', 'self', 'duplicate', 'cycle'):
+        batch = _batch('invalid-' + target, '无效事件')
+        event = batch['problems'][0]['events'][0]
+        if target == 'missing':
+            event['supersedesId'] = 'E-NOT-FOUND'
+        elif target == 'self':
+            event['supersedesId'] = event['id']
+        elif target == 'duplicate':
+            batch['problems'][1]['events'] = [dict(event)]
+        else:
+            other = {**event, 'id': 'E-SECOND', 'supersedesId': event['id']}
+            event['supersedesId'] = other['id']
+            batch['problems'][0]['events'].append(other)
+        with pytest.raises(ImportError):
+            dry_run(batch)
+
+
+def test_nonpublic_editor_event_does_not_reappear_after_batch_switch(client):
+    db = Path(os.environ['COMMUNITY_DB'])
+    with connect(db) as conn:
+        apply_document(conn, _batch('private-a', '第一批'))
+    login = client.post('/api/v1/auth/login', json={'email': 'r@campus.example', 'password': 'fixture-password'})
+    response = client.post('/api/v1/staff/problems/Q-A/events', headers={'Authorization': 'Bearer ' + login.json()['token']}, json={
+        'eventType': 'author_claim', 'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall',
+        'statementRef': 'Q-A', 'sourceTitle': '不应重新公开的证据', 'intentId': 'private-editor-event'})
+    assert response.status_code == 200
+    event_id = response.json()['eventId']
+    with connect(db) as conn:
+        conn.execute('UPDATE events SET is_public = 0 WHERE id = ?', (event_id,))
+        conn.commit()
+        apply_document(conn, _batch('private-b', '第二批'))
+    assert '不应重新公开的证据' not in client.get('/api/v1/problems/Q-A').text
+
+
+def test_nonpublic_imported_event_stays_hidden_on_switch_and_rollback(client):
+    db = Path(os.environ['COMMUNITY_DB'])
+    first = _batch('hidden-event-a', '第一批')
+    first['problems'][0]['events'].append({**first['problems'][0]['events'][0], 'id': 'E7', 'supersedesId': 'E1'})
+    second = _batch('hidden-event-b', '第二批')
+    second['problems'][0]['events'].append({**second['problems'][0]['events'][0], 'id': 'E7', 'supersedesId': 'E1'})
+    with connect(db) as conn:
+        apply_document(conn, first)
+        conn.execute("UPDATE events SET is_public = 0 WHERE id = 'E1'")
+        conn.commit()
+        apply_document(conn, second)
+    assert not any(event['id'] in {'E1', 'E7'} for event in client.get('/api/v1/problems/Q-A').json()['events'])
+    with connect(db) as conn:
+        rollback(conn, 'hidden-event-a')
+    assert not any(event['id'] in {'E1', 'E7'} for event in client.get('/api/v1/problems/Q-A').json()['events'])
+
+
 def test_w08_replay_failure_and_rollback(client, tmp_path):
     db = Path(os.environ["COMMUNITY_DB"])
     original = client.get("/api/v1/problems/Q-A").json()["title"]

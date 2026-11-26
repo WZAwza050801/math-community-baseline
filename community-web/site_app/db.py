@@ -172,6 +172,38 @@ CREATE TABLE IF NOT EXISTS events (
   version INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS archive_editor_events (
+  id TEXT PRIMARY KEY,
+  problem_uid TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  occurred_on TEXT NOT NULL,
+  date_precision TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  statement_ref TEXT NOT NULL,
+  source_title TEXT NOT NULL,
+  source_href TEXT,
+  verification_status TEXT NOT NULL,
+  supersedes_id TEXT,
+  contributor_handle TEXT,
+  affects_overall INTEGER NOT NULL,
+  is_public INTEGER NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS archive_withdrawn (
+  problem_uid TEXT PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS archive_hidden_events (
+  event_id TEXT PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS archive_source_identity (
+  id TEXT PRIMARY KEY,
+  problem_uid TEXT NOT NULL,
+  href TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS topic_problems (
   problem_uid TEXT NOT NULL,
   topic_id INTEGER NOT NULL,
@@ -345,6 +377,10 @@ def init_db(path: Path) -> None:
     with connect(path) as conn:
         conn.executescript(SCHEMA)
         conn.executescript(FTS)
+        _recover_editor_events(conn)
+        conn.execute("INSERT OR IGNORE INTO archive_withdrawn (problem_uid) SELECT item_key FROM archive_snapshot WHERE kind = 'withdrawn' AND withdrawn = 1")
+        conn.execute("INSERT OR IGNORE INTO archive_hidden_events (event_id) SELECT id FROM events WHERE is_public = 0")
+        conn.execute("INSERT OR IGNORE INTO archive_source_identity (id, problem_uid, href) SELECT id, problem_uid, href FROM sources WHERE problem_uid IS NOT NULL")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
         if columns and "closed" not in columns:
             conn.execute("ALTER TABLE users ADD COLUMN closed INTEGER NOT NULL DEFAULT 0")
@@ -363,6 +399,29 @@ def init_db(path: Path) -> None:
             conn.execute("CREATE VIRTUAL TABLE fts_probe USING fts5(x, tokenize = 'trigram')")
             conn.execute("DROP TABLE fts_probe")
         conn.commit()
+
+
+def _recover_editor_events(conn: sqlite3.Connection) -> None:
+    """Recover only events still identifiable from their original write receipt."""
+    imported_ids: set[str] = set()
+    for row in conn.execute("""SELECT s.body_json FROM archive_snapshot s JOIN archive_active a ON a.batch_id = s.batch_id
+                                WHERE s.kind = 'problem' AND s.withdrawn = 0"""):
+        try:
+            imported_ids.update(event["id"] for event in json.loads(row["body_json"]).get("events", []) if event.get("id"))
+        except (ValueError, TypeError, KeyError):
+            continue
+    for row in conn.execute("SELECT actor_id, response_json FROM intents WHERE action = 'add-event'"):
+        try:
+            receipt = json.loads(row["response_json"])
+            event_id, uid = receipt["eventId"], receipt["problemUid"]
+        except (ValueError, TypeError, KeyError):
+            continue
+        if event_id in imported_ids:
+            continue
+        conn.execute("""INSERT OR IGNORE INTO archive_editor_events
+                        SELECT e.* FROM events e JOIN users u ON u.handle = e.contributor_handle
+                        WHERE e.id = ? AND e.problem_uid = ? AND u.forum_user_id = ?""",
+                     (event_id, uid, row["actor_id"]))
 
 
 def hash_password(password: str, salt: str) -> str:
@@ -643,6 +702,10 @@ def _clear(conn: sqlite3.Connection) -> None:
         "topics",
         "news",
         "events",
+        "archive_editor_events",
+        "archive_withdrawn",
+        "archive_hidden_events",
+        "archive_source_identity",
         "sources",
         "problem_aliases",
         "cards",
