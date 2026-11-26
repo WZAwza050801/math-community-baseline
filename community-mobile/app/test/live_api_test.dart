@@ -108,6 +108,12 @@ void main() {
       final problem = await _within(questioner.getPublic('/api/v1/problems/Q-A'));
       expect(problem['problemUid'], 'Q-A');
       expect(problem['overallStatus'], 'pending_verification');
+      final firstProblems = await _within(questioner.getPublic('/api/v1/problems?limit=1'));
+      final firstProblemId = ((firstProblems['items'] as List).single as Map)['problemUid'];
+      final nextCursor = firstProblems['nextCursor'] as String;
+      final nextProblems = await _within(questioner.getPublic('/api/v1/problems?limit=1&cursor=${Uri.encodeQueryComponent(nextCursor)}'));
+      final nextProblemId = ((nextProblems['items'] as List).single as Map)['problemUid'];
+      expect(nextProblemId, isNot(firstProblemId));
       final reporter = CommunityApi(origin: origin);
       await _within(reporter.login('lin.an@campus.example', 'fixture-password'));
       final report = await _within(reporter.reportFloor(

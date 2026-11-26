@@ -171,11 +171,13 @@ class NewsTab extends StatefulWidget {
 }
 
 class _NewsTabState extends State<NewsTab> {
-  late List<Map<String, dynamic>> news = widget.bundle.news;
-  late List<Map<String, dynamic>> topTopics = widget.bundle.topTopics;
-  late String topicsState = widget.bundle.topicsState;
+  late List<Map<String, dynamic>> news = widget.api == null ? widget.bundle.news : [];
+  late List<Map<String, dynamic>> topTopics = widget.api == null ? widget.bundle.topTopics : [];
+  late String topicsState = widget.api == null ? widget.bundle.topicsState : 'loading';
   String message = '';
   bool loading = false;
+  bool failed = false;
+  int requestEpoch = 0;
 
   @override
   void initState() {
@@ -186,17 +188,23 @@ class _NewsTabState extends State<NewsTab> {
   Future<void> reload() async {
     final api = widget.api;
     if (api == null) return;
+    final epoch = ++requestEpoch;
     setState(() {
       loading = true;
+      failed = false;
       message = '';
+      news = [];
+      topTopics = [];
+      topicsState = 'loading';
     });
     try {
       final home = await api.getPublic('/api/v1/home');
+      final fetchedNews = ((home['news'] as List?) ?? const []).cast<Map<String, dynamic>>().toList();
+      final fetchedTopics = ((home['topTopics'] as List?) ?? const []).cast<Map<String, dynamic>>().toList();
+      if (!mounted || epoch != requestEpoch) return;
       setState(() {
-        news = ((home['news'] as List?) ?? const [])
-            .cast<Map<String, dynamic>>();
-        topTopics = ((home['topTopics'] as List?) ?? const [])
-            .cast<Map<String, dynamic>>();
+        news = fetchedNews;
+        topTopics = fetchedTopics;
         topicsState =
             home['topicsState'] as String? ??
             (topTopics.isEmpty ? 'empty' : 'ok');
@@ -204,9 +212,19 @@ class _NewsTabState extends State<NewsTab> {
         message = '已与网站首页对齐。';
       });
     } on ApiException catch (error) {
+      if (!mounted || epoch != requestEpoch) return;
       setState(() {
         loading = false;
+        failed = true;
         message = error.message;
+        topicsState = 'error';
+      });
+    } catch (_) {
+      if (!mounted || epoch != requestEpoch) return;
+      setState(() {
+        loading = false;
+        failed = true;
+        message = '网站首页暂时不能读取，请重试。';
         topicsState = 'error';
       });
     }
@@ -227,9 +245,9 @@ class _NewsTabState extends State<NewsTab> {
             onTap: reload,
           ),
         const ListTile(title: Text('学院新闻')),
-        if (news.isEmpty)
+        if (!loading && !failed && news.isEmpty)
           const ListTile(title: Text('暂时没有公开新闻。'))
-        else
+        else if (news.isNotEmpty)
           for (final item in news)
             ListTile(
               key: Key('news-${item['slug']}'),
@@ -245,7 +263,7 @@ class _NewsTabState extends State<NewsTab> {
         const ListTile(title: Text('十大热帖')),
         if (topicsState == 'error' || topicsState == 'unavailable')
           const ListTile(title: Text('热帖暂时不能核对。'))
-        else if (topTopics.isEmpty)
+        else if (!loading && topTopics.isEmpty)
           const ListTile(title: Text('暂无热帖。'))
         else
           for (final topic in topTopics)
@@ -1257,24 +1275,91 @@ class _CommunityPageState extends State<CommunityPage> {
   }
 }
 
-class ProblemTab extends StatelessWidget {
+class ProblemTab extends StatefulWidget {
   const ProblemTab({super.key, required this.bundle, this.api});
 
   final DemoBundle bundle;
   final CommunityApi? api;
 
   @override
+  State<ProblemTab> createState() => _ProblemTabState();
+}
+
+class _ProblemTabState extends State<ProblemTab> {
+  List<Map<String, dynamic>> items = [];
+  String? cursor;
+  String? error;
+  bool loading = false;
+  int epoch = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.api == null) {
+      items = [widget.bundle.problem];
+    } else {
+      reload();
+    }
+  }
+
+  Future<void> reload() async {
+    final requestEpoch = ++epoch;
+    setState(() { items = []; cursor = null; error = null; loading = true; });
+    await _loadPage(requestEpoch, null);
+  }
+
+  Future<void> loadMore() async {
+    if (loading || cursor == null) return;
+    setState(() { loading = true; error = null; });
+    await _loadPage(epoch, cursor);
+  }
+
+  Future<void> _loadPage(int requestEpoch, String? pageCursor) async {
+    try {
+      final path = pageCursor == null ? '/api/v1/problems'
+          : '/api/v1/problems?cursor=${Uri.encodeQueryComponent(pageCursor)}';
+      final response = await widget.api!.getPublic(path);
+      final incoming = (response['items'] as List).cast<Map<String, dynamic>>();
+      final next = response['nextCursor'] as String?;
+      if (!mounted || epoch != requestEpoch) return;
+      setState(() {
+        final known = items.map((item) => item['problemUid']).toSet();
+        for (final item in incoming) {
+          if (item['problemUid'] is String && known.add(item['problemUid'])) items.add(item);
+        }
+        cursor = next == pageCursor && next != null ? null : next;
+        error = next == pageCursor && next != null ? '问题列表分页异常，请刷新。' : null;
+        loading = false;
+      });
+    } on ApiException catch (exc) {
+      if (!mounted || epoch != requestEpoch) return;
+      setState(() { error = exc.message; loading = false; });
+    } catch (_) {
+      if (!mounted || epoch != requestEpoch) return;
+      setState(() { error = '问题列表暂时不能读取，请重试。'; loading = false; });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final problem = bundle.problem;
     return ListView(
       restorationId: 'problem-index',
       children: [
-        ListTile(
-          key: const Key('problem-Q-A'),
-          title: Text('${problem['problemUid']} ${problem['title']}'),
-          subtitle: Text(problem['overallStatusLabel'] as String),
-          onTap: () => openProblem(context, bundle, api: api),
-        ),
+        if (widget.api != null)
+          ListTile(key: const Key('reload-problems'), title: const Text('刷新问题列表'), onTap: reload),
+        if (loading) const ListTile(title: Text('正在读取问题列表…')),
+        if (error != null) ListTile(title: Text(error!)),
+        if (!loading && error == null && items.isEmpty) const ListTile(title: Text('还没有公开问题。')),
+        for (final problem in items)
+          ListTile(
+            key: Key('problem-${problem['problemUid']}'),
+            title: Text('${problem['problemUid']} ${problem['title']}'),
+            subtitle: Text((problem['overallStatusLabel'] as String?) ?? '查看问题与核验状态'),
+            onTap: () => openProblem(context, widget.bundle, uid: problem['problemUid'] as String, api: widget.api),
+          ),
+        if (cursor != null)
+          ListTile(key: const Key('load-more-problems'),
+            title: Text(loading ? '正在加载…' : '加载更多'), onTap: loading ? null : loadMore),
       ],
     );
   }

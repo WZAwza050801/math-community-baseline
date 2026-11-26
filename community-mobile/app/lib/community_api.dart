@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:community_app/report_store.dart';
@@ -10,9 +11,10 @@ typedef ApiSend = Future<Map<String, dynamic>> Function(
 );
 
 class CommunityApi {
-  CommunityApi({required this.origin, ApiSend? send, ReportStore? reportStore})
+  CommunityApi({required this.origin, ApiSend? send, ReportStore? reportStore,
+      Duration requestTimeout = const Duration(seconds: 12)})
       : reportStore = reportStore ?? ReportStore(),
-        _send = send ?? ((method, path, json, token) => _httpSend(origin, method, path, json, token));
+        _send = send ?? ((method, path, json, token) => _httpSend(origin, method, path, json, token, requestTimeout));
 
   final String origin;
   final ReportStore reportStore;
@@ -247,9 +249,10 @@ class CommunityApi {
     String path,
     Map<String, dynamic>? jsonBody,
     String? token,
+    Duration requestTimeout,
   ) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
-    try {
+    Future<Map<String, dynamic>> send() async {
       final request = await client.openUrl(method, Uri.parse('$origin$path'));
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       if (token != null) {
@@ -265,7 +268,8 @@ class CommunityApi {
       }
       final response = await request.close();
       final text = await utf8.decodeStream(response);
-      final decoded = text.isEmpty ? <String, dynamic>{} : jsonDecode(text) as Map<String, dynamic>;
+      final decoded = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
+      if (decoded is! Map<String, dynamic>) throw const FormatException('Expected an object');
       if (response.statusCode >= 400) {
         final error = decoded['error'];
         final message = error is Map ? error['message'] as String? : null;
@@ -273,8 +277,21 @@ class CommunityApi {
         throw ApiException(response.statusCode, message ?? '请求失败', code: code);
       }
       return decoded;
+    }
+    try {
+      return await send().timeout(requestTimeout);
+    } on TimeoutException {
+      throw ApiException(0, '连接超时，请检查网络后重试。');
+    } on SocketException {
+      throw ApiException(0, '无法连接网站，请检查网络后重试。');
+    } on HttpException {
+      throw ApiException(0, '网站连接中断，请稍后重试。');
+    } on TlsException {
+      throw ApiException(0, '无法安全连接网站，请稍后重试。');
+    } on FormatException {
+      throw ApiException(0, '网站返回的数据无法识别，请稍后重试。');
     } finally {
-      client.close();
+      client.close(force: true);
     }
   }
 }

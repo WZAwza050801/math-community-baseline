@@ -65,6 +65,114 @@ void main() {
     expect(bundle.problem['overallStatus'], 'pending_verification');
   });
 
+  testWidgets('a failed live home never displays the offline fixture', (tester) async {
+    final pendingHome = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) => pendingHome.future);
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pump();
+    expect(find.byKey(const Key('news-news-demo-01')), findsNothing);
+    pendingHome.completeError(ApiException(0, '无法连接网站，请检查网络后重试。'));
+    await tester.pumpAndSettle();
+    expect(find.text('无法连接网站，请检查网络后重试。'), findsOneWidget);
+    expect(find.byKey(const Key('news-news-demo-01')), findsNothing);
+    expect(find.text('暂时没有公开新闻。'), findsNothing);
+  });
+
+  testWidgets('an older home response cannot restore data after a newer error', (tester) async {
+    final old = Completer<Map<String, dynamic>>();
+    var requests = 0;
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) {
+        requests++;
+        if (requests == 1) return old.future;
+        return Future.error(ApiException(0, '新请求失败。'));
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('reload-home')));
+    await tester.pumpAndSettle();
+    old.complete({'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'});
+    await tester.pumpAndSettle();
+    expect(find.text('新请求失败。'), findsOneWidget);
+    expect(find.byKey(const Key('news-news-demo-01')), findsNothing);
+  });
+
+  testWidgets('problem list reads the live API and loads its next page', (tester) async {
+    final calls = <String>[];
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        calls.add(path);
+        if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+        if (path == '/api/v1/problems') {
+          return {'items': [
+            {'problemUid': 'Q-Z', 'title': '真实问题 Z', 'overallStatus': 'pending_verification'}
+          ], 'nextCursor': 'next-1'};
+        }
+        if (path == '/api/v1/problems?cursor=next-1') {
+          return {'items': [
+            {'problemUid': 'Q-Y', 'title': '真实问题 Y', 'overallStatus': 'open'}
+          ], 'nextCursor': null};
+        }
+        if (path == '/api/v1/problems/Q-Y') {
+          return {
+            'problemUid': 'Q-Y', 'title': '真实问题 Y', 'statement': '测试陈述',
+            'assumptions': '', 'overallStatusLabel': '待核验', 'events': [], 'sources': [], 'discussions': []
+          };
+        }
+        throw ApiException(404, '没有该问题。');
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开放问题'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('problem-Q-A')), findsNothing);
+    expect(find.byKey(const Key('problem-Q-Z')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('load-more-problems')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('problem-Q-Y')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('problem-Q-Y')));
+    await tester.pumpAndSettle();
+    expect(calls, contains('/api/v1/problems/Q-Y'));
+    expect(find.text('待核验'), findsOneWidget);
+  });
+
+  testWidgets('problem list shows an API error instead of a fixture', (tester) async {
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+        throw ApiException(0, '问题列表网络不可用。');
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开放问题'));
+    await tester.pumpAndSettle();
+    expect(find.text('问题列表网络不可用。'), findsOneWidget);
+    expect(find.byKey(const Key('problem-Q-A')), findsNothing);
+  });
+
+  testWidgets('refreshing the problem list ignores an older response', (tester) async {
+    final old = Completer<Map<String, dynamic>>();
+    var requests = 0;
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) {
+        if (path == '/api/v1/home') return Future.value({'news': [], 'topTopics': []});
+        requests++;
+        if (requests == 1) return old.future;
+        return Future.value({'items': [{'problemUid': 'Q-NEW', 'title': '新问题'}], 'nextCursor': null});
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开放问题'));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('reload-problems')));
+    await tester.pumpAndSettle();
+    old.complete({'items': [{'problemUid': 'Q-OLD', 'title': '旧问题'}], 'nextCursor': null});
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('problem-Q-NEW')), findsOneWidget);
+    expect(find.byKey(const Key('problem-Q-OLD')), findsNothing);
+  });
+
   testWidgets('restores the discussion target after process restoration', (
     tester,
   ) async {
