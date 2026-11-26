@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -90,6 +91,52 @@ def test_w09_problem_alias_and_timeline(client):
     assert page.headers["location"] == "/problems/Q-A"
     missing = client.get("/api/v1/problems/Q-NO-SUCH")
     assert missing.status_code == 404
+
+
+def test_public_evidence_keeps_scope_verification_source_and_correction(client):
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    events = {event['id']: event for event in detail['events']}
+    assert events['E1']['typeLabel'] == '作者主张'
+    assert events['E1']['scopeLabel'] == '原题总体'
+    assert events['E1']['verificationStatusLabel'] == '已提交，待核验'
+    assert events['E2']['scopeLabel'] == '特例'
+    assert events['E2']['verificationStatusLabel'] == '已接纳'
+    assert events['E2']['safeSourceHref'] == '/sources/source-02'
+    assert events['E2']['supersededByIds'] == ['E3']
+    assert events['E3']['typeLabel'] == '撤回'
+    assert events['E3']['supersedesId'] == 'E2'
+    html = client.get('/problems/Q-A').text
+    assert '当前状态待核验' in html
+    assert '特例' in html and '已接纳' in html and '撤回' in html
+    assert 'E3' in html and '特例说明' in html
+    assert 'href="/sources/source-02"' in html
+
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute("UPDATE events SET source_href = ? WHERE id = 'E2'", ('javascript:alert(1)',))
+        conn.execute("UPDATE sources SET href = ? WHERE id = 'source-01'", ('javascript:alert(2)',))
+        conn.commit()
+    event = next(item for item in client.get('/api/v1/problems/Q-A').json()['events'] if item['id'] == 'E2')
+    assert event['sourceHref'] == 'javascript:alert(1)'
+    assert event['safeSourceHref'] is None
+    html = client.get('/problems/Q-A').text
+    assert 'href="javascript:alert(1)"' not in html
+    assert 'href="javascript:alert(2)"' not in html
+    assert 'javascript:alert(2)' in html
+
+
+def test_exported_fixture_includes_each_evidence_source_and_valid_routes(client, tmp_path):
+    from site_app.export_contract import export_contract
+
+    target = tmp_path / 'demo.json'
+    export_contract(target)
+    fixture = json.loads(target.read_text(encoding='utf-8'))
+    sources = {source['id']: source for source in fixture['sourceDetails']}
+    assert sources['source-01']['problemUid'] == 'Q-A'
+    assert sources['source-02']['problemUid'] == 'Q-B'
+    assert fixture['routes']['wechat'] == 'pages/discussion/detail?topicId=102&postNumber=3'
+    assert fixture['problemQA']['overallStatus'] == 'pending_verification'
+    assert 'PRIVATE-FIXTURE-ONLY' not in target.read_text(encoding='utf-8')
 
 
 def test_public_source_api(client):

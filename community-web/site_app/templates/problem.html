@@ -18,13 +18,21 @@
   <h2>来源</h2>
   <ul>
     {% for source in item.sources %}
-    <li><a href="{{ source.href }}">{{ source.title }}</a>，{{ source.locator }}</li>
+    <li>{% if source.safeHref %}<a href="{{ source.safeHref }}">{{ source.title }}</a>{% else %}{{ source.title }}{% endif %}，{{ source.locator }}{% if source.href and not source.safeHref %}；地址（不可直接打开）：{{ source.href }}{% endif %}</li>
     {% endfor %}
   </ul>
   <h2>时间线</h2>
+  <p class="meta">事件记录的接纳状态不等于原题总体已核验；请同时查看范围和后续更正。</p>
   <ol>
     {% for event in item.events %}
-    <li>{{ event.occurredOn }}（只记{{ "年份" if event.datePrecision == "year" else "月份" if event.datePrecision == "month" else "日期" }}）{{ event.statementRef }}</li>
+    <li id="event-{{ event.id }}">
+      <p>{{ event.id }} · {{ event.occurredOn }}（精度：{{ event.datePrecisionLabel }}）· {{ event.typeLabel }}</p>
+      <p>范围：{{ event.scopeLabel }}；适用陈述：{{ event.statementRef }}；核验状态：{{ event.verificationStatusLabel }}</p>
+      <p>来源：{% if event.safeSourceHref %}<a href="{{ event.safeSourceHref }}">{{ event.sourceTitle }}</a>{% else %}{{ event.sourceTitle or "未提供来源" }}{% endif %}</p>
+      {% if event.sourceHref and not event.safeSourceHref %}<p>来源地址（不可直接打开）：{{ event.sourceHref }}</p>{% endif %}
+      {% if event.supersedesId %}<p>更正或撤回事件：{{ event.supersedesId }}</p>{% endif %}
+      {% if event.supersededByIds %}<p>后续更正或撤回：{{ event.supersededByIds | join("、") }}</p>{% endif %}
+    </li>
     {% endfor %}
   </ol>
   {% if item.discussions %}

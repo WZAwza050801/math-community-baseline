@@ -194,7 +194,8 @@
         "id": "source-01",
         "title": "合成讲义：紧性假设笔记",
         "locator": "第 2 节",
-        "href": "/sources/source-01"
+        "href": "/sources/source-01",
+        "safeHref": "/sources/source-01"
       }
     ],
     "events": [
@@ -210,7 +211,13 @@
         "sourceHref": "/discussions/102#post-3",
         "verificationStatus": "submitted",
         "supersedesId": null,
-        "sortKey": "2024-00-00"
+        "sortKey": "2024-00-00",
+        "typeLabel": "作者主张",
+        "scopeLabel": "原题总体",
+        "verificationStatusLabel": "已提交，待核验",
+        "datePrecisionLabel": "年份",
+        "safeSourceHref": "/discussions/102#post-3",
+        "supersededByIds": []
       },
       {
         "id": "E2",
@@ -224,7 +231,15 @@
         "sourceHref": "/sources/source-02",
         "verificationStatus": "accepted",
         "supersedesId": null,
-        "sortKey": "2025-06-00"
+        "sortKey": "2025-06-00",
+        "typeLabel": "形式化核验",
+        "scopeLabel": "特例",
+        "verificationStatusLabel": "已接纳",
+        "datePrecisionLabel": "月份",
+        "safeSourceHref": "/sources/source-02",
+        "supersededByIds": [
+          "E3"
+        ]
       },
       {
         "id": "E3",
@@ -238,7 +253,13 @@
         "sourceHref": "/sources/source-02",
         "verificationStatus": "accepted",
         "supersedesId": "E2",
-        "sortKey": "2025-06-18"
+        "sortKey": "2025-06-18",
+        "typeLabel": "撤回",
+        "scopeLabel": "特例",
+        "verificationStatusLabel": "已接纳",
+        "datePrecisionLabel": "日期",
+        "safeSourceHref": "/sources/source-02",
+        "supersededByIds": []
       }
     ],
     "specialCases": [
@@ -253,6 +274,22 @@
     ],
     "publicUrl": "http://127.0.0.1:8000/problems/Q-A"
   },
+  "sourceDetails": [
+    {
+      "id": "source-01",
+      "title": "合成讲义：紧性假设笔记",
+      "locator": "第 2 节",
+      "problemUid": "Q-A",
+      "note": "这是可分发的合成来源，不是正式文献。"
+    },
+    {
+      "id": "source-02",
+      "title": "特例说明",
+      "locator": "第 1 节",
+      "problemUid": "Q-B",
+      "note": "这是可分发的合成来源，不是正式文献。"
+    }
+  ],
   "discussion102": {
     "topic": {
       "id": 102,
@@ -288,6 +325,7 @@
             ]
           }
         ],
+        "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-1"
       },
@@ -312,6 +350,7 @@
             ]
           }
         ],
+        "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-2"
       },
@@ -429,6 +468,7 @@
             ]
           }
         ],
+        "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-3"
       },
@@ -453,6 +493,7 @@
             ]
           }
         ],
+        "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-4"
       },
@@ -477,6 +518,7 @@
             ]
           }
         ],
+        "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-5"
       },
@@ -501,6 +543,7 @@
             ]
           }
         ],
+        "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-6"
       },
@@ -525,6 +568,7 @@
             ]
           }
         ],
+        "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-7"
       },
@@ -549,6 +593,7 @@
             ]
           }
         ],
+        "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-8"
       },
@@ -573,6 +618,7 @@
             ]
           }
         ],
+        "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-9"
       },
@@ -597,6 +643,7 @@
             ]
           }
         ],
+        "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-10"
       }

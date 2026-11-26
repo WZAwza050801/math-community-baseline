@@ -53,6 +53,11 @@ Page({
       : "";
     wx.navigateTo({ url: `/pages/source/index?id=${this.data.sourceId}${returnPath}` });
   },
+  openEventSource(event) {
+    const id = event.currentTarget.dataset.id;
+    const entry = this.data.item && (this.data.item.events || []).find((item) => item.id === id);
+    if (entry && entry.sourceTarget) wx.navigateTo({ url: entry.sourceTarget });
+  },
   openFloor() {
     if (!this.data.floorTopic) return;
     wx.navigateTo({ url: `/pages/discussion/detail?topicId=${this.data.floorTopic}&postNumber=${this.data.floorPost}` });

@@ -108,6 +108,13 @@ void main() {
       final problem = await _within(questioner.getPublic('/api/v1/problems/Q-A'));
       expect(problem['problemUid'], 'Q-A');
       expect(problem['overallStatus'], 'pending_verification');
+      final evidence = (problem['events'] as List).cast<Map<String, dynamic>>();
+      final special = evidence.singleWhere((event) => event['id'] == 'E2');
+      expect(special['scopeLabel'], '特例');
+      expect(special['verificationStatusLabel'], '已接纳');
+      expect(special['safeSourceHref'], '/sources/source-02');
+      expect(special['supersededByIds'], ['E3']);
+      expect(evidence.singleWhere((event) => event['id'] == 'E3')['typeLabel'], '撤回');
       final firstProblems = await _within(questioner.getPublic('/api/v1/problems?limit=1'));
       final firstProblemId = ((firstProblems['items'] as List).single as Map)['problemUid'];
       final nextCursor = firstProblems['nextCursor'] as String;

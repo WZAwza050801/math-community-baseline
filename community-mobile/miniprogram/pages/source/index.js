@@ -29,12 +29,8 @@ Page({
       return;
     }
     if (fixtureMode()) {
-      const source = (demo.problemQA.sources || []).find((item) => item.id === this.id);
-      this.setData({ ...sourceView(source ? {
-        ...source,
-        note: "这是可分发的合成来源，不是正式文献。",
-        problemUid: "Q-A"
-      } : null), readLoading: false });
+      const source = (demo.sourceDetails || []).find((item) => item.id === this.id);
+      this.setData({ ...sourceView(source || null), readLoading: false });
       return;
     }
     const result = await request(`/api/v1/sources/${encodeURIComponent(this.id)}`);

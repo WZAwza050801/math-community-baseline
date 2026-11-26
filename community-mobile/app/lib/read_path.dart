@@ -1,5 +1,6 @@
 import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 class CommunityApp extends StatelessWidget {
@@ -897,6 +898,14 @@ class _ProblemPageState extends State<ProblemPage> {
         .cast<Map<String, dynamic>>();
     final events = (item['events'] as List? ?? const [])
         .cast<Map<String, dynamic>>();
+    final supersededBy = <String, List<String>>{};
+    for (final event in events) {
+      final previous = event['supersedesId'];
+      final id = event['id'];
+      if (previous is String && id is String) {
+        (supersededBy[previous] ??= []).add(id);
+      }
+    }
     final discussions = (item['discussions'] as List? ?? const [])
         .cast<Map<String, dynamic>>();
     return Scaffold(
@@ -906,6 +915,8 @@ class _ProblemPageState extends State<ProblemPage> {
         children: [
           ListTile(title: Text(item['title'] as String)),
           ListTile(title: Text(item['overallStatusLabel'] as String)),
+          if (item['scopeKind'] == 'special_case')
+            const ListTile(title: Text('这是特例，不改变原题总体状态。')),
           ListTile(title: Text(item['statement'] as String)),
           if ((item['assumptions'] as String?)?.isNotEmpty == true)
             ListTile(title: Text('假设：${item['assumptions']}')),
@@ -930,16 +941,6 @@ class _ProblemPageState extends State<ProblemPage> {
                 );
               },
             ),
-          for (final event in events)
-            ListTile(
-              key: Key('event-${event['id']}'),
-              title: Text(
-                '${event['occurredOn']}${event['datePrecision'] == 'year' ? '（只记年份）' : ''} · ${event['sourceTitle'] ?? event['type']}',
-              ),
-              subtitle: Text(
-                '${event['scope']} · ${event['verificationStatus']}',
-              ),
-            ),
           for (final source in sources)
             ListTile(
               key: Key('source-${source['id']}'),
@@ -950,10 +951,84 @@ class _ProblemPageState extends State<ProblemPage> {
                 'sourceId': source['id'] as String,
               }),
             ),
+          if (events.isNotEmpty)
+            const ListTile(title: Text('证据时间线'), subtitle: Text('事件记录的接纳状态不等于原题总体已核验；请同时查看范围和后续更正。')),
+          for (final event in events) _evidenceTile(context, event, supersededBy),
         ],
       ),
     );
   }
+}
+
+String _evidenceLabel(Object? supplied, Object? code, Map<String, String> labels, String fallback) {
+  if (supplied is String && supplied.isNotEmpty) return supplied;
+  return labels[code] ?? '$fallback（${code ?? '未注明'}）';
+}
+
+Map<String, Object?>? _evidenceSourceRoute(Object? href) {
+  if (href is! String) return null;
+  final source = RegExp(r'^/sources/([A-Za-z0-9_-]+)$').firstMatch(href);
+  if (source != null) return {'type': 'source', 'sourceId': source.group(1)!};
+  final floor = RegExp(r'^/discussions/([0-9]+)#post-([0-9]+)$').firstMatch(href);
+  if (floor == null) return null;
+  final topicId = int.tryParse(floor.group(1)!);
+  final postNumber = int.tryParse(floor.group(2)!);
+  if (topicId == null || postNumber == null || topicId < 1 || postNumber < 1 ||
+      topicId > 9007199254740991 || postNumber > 9007199254740991) {
+    return null;
+  }
+  return {'type': 'discussion', 'topicId': topicId, 'postNumber': postNumber};
+}
+
+Widget _evidenceTile(BuildContext context, Map<String, dynamic> event, Map<String, List<String>> supersededBy) {
+  final id = event['id']?.toString() ?? '';
+  final type = _evidenceLabel(event['typeLabel'], event['type'], const {
+    'author_claim': '作者主张', 'formal_verification': '形式化核验',
+    'overall_verification': '总体核验', 'retraction': '撤回',
+  }, '其他事件');
+  final scope = _evidenceLabel(event['scopeLabel'], event['scope'], const {
+    'overall': '原题总体', 'special_case': '特例',
+  }, '其他范围');
+  final verification = _evidenceLabel(event['verificationStatusLabel'], event['verificationStatus'], const {
+    'submitted': '已提交，待核验', 'accepted': '已接纳',
+  }, '状态未识别');
+  final precision = _evidenceLabel(event['datePrecisionLabel'], event['datePrecision'], const {
+    'year': '年份', 'month': '月份', 'day': '日期',
+  }, '精度未注明');
+  final source = (event['sourceTitle'] as String?)?.trim();
+  final href = event['sourceHref'];
+  final route = _evidenceSourceRoute(href);
+  final updates = (supersededBy[id] ?? []).toList()..sort();
+  return ListTile(
+    key: Key('event-$id'),
+    title: Text('$id · ${event['occurredOn'] ?? '日期未注明'}${event['datePrecision'] == 'year' ? '（只记年份）' : '（精度：$precision）'} · $type'),
+    subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('范围：$scope；适用陈述：${event['statementRef'] ?? '未注明'}'),
+      Text('核验状态：$verification'),
+      if (route == null) Text('来源：${source == null || source.isEmpty ? '未提供来源' : source}')
+      else TextButton(
+        key: Key('event-source-$id'),
+        onPressed: () => _pushRestorableRoute(context, route),
+        child: Text('来源：${source == null || source.isEmpty ? '查看来源' : source}'),
+      ),
+      if (href is String && href.isNotEmpty) ...[
+        Text('来源地址：$href'),
+        TextButton(
+          key: Key('event-copy-$id'),
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: href));
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('来源地址已复制。')));
+            }
+          },
+          child: const Text('复制来源地址'),
+        ),
+      ],
+      if (event['supersedesId'] is String && (event['supersedesId'] as String).isNotEmpty)
+        Text('更正或撤回事件：${event['supersedesId']}'),
+      if (updates.isNotEmpty) Text('后续更正或撤回：${updates.join('、')}'),
+    ]),
+  );
 }
 
 class SourcePage extends StatefulWidget {
@@ -980,13 +1055,14 @@ class _SourcePageState extends State<SourcePage> {
   @override
   void initState() {
     super.initState();
-    if (widget.api == null && widget.sourceId == 'source-01') {
-      source = {
-        'id': 'source-01',
-        'title': '合成讲义：紧性假设笔记',
-        'locator': '第 2 节',
-        'note': '这是可分发的合成来源，不是正式文献。',
-      };
+    if (widget.api == null) {
+      final sources = (widget.bundle.raw['sourceDetails'] as List? ?? const []).cast<Map<String, dynamic>>();
+      for (final candidate in sources) {
+        if (candidate['id'] == widget.sourceId) {
+          source = candidate;
+          break;
+        }
+      }
     }
     reload();
   }

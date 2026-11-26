@@ -84,8 +84,45 @@ function problemView(payload, message) {
   }
   const source = (payload.sources || [])[0] || null;
   const floor = (payload.discussions || [])[0] || null;
+  const events = Array.isArray(payload.events) ? payload.events : [];
+  const superseded = Object.create(null);
+  for (const event of events) {
+    if (event.supersedesId) {
+      if (!superseded[event.supersedesId]) superseded[event.supersedesId] = [];
+      superseded[event.supersedesId].push(event.id);
+    }
+  }
+  const labels = {
+    type: { author_claim: "作者主张", formal_verification: "形式化核验", overall_verification: "总体核验", retraction: "撤回" },
+    scope: { overall: "原题总体", special_case: "特例" },
+    verification: { submitted: "已提交，待核验", accepted: "已接纳" },
+    precision: { year: "年份", month: "月份", day: "日期" }
+  };
+  const label = (provided, mapping, value, fallback) =>
+    typeof provided === "string" && provided ? provided
+      : typeof mapping[value] === "string" ? mapping[value] : fallback;
+  const shownEvents = events.map((event) => {
+    const href = typeof event.sourceHref === "string" ? event.sourceHref : "";
+    const source = /^\/sources\/([A-Za-z0-9_-]+)$/.exec(href);
+    const floor = /^\/discussions\/(\d+)#post-(\d+)$/.exec(href);
+    let sourceTarget = "";
+    if (source) sourceTarget = `/pages/source/index?id=${encodeURIComponent(source[1])}`;
+    else if (floor && Number.isSafeInteger(Number(floor[1])) && Number(floor[1]) > 0 && Number.isSafeInteger(Number(floor[2])) && Number(floor[2]) > 0) {
+      sourceTarget = `/pages/discussion/detail?topicId=${Number(floor[1])}&postNumber=${Number(floor[2])}`;
+    }
+    const supersededBy = Array.isArray(event.supersededByIds) ? event.supersededByIds : (superseded[event.id] || []);
+    return {
+      ...event,
+      typeLabel: label(event.typeLabel, labels.type, event.type, `其他事件（${event.type || "未注明"}）`),
+      scopeLabel: label(event.scopeLabel, labels.scope, event.scope, `其他范围（${event.scope || "未注明"}）`),
+      verificationStatusLabel: label(event.verificationStatusLabel, labels.verification, event.verificationStatus, `状态未识别（${event.verificationStatus || "未注明"}）`),
+      datePrecisionLabel: label(event.datePrecisionLabel, labels.precision, event.datePrecision, "精度未注明"),
+      sourceTarget,
+      supersededByText: supersededBy.join("、")
+    };
+  });
   return {
-    item: payload,
+    item: { ...payload, events: shownEvents },
     message: "",
     sourceId: source ? source.id : "",
     floorTopic: floor ? floor.topicId : null,

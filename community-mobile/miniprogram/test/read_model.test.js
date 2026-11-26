@@ -120,6 +120,13 @@ test("live home, floor, problem and search use the same ids", async () => {
   assert.equal(problem.floorTopic, 102);
   assert.equal(problem.floorPost, 3);
   assert.equal(problem.sourceId, "source-01");
+  const special = problem.item.events.find((event) => event.id === 'E2');
+  const withdrawal = problem.item.events.find((event) => event.id === 'E3');
+  assert.equal(special.scopeLabel, '特例');
+  assert.equal(special.verificationStatusLabel, '已接纳');
+  assert.equal(special.sourceTarget, '/pages/source/index?id=source-02');
+  assert.equal(special.supersededByText, 'E3');
+  assert.equal(withdrawal.typeLabel, '撤回');
   const source = sourceView((await callApi(fetch, origin, { path: "/api/v1/sources/source-01" })).body);
   assert.equal(source.source.id, "source-01");
   assert.equal(source.source.problemUid, "Q-A");

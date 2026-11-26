@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -20,6 +21,19 @@ def export_contract(target: Path) -> None:
         communities = client.get("/api/v1/communities").json()
         empty = client.get("/api/v1/communities/empty-seminar").json()
         search = client.get("/api/v1/search", params={"q": "数论"}).json()
+        source_ids = {source["id"] for source in problem.get("sources", [])}
+        for event in problem.get("events", []):
+            match = re.fullmatch(r"/sources/([A-Za-z0-9_-]+)", event.get("sourceHref") or "")
+            if match:
+                source_ids.add(match.group(1))
+        source_details = []
+        for source_id in sorted(source_ids):
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", source_id):
+                raise ValueError("夹具来源编号无效")
+            response = client.get(f"/api/v1/sources/{source_id}")
+            if response.status_code != 200:
+                raise ValueError(f"夹具来源不存在：{source_id}")
+            source_details.append(response.json())
     payload = {
         "fixtureVersion": "2026-11-24",
         "identityBackend": "local-demo",
@@ -27,6 +41,7 @@ def export_contract(target: Path) -> None:
         "topTopicIds": [item["id"] for item in home["topTopics"]],
         "home": home,
         "problemQA": problem,
+        "sourceDetails": source_details,
         "discussion102": discussion,
         "communities": communities,
         "emptyCommunity": empty,
@@ -34,7 +49,7 @@ def export_contract(target: Path) -> None:
         "floor": {"topicId": 102, "postNumber": 3, "problemUid": "Q-A", "sourceId": "source-01"},
         "routes": {
             "web": "/discussions/102#post-3",
-            "wechat": "pages/discussion/detail/index?topicId=102&postNumber=3",
+            "wechat": "pages/discussion/detail?topicId=102&postNumber=3",
             "app": "/topics/102/posts/3",
         },
         "accounts": [
@@ -62,9 +77,12 @@ def main() -> None:
     os.environ.setdefault("COMMUNITY_DB", str(root / "community-web" / "var" / "export.sqlite"))
     destination = root / "community-mobile" / "contracts" / "v1" / "demo.json"
     export_contract(destination)
-    copy = root / "community-mobile" / "miniprogram" / "fixtures" / "demo.json"
-    copy.parent.mkdir(parents=True, exist_ok=True)
-    copy.write_text(destination.read_text(encoding="utf-8"), encoding="utf-8")
+    for copy in (
+        root / "community-mobile" / "miniprogram" / "fixtures" / "demo.json",
+        root / "community-mobile" / "app" / "assets" / "demo.json",
+    ):
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text(destination.read_text(encoding="utf-8"), encoding="utf-8")
     print(destination)
 
 

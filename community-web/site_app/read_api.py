@@ -7,6 +7,7 @@ import hashlib
 import json
 import sqlite3
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from site_app.errors import ApiError
 from site_app.ranking import top_ten
@@ -235,7 +236,7 @@ def problem_detail(conn: sqlite3.Connection, origin: str, uid: str) -> dict:
         )
     ]
     sources = [
-        {"id": item["id"], "title": item["title"], "locator": item["locator"], "href": item["href"]}
+        {"id": item["id"], "title": item["title"], "locator": item["locator"], "href": item["href"], "safeHref": _safe_source_href(item["href"])}
         for item in conn.execute(
             "SELECT * FROM sources WHERE problem_uid = ? ORDER BY id",
             (canonical,),
@@ -258,6 +259,12 @@ def problem_detail(conn: sqlite3.Connection, origin: str, uid: str) -> dict:
         )
     ]
     events.sort(key=lambda item: (item["sortKey"], item["id"]))
+    superseded_by: dict[str, list[str]] = {}
+    for event in events:
+        if event["supersedesId"]:
+            superseded_by.setdefault(event["supersedesId"], []).append(event["id"])
+    for event in events:
+        event["supersededByIds"] = sorted(superseded_by.get(event["id"], []))
     links = []
     for link in conn.execute(
         "SELECT topic_id, post_number FROM topic_problems WHERE problem_uid = ? ORDER BY topic_id",
@@ -655,6 +662,13 @@ def _problem_summary(row: sqlite3.Row, origin: str) -> dict:
 
 
 def _event_payload(row: sqlite3.Row) -> dict:
+    event_types = {
+        "author_claim": "作者主张", "formal_verification": "形式化核验",
+        "overall_verification": "总体核验", "retraction": "撤回",
+    }
+    scopes = {"overall": "原题总体", "special_case": "特例"}
+    verification = {"submitted": "已提交，待核验", "accepted": "已接纳"}
+    precisions = {"year": "年份", "month": "月份", "day": "日期"}
     return {
         "id": row["id"],
         "problemUid": row["problem_uid"],
@@ -668,7 +682,26 @@ def _event_payload(row: sqlite3.Row) -> dict:
         "verificationStatus": row["verification_status"],
         "supersedesId": row["supersedes_id"],
         "sortKey": _event_sort(row["occurred_on"], row["date_precision"]),
+        "typeLabel": event_types.get(row["event_type"], f"其他事件（{row['event_type']}）"),
+        "scopeLabel": scopes.get(row["scope"], f"其他范围（{row['scope']}）"),
+        "verificationStatusLabel": verification.get(row["verification_status"], f"状态未识别（{row['verification_status']}）"),
+        "datePrecisionLabel": precisions.get(row["date_precision"], "精度未注明"),
+        "safeSourceHref": _safe_source_href(row["source_href"]),
     }
+
+
+def _safe_source_href(value: str | None) -> str | None:
+    if not value or value != value.strip() or "\\" in value or any(ord(char) < 32 or ord(char) == 127 for char in value):
+        return None
+    if value.startswith("/"):
+        return value if not value.startswith("//") else None
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme.lower() in {"http", "https"} and parsed.hostname and parsed.username is None and parsed.password is None:
+            return value
+    except ValueError:
+        pass
+    return None
 
 
 def _event_sort(value: str, precision: str) -> str:

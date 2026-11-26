@@ -1,6 +1,6 @@
 # 共用契约
 
-`v1/demo.json` 由网站演示库导出，小程序原样复制到 `miniprogram/fixtures/demo.json`。
+`v1/demo.json` 由网站演示库导出，并同步到小程序 `miniprogram/fixtures/demo.json` 与 App `app/assets/demo.json`。其中 `sourceDetails` 包含该样例问题及其证据引用的站内来源，供离线演示打开对应来源。
 
 重新导出：
 
@@ -27,3 +27,9 @@ kind = topic | reply | revision | report
 `GET /api/v1/me/posts` 仅返回当前账号的发布记录，并使用 `Cache-Control: private, no-store`。对 `needs_revision` 的主题，该响应额外包含本人原稿 `sourceMarkdown`，用于预填修订编辑器；其他状态不返回正文。不得将该字段放入公开资料或跨账号响应。
 
 同一响应的 `replies` 项使用 `topicId`、`postNumber`、`topicTitle`、`state` 与 `sourceMarkdown` 字段。客户端以 `topicId/postNumber` 打开原楼，由公开讨论接口重新核对楼层当前状态；不使用列表缓存替代最新权限检查。回复字段仅在当前账号的私有发布响应中提供。
+
+## 问题证据展示
+
+`GET /api/v1/problems/{uid}` 的 `events` 保留原有 `type`、`scope`、`verificationStatus`、`datePrecision`、`statementRef`、`sourceTitle`、`sourceHref` 和 `supersedesId`。响应另外提供展示用的 `typeLabel`、`scopeLabel`、`verificationStatusLabel`、`datePrecisionLabel`、`safeSourceHref` 和 `supersededByIds`；旧客户端可以忽略新增字段。`supersededByIds` 只由同一公开时间线中可见的后续事件计算。`accepted` 显示为“已接纳”，表示事件记录的状态，并不独立证明原题成立；总体状态继续以服务端的 `overallStatus` 为准。
+
+来源 `href` 原样保留以便核对；只有 `safeSourceHref` / 来源项 `safeHref` 可用于网页链接，未知或不安全地址仅作为文本展示。移动端只把受支持的站内来源和楼层地址转换为站内跳转，其他地址以可复制的文本展示。旧响应缺少展示字段时，移动端按照原字段展示，未知值保留为“未识别”，不得猜测已核验。

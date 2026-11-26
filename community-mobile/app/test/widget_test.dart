@@ -151,6 +151,59 @@ void main() {
     expect(find.byKey(const Key('problem-Q-A')), findsNothing);
   });
 
+  testWidgets('problem evidence distinguishes special case and retraction and opens its own source', (tester) async {
+    final semantics = tester.ensureSemantics();
+    try {
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+        if (path == '/api/v1/problems/Q-A') return bundle.problem;
+        if (path == '/api/v1/sources/source-02') {
+          return {'id': 'source-02', 'title': '服务端特例来源', 'locator': '第 1 节', 'note': '合成来源'};
+        }
+        throw ApiException(404, '来源不可读取。');
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openProblem(tester.element(find.text('数学社区')), bundle, api: api);
+    await tester.pumpAndSettle();
+    expect(find.text('当前状态待核验'), findsOneWidget);
+    final problemScroll = find.descendant(of: find.byType(ProblemPage), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('event-E2')), 300, scrollable: problemScroll);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('范围：特例'), findsWidgets);
+    expect(find.bySemanticsLabel(RegExp('范围：特例')), findsWidgets);
+    expect(find.bySemanticsLabel(RegExp('核验状态：已接纳')), findsWidgets);
+    expect(find.textContaining('核验状态：已接纳'), findsWidgets);
+    expect(find.textContaining('后续更正或撤回：E3'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('event-source-E2')));
+    await tester.tap(find.byKey(const Key('event-source-E2')));
+    await tester.pumpAndSettle();
+    expect(find.text('服务端特例来源'), findsOneWidget);
+    Navigator.of(tester.element(find.byType(SourcePage))).pop();
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('event-E3')), 300, scrollable: problemScroll);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('撤回'), findsWidgets);
+    expect(find.textContaining('更正或撤回事件：E2'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('offline evidence opens the special-case fixture source', (tester) async {
+    await tester.pumpWidget(CommunityApp(bundle: bundle));
+    await tester.pumpAndSettle();
+    openProblem(tester.element(find.text('数学社区')), bundle);
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(of: find.byType(ProblemPage), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('event-source-E2')), 300, scrollable: scroll);
+    await tester.tap(find.byKey(const Key('event-source-E2')));
+    await tester.pumpAndSettle();
+    expect(find.text('特例说明'), findsOneWidget);
+    expect(find.text('第 1 节'), findsOneWidget);
+  });
+
   testWidgets('refreshing the problem list ignores an older response', (tester) async {
     final old = Completer<Map<String, dynamic>>();
     var requests = 0;
