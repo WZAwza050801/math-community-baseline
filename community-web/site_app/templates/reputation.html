@@ -10,6 +10,9 @@
   <section>
     <p>{{ entry.createdAt }}，分值 {{ entry.pointsDelta }}，申诉 {{ entry.appealState }}</p>
     <p>{{ entry.reason }}</p>
+    {% if entry.restrictionKind == 'posting' and entry.restrictionActive is defined %}
+    <p>{% if entry.restrictionEnforced is defined and not entry.restrictionEnforced %}历史记录，未执行发表限制{% elif entry.restrictionActive %}发表限制生效中{% else %}本条发表限制已结束{% endif %}{% if entry.restrictionEnforced is not defined or entry.restrictionEnforced %}{% if entry.expiresAt %}；截止时间：{{ entry.expiresAt }}{% else %}；无预设截止时间{% endif %}{% endif %}。</p>
+    {% endif %}
     {% if entry.reviewReason %}<p>复核理由：{{ entry.reviewReason }}</p>{% endif %}
     {% if entry.appealState == "none" %}
     <form class="stack" method="post" action="/account/appeals">

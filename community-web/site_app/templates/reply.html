@@ -9,7 +9,7 @@
     <input type="hidden" name="intentId" value="{{ intent }}">
     <input type="hidden" name="postNumber" value="{{ postNumber }}">
     <label>引用片段 <textarea name="excerpt">{{ excerpt }}</textarea></label>
-    <label>你的回复 <textarea name="sourceMarkdown" required></textarea></label>
+    <label>你的回复 <textarea name="sourceMarkdown" required>{{ body | default('') }}</textarea></label>
     <button type="submit">发表引用</button>
   </form>
   <form class="stack" method="post" action="/discussions/{{ topicId }}/report">

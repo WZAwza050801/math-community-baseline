@@ -3,7 +3,7 @@
 {% block body %}
 <article class="reading">
   <h1>举报与申诉</h1>
-  <p class="meta">仅站务可见。举报本身不会扣分；请区分数学争论与违规行为。当前演示只记录风评，不自动限制发帖。</p>
+  <p class="meta">仅站务可见。举报本身不会扣分；请区分数学争论与违规行为。可选择限制讨论主题、回复和修订，限制期间仍可阅读和申诉。</p>
   <p><a href="/staff/topics">返回主题审核</a></p>
   {% if message %}<p class="state error" role="alert">{{ message }}</p>{% endif %}
   <h2>待处理举报</h2>
@@ -21,6 +21,8 @@
       <input type="hidden" name="intentId" value="{{ draft.intentId if draft.kind == 'report' and draft.id == report.id else report.intent }}">
       <label>处理理由 <textarea name="reason" required>{{ draft.reason if draft.kind == 'report' and draft.id == report.id else '' }}</textarea></label>
       <label>确认成立时扣分（负整数） <input name="pointsDelta" type="number" step="1" value="{{ draft.pointsDelta if draft.kind == 'report' and draft.id == report.id else '-3' }}"></label>
+      <label><input type="checkbox" name="restrictionKind" value="posting" {% if draft.kind == 'report' and draft.id == report.id and draft.restrictionKind == 'posting' %}checked{% endif %}> 限制发表讨论</label>
+      <label>限制截止时间（UTC，可留空；示例 2099-01-01T00:00:00Z） <input name="expiresAt" type="text" value="{{ draft.expiresAt if draft.kind == 'report' and draft.id == report.id else '' }}"></label>
       <button type="submit" name="action" value="uphold">确认成立并记录风评</button>
       <button type="submit" name="action" value="close">关闭举报，不扣分</button>
     </form>

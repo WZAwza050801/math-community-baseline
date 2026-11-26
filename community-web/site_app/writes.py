@@ -830,7 +830,11 @@ def install(app: FastAPI) -> None:
                 user = _require_user(conn, request)
                 _run(conn, lambda: _reply(conn, user, topic_id, body))
         except ApiError as exc:
-            return _html(request, "reply.html", {"message": exc.message, "topicId": topic_id, "postNumber": post_number, "excerpt": payload.get("excerpt", ""), "intent": payload.get("intentId") or _new_intent()}, status=exc.status)
+            response = _html(request, "reply.html", {"message": exc.message, "topicId": topic_id, "postNumber": post_number,
+                              "excerpt": payload.get("excerpt", ""), "body": payload.get("sourceMarkdown", ""),
+                              "intent": payload.get("intentId") or _new_intent()}, status=exc.status)
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
         return RedirectResponse(f"/discussions/{topic_id}#post-{post_number}", status_code=303)
 
     @app.post("/discussions/{topic_id}/report")
@@ -951,6 +955,10 @@ def install(app: FastAPI) -> None:
                 points = _form_integer(form.get("pointsDelta"), "分值") if form.get("action") == "uphold" else 0
                 payload = {"reportId": report_id, "action": form.get("action"), "pointsDelta": points,
                            "reason": form.get("reason", ""), "expectedVersion": expected, "intentId": form.get("intentId", "")}
+                if form.get("restrictionKind"):
+                    payload["restrictionKind"] = form["restrictionKind"]
+                if form.get("expiresAt"):
+                    payload["expiresAt"] = form["expiresAt"]
                 _run(conn, lambda: _decide(conn, user, payload))
             except ApiError as exc:
                 return _moderation_page(request, message=exc.message, status=exc.status,
@@ -1133,6 +1141,7 @@ def _create_topic(conn, user, payload: dict) -> dict:
     if stored:
         return stored
     _require_verified(user)
+    _require_posting_allowed(conn, user)
     community_key = payload.get("communityId") or payload.get("communitySlug")
     community = conn.execute(
         "SELECT * FROM communities WHERE (slug = ? OR id = ?) AND visibility = 'public'",
@@ -1185,6 +1194,7 @@ def _reply(conn, user, topic_id: int, payload: dict) -> dict:
     if stored:
         return stored
     _require_verified(user)
+    _require_posting_allowed(conn, user)
     topic = conn.execute(
         """
         SELECT t.*, c.reply_premod FROM topics t
@@ -1271,6 +1281,7 @@ def _revise(conn, user, topic_id: int, payload: dict) -> dict:
     stored = _replay(conn, user["forum_user_id"], "revise", payload)
     if stored:
         return stored
+    _require_posting_allowed(conn, user)
     topic = conn.execute("SELECT * FROM topics WHERE id = ?", (topic_id,)).fetchone()
     markdown = str(payload.get("sourceMarkdown", "")).strip()
     if topic is None or topic["author_id"] != user["forum_user_id"]:
@@ -1429,6 +1440,21 @@ def _decide(conn, user, payload: dict) -> dict:
     points = 0 if action == "close" else int(payload.get("pointsDelta", -3))
     if action == "uphold" and points >= 0:
         raise ApiError(422, "invalid_field", "确认成立时分值应为负数。", {"pointsDelta": "请填写扣分。"})
+    restriction = payload.get("restrictionKind")
+    expiry = payload.get("expiresAt")
+    if restriction is not None and restriction != "posting":
+        raise ApiError(422, "invalid_field", "不支持该限制类型。")
+    if (restriction is not None and action != "uphold") or (expiry is not None and restriction is None):
+        raise ApiError(422, "invalid_field", "只有确认成立后才能设置发表限制和期限。")
+    if expiry is not None:
+        if not isinstance(expiry, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", expiry):
+            raise ApiError(422, "invalid_field", "限制期限须使用 UTC 格式，例如 2026-12-01T00:00:00Z。")
+        try:
+            datetime.strptime(expiry, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            raise ApiError(422, "invalid_field", "限制期限不是有效时间。")
+        if expiry <= _now():
+            raise ApiError(422, "invalid_field", "限制期限必须晚于现在。")
     author = conn.execute(
         "SELECT author_id FROM posts WHERE topic_id = ? AND post_number = ?",
         (report["topic_id"], report["post_number"]),
@@ -1444,8 +1470,8 @@ def _decide(conn, user, payload: dict) -> dict:
         """
         INSERT INTO decisions (
           id, report_id, subject_user_id, actor_id, rule_code, reason, points_delta, action,
-          version, appeal_state, restriction_kind, created_at, intent_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'none', ?, ?, ?)
+          version, appeal_state, restriction_kind, restriction_enabled, expires_at, created_at, intent_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'none', ?, ?, ?, ?, ?)
         """,
         (
             decision_id,
@@ -1456,7 +1482,9 @@ def _decide(conn, user, payload: dict) -> dict:
             reason,
             points,
             action,
-            payload.get("restrictionKind"),
+            restriction,
+            int(restriction == "posting"),
+            expiry,
             _now(),
             payload["intentId"],
         ),
@@ -2012,7 +2040,7 @@ def _reputation(conn, user, *, include_private: bool) -> dict:
         return body
     rows = conn.execute(
         """
-        SELECT d.id, d.reason, d.points_delta, d.appeal_state, d.restriction_kind, d.created_at,
+        SELECT d.id, d.reason, d.points_delta, d.appeal_state, d.restriction_kind, d.restriction_enabled, d.expires_at, d.action, d.created_at,
                r.topic_id, r.post_number, a.review_reason, a.reviewed_at
         FROM decisions d
         LEFT JOIN reports r ON r.id = d.report_id
@@ -2022,6 +2050,7 @@ def _reputation(conn, user, *, include_private: bool) -> dict:
         """,
         (user["forum_user_id"],),
     ).fetchall()
+    now = _now()
     body["entries"] = [
         {
             "decisionId": row["id"],
@@ -2029,6 +2058,9 @@ def _reputation(conn, user, *, include_private: bool) -> dict:
             "pointsDelta": row["points_delta"],
             "appealState": row["appeal_state"],
             "restrictionKind": row["restriction_kind"],
+            "restrictionEnforced": bool(row["restriction_enabled"]),
+            "expiresAt": row["expires_at"],
+            "restrictionActive": _posting_restriction_active(row, now),
             "createdAt": row["created_at"],
             "topicId": row["topic_id"],
             "postNumber": row["post_number"],
@@ -2225,6 +2257,19 @@ def _require_user(conn, request: Request):
 def _require_verified(user) -> None:
     if not user["email_verified"]:
         raise ApiError(403, "email_unverified", "验证邮箱后才能发表。")
+
+
+def _posting_restriction_active(row, now: str) -> bool:
+    return (row["action"] == "uphold" and row["restriction_kind"] == "posting" and bool(row["restriction_enabled"])
+            and row["appeal_state"] != "reversed" and (not row["expires_at"] or row["expires_at"] > now))
+
+
+def _require_posting_allowed(conn, user) -> None:
+    rows = conn.execute("SELECT action, restriction_kind, restriction_enabled, appeal_state, expires_at FROM decisions WHERE subject_user_id = ?",
+                        (user["forum_user_id"],)).fetchall()
+    now = _now()
+    if any(_posting_restriction_active(row, now) for row in rows):
+        raise ApiError(403, "posting_restricted", "当前账号被限制发表讨论，请在风评页面查看处理结果或提出申诉。")
 
 
 def _require_role(user, role: str) -> None:

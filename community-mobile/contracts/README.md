@@ -38,6 +38,8 @@ kind = topic | reply | revision | report
 
 `GET /api/v1/me/reputation` 的本人风评条目可含 `reviewReason` 与 `reviewedAt`，用于展示申诉复核理由和时间；两者只出现在本人或有权限站务的私有响应中。历史复核没有保存理由的记录保持空值，不推测或补造。
 
+本地演示可在成立的处理决定中设置 `restrictionKind: "posting"` 及可选 `expiresAt`（UTC，格式 `YYYY-MM-DDTHH:mm:ssZ`；省略表示无预设截止时间）。本人和有权限站务的风评条目返回 `restrictionActive`、`restrictionEnforced` 与 `expiresAt`。升级前仅记录的限制标记不会自动生效，`restrictionEnforced: false` 表示本条从未执行限制。各端应显示服务端给出的状态；旧响应缺少 `restrictionActive` 时不推测是否生效。生效时新建讨论、回复与退回稿重交返回 403 `posting_restricted`；之前已经成功的同一请求仍可按原内容和标识重试取回结果。阅读、举报、申诉及新闻线索提交不受此演示限制。每项限制单独判断，复核撤销只解除该项，到期自动结束；正式论坛的权限、范围与处罚政策仍待确认。
+
 ## 搜索结果
 
 `GET /api/v1/search` 返回 `items` 与 `nextCursor`。讨论结果的 `id` 是十进制字符串；新闻结果的 `id` 是内部标识，`slug` 才是新闻页面地址的一部分，两者可能不同。客户端用原查询和游标读取下一页，并在结果页重新显示时重新核查公开状态；旧响应缺少新闻 `slug` 时，可从其 `publicUrl` 的新闻路径提取，不能假定 `id` 就是 `slug`。

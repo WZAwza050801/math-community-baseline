@@ -36,7 +36,7 @@ test("a delayed private response cannot replace the newer account page", async (
       return new Promise((resolve) => { finishA = resolve; });
     }
     if (options.url.endsWith("/me/posts")) return { topics: [{ title: "B topic" }], replies: [] };
-    if (options.url.endsWith("/me/reputation")) return { entries: [{ reason: "B private", reviewReason: "B review" }], netPoints: 10 };
+    if (options.url.endsWith("/me/reputation")) return { entries: [{ reason: "B private", reviewReason: "B review", restrictionKind: "posting", restrictionActive: true, expiresAt: "2099-01-01T00:00:00Z" }], netPoints: 10 };
     if (options.url.endsWith("/me/notifications")) return { items: [] };
     if (options.url.endsWith("/me")) return { nickname: "Bob", researchAreas: [] };
     return { nickname: "Bob", publicTrustLevel: "normal" };
@@ -51,6 +51,8 @@ test("a delayed private response cannot replace the newer account page", async (
   assert.equal(mounted.page.data.topics[0].title, "B topic");
   assert.equal(mounted.page.data.entries[0].reason, "B private");
   assert.equal(mounted.page.data.entries[0].reviewReason, "B review");
+  assert.equal(mounted.page.data.entries[0].restrictionActive, true);
+  assert.equal(mounted.page.data.entries[0].expiresAt, "2099-01-01T00:00:00Z");
   assert.equal(mounted.requests.filter((r) => r.header.Authorization === "Bearer session-a").length, 1);
 });
 

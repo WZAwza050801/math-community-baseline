@@ -1090,7 +1090,11 @@ void main() {
         if (path == '/api/v1/me/reputation') {
           return {'netPoints': 10, 'publicTrustLevel': '普通', 'entries': [
             {'decisionId': 'dec-reviewed', 'reason': '原处理', 'pointsDelta': -3,
-             'appealState': 'reversed', 'topicId': 102, 'postNumber': 2, 'reviewReason': '复核撤销理由'}
+             'appealState': 'reversed', 'topicId': 102, 'postNumber': 2, 'reviewReason': '复核撤销理由',
+             'restrictionKind': 'posting', 'restrictionActive': false, 'expiresAt': '2099-01-01T00:00:00Z'},
+            {'decisionId': 'dec-active', 'reason': '限制测试', 'pointsDelta': -1,
+             'appealState': 'none', 'topicId': 102, 'postNumber': 4, 'restrictionKind': 'posting',
+             'restrictionActive': true, 'expiresAt': null}
           ]};
         }
         return {};
@@ -1107,6 +1111,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.byKey(const Key('reputation-dec-reviewed')), 200, scrollable: scroll);
     expect(find.textContaining('复核理由：复核撤销理由'), findsOneWidget);
+    expect(find.textContaining('本条发表限制已结束'), findsOneWidget);
+    expect(find.textContaining('2099-01-01T00:00:00Z'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const Key('reputation-dec-active')), 200, scrollable: scroll);
+    expect(find.textContaining('发表限制生效中'), findsOneWidget);
   });
 
   testWidgets('switching and logging out clears private account data', (tester) async {

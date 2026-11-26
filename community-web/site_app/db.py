@@ -236,6 +236,7 @@ CREATE TABLE IF NOT EXISTS decisions (
   version INTEGER NOT NULL,
   appeal_state TEXT NOT NULL,
   restriction_kind TEXT,
+  restriction_enabled INTEGER NOT NULL DEFAULT 0,
   expires_at TEXT,
   created_at TEXT NOT NULL,
   intent_id TEXT
@@ -352,6 +353,9 @@ def init_db(path: Path) -> None:
             conn.execute("ALTER TABLE appeals ADD COLUMN review_reason TEXT")
         if "reviewed_at" not in appeal_columns:
             conn.execute("ALTER TABLE appeals ADD COLUMN reviewed_at TEXT")
+        decision_columns = {row["name"] for row in conn.execute("PRAGMA table_info(decisions)")}
+        if "restriction_enabled" not in decision_columns:
+            conn.execute("ALTER TABLE decisions ADD COLUMN restriction_enabled INTEGER NOT NULL DEFAULT 0")
         probe = conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'fts_probe'"
         ).fetchone()[0]

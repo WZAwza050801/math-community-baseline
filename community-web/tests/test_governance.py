@@ -18,6 +18,119 @@ def login(client, email, password=PASSWORD):
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 
+def test_posting_restrictions_remain_independent_after_appeals(client):
+    subject = login(client, "qiao.bei@outside.example")
+    reporter = login(client, "lin.an@campus.example")
+    staff = login(client, "s1@campus.example")
+    reviewer = login(client, "s2@campus.example")
+    topic_body = {"communityId": "number-theory", "title": "待修订讨论", "sourceMarkdown": "初稿", "intentId": "limit-topic-before"}
+    topic = client.post("/api/v1/discussions", headers=subject, json=topic_body).json()
+    assert client.post(f"/api/v1/staff/topics/{topic['topicId']}/decision", headers=staff,
+                       json={"action": "return", "reason": "请补充", "expectedVersion": 1, "intentId": "limit-return-before"}).status_code == 200
+    reply_body = {"sourceMarkdown": "限制之前的回复", "intentId": "limit-reply-before"}
+    first_reply = client.post("/api/v1/discussions/102/replies", headers=subject, json=reply_body)
+    assert first_reply.status_code == 200
+
+    decisions = []
+    for number in (2, 4):
+        report = client.post("/api/v1/reports", headers=reporter, json={
+            "topicId": 102, "postNumber": number, "ruleCode": "abuse", "note": "合成测试",
+            "intentId": f"limit-report-{number:02d}"})
+        assert report.status_code == 200, report.text
+        decision = client.post("/api/v1/staff/decisions", headers=staff, json={
+            "reportId": report.json()["reportId"], "action": "uphold", "reason": "测试限制", "pointsDelta": -1,
+            "restrictionKind": "posting", "expectedVersion": 1, "intentId": f"limit-decision-{number:02d}"})
+        assert decision.status_code == 200, decision.text
+        decisions.append(decision.json()["decisionId"])
+
+    replay = client.post("/api/v1/discussions/102/replies", headers=subject, json=reply_body)
+    assert replay.status_code == 200 and replay.json() == first_reply.json()
+    attempts = [
+        ("/api/v1/discussions", {**topic_body, "intentId": "limit-topic-denied"}),
+        ("/api/v1/discussions/102/replies", {**reply_body, "intentId": "limit-reply-denied"}),
+        (f"/api/v1/discussions/{topic['topicId']}/revisions", {"sourceMarkdown": "补充假设", "expectedVersion": 2, "intentId": "limit-revise-denied"}),
+    ]
+    for path, body in attempts:
+        denied = client.post(path, headers=subject, json=body)
+        assert denied.status_code == 403 and denied.json()["error"]["code"] == "posting_restricted"
+    assert client.get("/api/v1/discussions/102", headers=subject).status_code == 200
+    assert client.post("/api/v1/reports", headers=subject, json={"topicId": 102, "postNumber": 3,
+        "ruleCode": "abuse", "note": "限制期间仍可举报", "intentId": "limit-subject-report"}).status_code == 200
+
+    for index, decision_id in enumerate(decisions):
+        appeal = client.post("/api/v1/me/appeals", headers=subject, json={"decisionId": decision_id, "reason": "请独立复核"})
+        assert appeal.status_code == 200
+        review = client.post(f"/api/v1/staff/appeals/{appeal.json()['appealId']}/decisions", headers=reviewer,
+                             json={"outcome": "reverse", "reason": "撤销此项", "expectedVersion": 1,
+                                   "intentId": f"limit-reverse-{index:02d}"})
+        assert review.status_code == 200
+        if index == 0:
+            assert client.post(attempts[1][0], headers=subject, json=attempts[1][1]).status_code == 403
+    for path, body in attempts:
+        assert client.post(path, headers=subject, json=body).status_code == 200
+    reputation = client.get("/api/v1/me/reputation", headers=subject).json()
+    assert all(not item["restrictionActive"] for item in reputation["entries"] if item["decisionId"] in decisions)
+    assert reputation["netPoints"] == 10
+
+
+def test_posting_restriction_expiry_and_validation(client):
+    from datetime import datetime, timedelta, timezone
+
+    subject = login(client, "qiao.bei@outside.example")
+    reporter = login(client, "lin.an@campus.example")
+    staff = login(client, "s1@campus.example")
+    report = client.post("/api/v1/reports", headers=reporter, json={"topicId": 102, "postNumber": 2,
+        "ruleCode": "abuse", "note": "合成测试", "intentId": "limit-expire-report"}).json()
+    base = {"reportId": report["reportId"], "action": "uphold", "reason": "合成期限", "pointsDelta": -1,
+            "expectedVersion": 1, "intentId": "limit-expire-decision", "restrictionKind": "posting"}
+    for override in ({"expiresAt": "bad"}, {"expiresAt": "2000-01-01T00:00:00Z"},
+                     {"restrictionKind": "unknown"}, {"restrictionKind": ["posting"]},
+                     {"action": "close"}, {"restrictionKind": None, "expiresAt": "2099-01-01T00:00:00Z"}):
+        rejected = client.post("/api/v1/staff/decisions", headers=staff, json={**base, **override})
+        assert rejected.status_code == 422, rejected.text
+    expires = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    decision = client.post("/api/v1/staff/decisions", headers=staff, json={**base, "expiresAt": expires})
+    assert decision.status_code == 200, decision.text
+    entry = client.get("/api/v1/me/reputation", headers=subject).json()["entries"][0]
+    assert entry["expiresAt"] == expires and entry["restrictionActive"] is True
+    attempt = {"sourceMarkdown": "到期后回复", "intentId": "limit-expire-reply"}
+    assert client.post("/api/v1/discussions/102/replies", headers=subject, json=attempt).status_code == 403
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute("UPDATE decisions SET expires_at = ? WHERE id = ?", ("2000-01-01T00:00:00Z", decision.json()["decisionId"]))
+    assert client.post("/api/v1/discussions/102/replies", headers=subject, json=attempt).status_code == 200
+    entry = client.get("/api/v1/me/reputation", headers=subject).json()["entries"][0]
+    assert entry["restrictionActive"] is False
+
+
+def test_legacy_recorded_only_posting_restriction_does_not_activate(client):
+    subject = login(client, "qiao.bei@outside.example")
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        subject_id = conn.execute("SELECT forum_user_id FROM users WHERE handle = 'qiao-bei'").fetchone()[0]
+        conn.execute("""INSERT INTO decisions (id, subject_user_id, actor_id, rule_code, reason, points_delta,
+            action, version, appeal_state, restriction_kind, created_at, intent_id)
+            VALUES ('legacy-record-only', ?, 'legacy-staff', 'abuse', '以前仅记录', -1,
+                    'uphold', 1, 'none', 'posting', '2026-01-01T00:00:00Z', 'legacy-intent')""", (subject_id,))
+    reply = client.post("/api/v1/discussions/102/replies", headers=subject,
+                        json={"sourceMarkdown": "旧记录不应突然限制", "intentId": "legacy-limit-reply"})
+    assert reply.status_code == 200
+    entry = next(item for item in client.get("/api/v1/me/reputation", headers=subject).json()["entries"]
+                 if item["decisionId"] == "legacy-record-only")
+    assert entry["restrictionActive"] is False and entry["restrictionEnforced"] is False
+
+
+def test_legacy_restriction_schema_migration_is_idempotent(tmp_path):
+    from site_app.db import init_db
+
+    path = tmp_path / "legacy-restriction.sqlite"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE decisions (id TEXT PRIMARY KEY, restriction_kind TEXT)")
+        conn.execute("INSERT INTO decisions VALUES ('legacy', 'posting')")
+    init_db(path)
+    init_db(path)
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT restriction_kind, restriction_enabled FROM decisions WHERE id = 'legacy'").fetchone() == ("posting", 0)
+
+
 def test_w16_register_verify_and_unverified_cannot_post(client):
     created = client.post(
         "/api/v1/auth/register",

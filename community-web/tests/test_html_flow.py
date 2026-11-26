@@ -8,6 +8,35 @@ from fastapi.testclient import TestClient
 from site_app.main import create_app
 
 
+def test_staff_can_set_posting_restriction_in_form_and_subject_sees_it(client):
+    def login_as(email):
+        client.post('/logout', follow_redirects=False)
+        assert client.post('/login', data={'email': email, 'password': 'fixture-password'}, follow_redirects=False).status_code == 303
+
+    login_as('lin.an@campus.example')
+    assert client.post('/discussions/102/report', data={'postNumber': '2', 'ruleCode': 'abuse', 'note': '测试',
+                       'intentId': 'html-limit-report'}, follow_redirects=False).status_code == 303
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        report_id = conn.execute("SELECT id FROM reports WHERE intent_id = 'html-limit-report'").fetchone()[0]
+    login_as('s1@campus.example')
+    queue = client.get('/staff/moderation')
+    assert 'name="restrictionKind"' in queue.text and 'name="expiresAt"' in queue.text
+    csrf = re.search(r'name="csrf" value="([^"]+)"', queue.text).group(1)
+    data = {'action': 'uphold', 'pointsDelta': '-1', 'reason': '限制测试', 'expectedVersion': '1',
+            'intentId': 'html-limit-decision', 'csrf': csrf, 'restrictionKind': 'posting', 'expiresAt': '2099-01-01T00:00:00Z'}
+    assert client.post(f'/staff/reports/{report_id}/decision', data=data, follow_redirects=False).status_code == 303
+    login_as('qiao.bei@outside.example')
+    page = client.get('/account/reputation')
+    assert page.status_code == 200 and '发表限制生效中' in page.text and '2099-01-01T00:00:00Z' in page.text
+    denied = client.post('/api/v1/discussions/102/replies', json={'sourceMarkdown': '受限回复', 'intentId': 'html-limit-reply'})
+    assert denied.status_code == 403
+    form_denied = client.post('/discussions/102/reply', data={'postNumber': '3', 'excerpt': '引用',
+        'sourceMarkdown': '保留回复 <内容>', 'intentId': 'html-limit-form-reply'})
+    assert form_denied.status_code == 403
+    assert '保留回复 &lt;内容&gt;' in form_denied.text
+    assert form_denied.headers['cache-control'] == 'private, no-store'
+
+
 def test_staff_moderation_ui_report_and_independent_appeal(client):
     def login_as(email):
         client.post('/logout', follow_redirects=False)
