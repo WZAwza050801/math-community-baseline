@@ -27,6 +27,10 @@ class CommunityApi {
     return _send('GET', path, null, null);
   }
 
+  Future<Map<String, dynamic>> previewContent(String source) {
+    return _send('POST', '/api/v1/content/preview', {'sourceMarkdown': source}, null);
+  }
+
   Future<Map<String, dynamic>> register({
     required String email,
     required String handle,

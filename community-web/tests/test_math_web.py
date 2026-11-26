@@ -80,6 +80,7 @@ def test_preview_matches_published_reply_without_exposing_or_storing_draft(clien
     detail = client.get('/api/v1/discussions/102', params={'postNumber': number}).json()
     published = next(post for post in detail['posts'] if post['postNumber'] == number)
     assert render_blocks(published['blocks']) == preview.json()['html']
+    assert published['blocks'] == preview.json()['blocks']
 
 
 @pytest.mark.parametrize('payload', [{}, {'sourceMarkdown': None}, {'sourceMarkdown': 5}, {'sourceMarkdown': 'x' * 50001}])

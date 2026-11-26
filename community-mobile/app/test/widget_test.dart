@@ -48,6 +48,47 @@ void main() {
     bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
   });
 
+  testWidgets('proof preview uses server blocks and discards stale responses', (tester) async {
+    final pending = <Completer<Map<String, dynamic>>>[];
+    final requests = <Map<String, dynamic>>[];
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) {
+      if (path == '/api/v1/content/preview') {
+        expect(method, 'POST');
+        expect(token, isNull);
+        requests.add(Map.of(json!));
+        final result = Completer<Map<String, dynamic>>();
+        pending.add(result);
+        return result.future;
+      }
+      if (path == '/api/v1/home') return Future.value({'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'});
+      return Future.value({'items': <Object>[]});
+    })..token = 'session-a'..user = {'forumUserId': 17, 'handle': 'lin-an'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('proof-body')));
+    await tester.enterText(find.byKey(const Key('proof-body')), r'草稿 $$x^2$$');
+    final controller = tester.widget<TextField>(find.byKey(const Key('proof-body'))).controller!;
+    await tester.ensureVisible(find.byKey(const Key('preview-proof')));
+    await tester.tap(find.byKey(const Key('preview-proof')));
+    await tester.pump();
+    expect(requests.single['sourceMarkdown'], r'草稿 $$x^2$$');
+    controller.text = '修改后的草稿';
+    pending.first.complete({'blocks': [{'type': 'paragraph', 'inlines': [{'type': 'text', 'text': '过期预览'}]}]});
+    await tester.pumpAndSettle();
+    expect(find.text('过期预览'), findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('preview-proof')));
+    await tester.tap(find.byKey(const Key('preview-proof')));
+    await tester.pump();
+    pending.last.complete({'blocks': [{'type': 'formula', 'text': 'x^2'}]});
+    await tester.pumpAndSettle();
+    expect(find.text('仅供核对，尚未发表。'), findsOneWidget);
+    expect(find.byKey(const Key('formula-block-0')), findsOneWidget);
+    expect(controller.text, '修改后的草稿');
+    expect(requests, hasLength(2));
+  });
+
   test('shared fixture keeps the website ids', () {
     expect(bundle.topTopicIds, [
       102,
@@ -729,7 +770,8 @@ void main() {
           .text,
       '可恢复证明',
     );
-    await tester.ensureVisible(find.byKey(const Key('publish-proof')));
+    await Scrollable.ensureVisible(tester.element(find.byKey(const Key('publish-proof'))), alignment: 0.3);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('publish-proof')));
     await tester.pumpAndSettle();
     expect(requests, hasLength(1));
@@ -838,7 +880,6 @@ void main() {
     expect(api.token, 'session-a');
     expect(find.byKey(const Key('load-my-posts')), findsOneWidget);
     expect(paths, contains('/api/v1/me/posts'));
-    expect(find.text('退回的证明'), findsOneWidget);
     final accountScroll = find.descendant(
       of: find.byType(AccountTab),
       matching: find.byWidgetPredicate(
@@ -851,6 +892,7 @@ void main() {
       300,
       scrollable: accountScroll,
     );
+    expect(find.text('退回的证明'), findsOneWidget);
     expect(find.text('请补充关键假设。'), findsOneWidget);
     await tester.tap(find.byKey(const Key('revise-topic-221')));
     await tester.pumpAndSettle();
@@ -1479,7 +1521,12 @@ void main() {
     await tester.tap(find.byKey(const Key('quote-floor')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('quote-body')), '只属于用户 A 的草稿');
-    await tester.ensureVisible(find.byKey(const Key('submit-quote')));
+    final discussionScroll = find.descendant(
+      of: find.byType(DiscussionPage),
+      matching: find.byWidgetPredicate((widget) =>
+          widget is Scrollable && widget.axisDirection == AxisDirection.down),
+    ).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('submit-quote')), 150, scrollable: discussionScroll);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('submit-quote')));
     await tester.pumpAndSettle();
@@ -1488,9 +1535,10 @@ void main() {
 
     await tester.restartAndRestore();
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('quote-body')), -100, scrollable: discussionScroll);
     expect(tester.widget<TextField>(find.byKey(const Key('quote-body'))).controller!.text, '只属于用户 A 的草稿');
     expect(tester.widget<TextField>(find.byKey(const Key('quote-body'))).enabled, isFalse);
-    await tester.ensureVisible(find.byKey(const Key('submit-quote')));
+    await tester.scrollUntilVisible(find.byKey(const Key('submit-quote')), 150, scrollable: discussionScroll);
     await tester.tap(find.byKey(const Key('submit-quote')));
     await tester.pump();
     expect(statusRequests, 1);

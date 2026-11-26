@@ -772,6 +772,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
               maxLines: 5,
               decoration: const InputDecoration(labelText: '回复内容'),
             ),
+            _ContentPreview(controller: replyBody.value, api: widget.api, name: 'reply'),
             ListTile(
               key: const Key('submit-quote'),
               title: Text(submittingReply ? '提交中…' : replySubmitted.value ? '已提交' : replyPending.value ? '确认 / 重试回复' : '提交回复'),
@@ -876,13 +877,128 @@ Map<String, Object?>? _contentLinkTarget(Object? value) {
   return null;
 }
 
+class _ContentPreview extends StatefulWidget {
+  const _ContentPreview({required this.controller, required this.api, required this.name});
+  final TextEditingController controller;
+  final CommunityApi? api;
+  final String name;
+
+  @override
+  State<_ContentPreview> createState() => _ContentPreviewState();
+}
+
+class _ContentPreviewState extends State<_ContentPreview> {
+  int sequence = 0;
+  bool loading = false;
+  String? source;
+  List<dynamic>? blocks;
+  String? previewToken;
+  String? previewOwner;
+  String? error;
+
+  void clear() {
+    sequence++;
+    if (mounted) {
+      setState(() {
+        loading = false;
+        source = null;
+        blocks = null;
+        error = null;
+      });
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(clear);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ContentPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(clear);
+      widget.controller.addListener(clear);
+      sequence++;
+      loading = false;
+      source = null;
+      blocks = null;
+      error = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    sequence++;
+    widget.controller.removeListener(clear);
+    super.dispose();
+  }
+
+  Future<void> preview() async {
+    final api = widget.api;
+    if (api == null || loading) return;
+    final currentSource = widget.controller.text;
+    final token = api.token;
+    final owner = _accountKey(api.user);
+    final currentSequence = ++sequence;
+    setState(() { loading = true; source = null; blocks = null; error = null; });
+    try {
+      final result = await api.previewContent(currentSource);
+      if (!mounted || currentSequence != sequence || widget.api != api ||
+          api.token != token || _accountKey(api.user) != owner ||
+          widget.controller.text != currentSource) {
+        if (mounted && currentSequence == sequence) clear();
+        return;
+      }
+      final received = result['blocks'];
+      if (received is! List || !_FloorBody(text: currentSource, blocks: received)._hasValidBlocks) {
+        throw const FormatException('Invalid preview');
+      }
+      setState(() {
+        loading = false;
+        source = currentSource;
+        blocks = received;
+        previewToken = token;
+        previewOwner = owner;
+      });
+    } catch (_) {
+      if (!mounted || currentSequence != sequence || widget.api != api ||
+          api.token != token || _accountKey(api.user) != owner ||
+          widget.controller.text != currentSource) {
+        if (mounted && currentSequence == sequence) clear();
+        return;
+      }
+      setState(() { loading = false; error = '预览暂不可用，正文已保留。'; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = previewToken == widget.api?.token && previewOwner == _accountKey(widget.api?.user);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      TextButton(
+        key: Key('preview-${widget.name}'),
+        onPressed: widget.api == null || loading ? null : preview,
+        child: Text(loading ? '预览中…' : '预览正文'),
+      ),
+      if (error != null) Text(error!),
+      if (current && blocks != null && source != null) ...[
+        const Text('仅供核对，尚未发表。'),
+        _FloorBody(text: source!, blocks: blocks, allowLinks: false),
+      ],
+    ]);
+  }
+}
+
 class _FloorBody extends StatelessWidget {
-  const _FloorBody({required this.text, this.blocks, this.topicId, this.postNumber});
+  const _FloorBody({required this.text, this.blocks, this.topicId, this.postNumber, this.allowLinks = true});
 
   final String text;
   final List<dynamic>? blocks;
   final int? topicId;
   final int? postNumber;
+  final bool allowLinks;
 
   bool get _hasValidBlocks {
     final value = blocks;
@@ -930,7 +1046,7 @@ class _FloorBody extends StatelessWidget {
           } else {
             final href = item['type'] == 'link' ? item['href'] : null;
             final destination = _contentLinkTarget(href);
-            if (destination != null) {
+            if (allowLinks && destination != null) {
               final copy = destination['type'] == 'copy';
               links.add(ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: constraints.maxWidth),
@@ -2453,6 +2569,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             decoration: const InputDecoration(labelText: '证明正文'),
             onChanged: (_) => proofDraftChanged(),
           ),
+          _ContentPreview(controller: body.value, api: widget.api, name: 'proof'),
           ListTile(
             key: const Key('publish-proof'),
             title: Text(
@@ -2552,6 +2669,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
                 !revisionWasSubmitted.value,
             decoration: const InputDecoration(labelText: '退回稿修订正文'),
           ),
+          _ContentPreview(controller: revisionBody.value, api: widget.api, name: 'revision'),
           ListTile(
             key: const Key('submit-revision'),
             title: Text(

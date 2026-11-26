@@ -88,7 +88,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             source.encode("utf-8")
         except UnicodeEncodeError:
             return JSONResponse({"message": "正文包含无效字符，无法预览。"}, status_code=422, headers=headers)
-        return JSONResponse({"html": render_blocks(parse_blocks(source))}, headers=headers)
+        blocks = parse_blocks(source)
+        return JSONResponse({"html": render_blocks(blocks), "blocks": blocks}, headers=headers)
 
     @app.get("/api/v1/home")
     def api_home(request: Request):

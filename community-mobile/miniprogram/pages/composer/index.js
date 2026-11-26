@@ -1,5 +1,6 @@
 const { proofBody, questionBody, rememberDraft, readDraft } = require("../../utils/client");
-const { loadSession, saveSession, request } = require("../../utils/net");
+const { loadSession, saveSession, request, origin } = require("../../utils/net");
+const { previewBlocks } = require("../../utils/read_model");
 
 function newIntent(prefix) {
   return `${prefix}-${Date.now().toString(36)}`;
@@ -20,7 +21,10 @@ Page({
     message: "",
     ok: false,
     submitting: false,
-    submissionPending: false
+    submissionPending: false,
+    previewBlocks: null,
+    previewStatus: "",
+    previewLoading: false
   },
   onLoad(query) {
     const mode = query.mode === "question" || query.mode === "revise" ? query.mode : "proof";
@@ -28,6 +32,8 @@ Page({
     const draft = readDraft(session, mode) || {};
     this.draftOwner = session.user ? session.user.forumUserId : null;
     this.composerEpoch = 0;
+    this.previewSequence = 0;
+    this.previewVisible = true;
     this.intentId = draft.intentId || newIntent(mode);
     this.submissionPending = Boolean(draft.submissionPending);
     this.setData({
@@ -55,12 +61,47 @@ Page({
     });
   },
   onShow() {
+    this.previewVisible = true;
     this.syncOwner();
+  },
+  onHide() {
+    this.previewVisible = false;
+    this.clearPreview();
+  },
+  onUnload() {
+    this.previewVisible = false;
+    this.clearPreview();
+  },
+  clearPreview() {
+    this.previewSequence = (this.previewSequence || 0) + 1;
+    this.setData({ previewBlocks: null, previewStatus: "", previewLoading: false });
+  },
+  async preview() {
+    if (!this.syncOwner() || this.data.previewLoading) return;
+    const source = this.data.sourceMarkdown;
+    const session = loadSession();
+    const server = origin();
+    const epoch = this.composerEpoch;
+    const sequence = ++this.previewSequence;
+    this.setData({ previewBlocks: null, previewStatus: "", previewLoading: true });
+    const result = await request("/api/v1/content/preview", { method: "POST", json: { sourceMarkdown: source } });
+    const current = loadSession();
+    if (!this.previewVisible || this.previewSequence !== sequence || this.composerEpoch !== epoch ||
+        this.data.sourceMarkdown !== source || origin() !== server || current.token !== session.token ||
+        current.generation !== session.generation ||
+        (current.user && current.user.forumUserId) !== (session.user && session.user.forumUserId)) return;
+    const blocks = result.ok ? previewBlocks(source, result.body.blocks) : null;
+    this.setData({
+      previewLoading: false,
+      previewBlocks: blocks,
+      previewStatus: blocks ? "仅供核对，尚未发表。" : "预览暂不可用，正文已保留。"
+    });
   },
   syncOwner() {
     const session = loadSession();
     const owner = session.user ? session.user.forumUserId : null;
     if (owner === this.draftOwner) return true;
+    this.clearPreview();
     this.composerEpoch = (this.composerEpoch || 0) + 1;
     this.draftOwner = owner;
     this.intentId = newIntent(this.data.mode);
@@ -76,6 +117,7 @@ Page({
     if (!this.syncOwner()) return;
     const field = event.currentTarget.dataset.field;
     const value = event.detail.value;
+    if (field === "sourceMarkdown") this.clearPreview();
     this.setData({ [field]: value });
     const session = rememberDraft(loadSession(), this.data.mode, {
       intentId: this.intentId,

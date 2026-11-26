@@ -222,4 +222,8 @@ function newsDetailView(item, message) {
   };
 }
 
-module.exports = { homeView, discussionView, problemView, searchView, newsDetailView, sourceView };
+function previewBlocks(source, blocks) {
+  return structuredBlocks(source, blocks, { remaining: 300000 });
+}
+
+module.exports = { homeView, discussionView, problemView, searchView, newsDetailView, sourceView, previewBlocks };

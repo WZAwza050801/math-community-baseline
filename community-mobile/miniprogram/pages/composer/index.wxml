@@ -15,6 +15,15 @@
     <view class="meta">正文</view>
     <textarea value="{{sourceMarkdown}}" data-field="sourceMarkdown" bindinput="edit" disabled="{{submitting || submissionPending}}" />
   </view>
-  <view class="formula">{{sourceMarkdown}}</view>
+  <button size="mini" bindtap="preview" disabled="{{previewLoading}}">{{previewLoading ? '预览中…' : '预览正文'}}</button>
+  <view wx:if="{{previewStatus}}" class="meta">{{previewStatus}}</view>
+  <block wx:for="{{previewBlocks}}" wx:for-item="content" wx:key="index">
+    <view wx:if="{{content.type === 'formula'}}" class="formula">
+      <scroll-view wx:if="{{content.nodes}}" class="formula-scroll" scroll-x="{{true}}"><rich-text nodes="{{content.nodes}}" /></scroll-view>
+      <text wx:else selectable="{{true}}">{{content.text}}</text>
+    </view>
+    <view wx:elif="{{content.type === 'code'}}" class="code-block">{{content.text}}</view>
+    <view wx:else class="post-text"><rich-text wx:if="{{content.nodes}}" nodes="{{content.nodes}}" /><text wx:else selectable="{{true}}">{{content.text}}</text></view>
+  </block>
   <view class="row" bindtap="submit">{{submitting ? '提交中' : submissionPending ? '查询 / 重试上次提交' : '提交'}}</view>
 </view>
