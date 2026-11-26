@@ -215,7 +215,7 @@ def problem_list(conn: sqlite3.Connection, origin: str, *, cursor: str | None, l
     keys = [f"problem:{row['problem_uid']}" for row in rows]
     chosen, next_cursor = _page(conn, "problems", keys, cursor, limit)
     by_id = {row["problem_uid"]: row for row in rows}
-    items = [_problem_summary(by_id[key.split(":", 1)[1]], origin) for key in chosen]
+    items = [_problem_summary(conn, by_id[key.split(":", 1)[1]], origin) for key in chosen]
     return {"items": items, "nextCursor": next_cursor}
 
 
@@ -655,11 +655,13 @@ def _quote_ref(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) -> dict 
     }
 
 
-def _problem_summary(row: sqlite3.Row, origin: str) -> dict:
+def _problem_summary(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) -> dict:
+    status = derived_overall(conn, row["problem_uid"])
     return {
         "problemUid": row["problem_uid"],
         "title": row["title"],
-        "overallStatus": row["overall_status"],
+        "overallStatus": status,
+        "overallStatusLabel": OVERALL_LABELS[status],
         "publicUrl": f"{origin}/problems/{row['problem_uid']}",
     }
 

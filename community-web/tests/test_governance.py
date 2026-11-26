@@ -18,6 +18,60 @@ def login(client, email, password=PASSWORD):
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 
+def test_overall_evidence_scope_permissions_and_list_status(client):
+    verifier = login(client, "r@campus.example")
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute("UPDATE users SET roles = ? WHERE handle = ?", ('["archive_editor"]', 'lin-an'))
+    editor = login(client, "lin.an@campus.example")
+    base = {"occurredOn": "2026-11-24", "datePrecision": "day", "scope": "overall",
+            "statementRef": "Q-A 原题", "sourceTitle": "合成来源", "sourceHref": "/sources/source-01"}
+    def record(headers, **fields):
+        return client.post('/api/v1/staff/problems/Q-A/events', headers=headers, json={**base, **fields})
+    def statuses():
+        detail = client.get('/api/v1/problems/Q-A').json()
+        listing = client.get('/api/v1/problems').json()['items']
+        card = next(item for item in listing if item['problemUid'] == 'Q-A')
+        return detail, card
+
+    claim = record(editor, eventType='author_claim', intentId='scope-author-claim')
+    assert claim.status_code == 200, claim.text
+    claim_event = next(event for event in statuses()[0]['events'] if event['id'] == claim.json()['eventId'])
+    assert claim_event['verificationStatus'] == 'submitted'
+    assert statuses()[0]['overallStatus'] == 'pending_verification'
+    for index, fields in enumerate((
+        {'occurredOn': '2026-13', 'datePrecision': 'month'},
+        {'occurredOn': '2026-02-30', 'datePrecision': 'day'},
+        {'occurredOn': '2026-01-01', 'datePrecision': 'year'},
+        {'scope': 'unspecified'},
+        {'statementRef': ''},
+    )):
+        rejected = record(editor, eventType='author_claim', intentId=f'scope-invalid-{index:02d}', **fields)
+        assert rejected.status_code == 422
+    for kind in ('author_claim', 'formal_verification'):
+        rejected = record(verifier, eventType=kind, affectsOverall=True, intentId=f'scope-not-overall-{kind}')
+        assert rejected.status_code == 422
+    missing_target = record(editor, eventType='retraction', intentId='scope-retract-missing')
+    assert missing_target.status_code == 422
+
+    overall = record(verifier, eventType='overall_verification', affectsOverall=True, intentId='scope-verify-overall')
+    assert overall.status_code == 200, overall.text
+    detail, card = statuses()
+    assert detail['overallStatus'] == card['overallStatus'] == 'verified'
+    assert detail['overallStatusLabel'] == card['overallStatusLabel']
+    original_id = overall.json()['eventId']
+    for kind in ('retraction', 'formal_verification', 'author_claim'):
+        forbidden = record(editor, eventType=kind, supersedesId=original_id, intentId=f'scope-unauthorized-{kind}')
+        assert forbidden.status_code == 403
+    assert statuses()[0]['overallStatus'] == statuses()[1]['overallStatus'] == 'verified'
+    withdrawal = record(verifier, eventType='retraction', affectsOverall=True,
+                        supersedesId=original_id, intentId='scope-valid-withdrawal')
+    assert withdrawal.status_code == 200, withdrawal.text
+    detail, card = statuses()
+    assert detail['overallStatus'] == card['overallStatus'] == 'pending_verification'
+    assert any(event['id'] == original_id for event in detail['events'])
+    assert any(event['supersedesId'] == original_id for event in detail['events'])
+
+
 def test_posting_restrictions_remain_independent_after_appeals(client):
     subject = login(client, "qiao.bei@outside.example")
     reporter = login(client, "lin.an@campus.example")

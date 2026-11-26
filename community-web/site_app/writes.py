@@ -481,12 +481,14 @@ def install(app: FastAPI) -> None:
                     item = problem_detail(conn, "", uid)
                 except ApiError:
                     item = None
-            return _html(
+            response = _html(
                 request,
                 "staff_problem.html",
-                {"item": item, "intent": _new_intent(), "message": exc.message},
+                {"item": item, "intent": payload.get("intentId") or _new_intent(), "message": exc.message, "draft": payload},
                 status=exc.status,
             )
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
         return _html(request, "staff_problem.html", {"item": item, "intent": _new_intent(), "message": "已记入时间线。"})
 
     @app.get("/login")
@@ -1782,22 +1784,46 @@ def _add_event(conn, user, uid: str, payload: dict) -> dict:
     precision = str(payload.get("datePrecision", ""))
     occurred = str(payload.get("occurredOn", ""))
     scope = str(payload.get("scope", ""))
+    statement_ref = str(payload.get("statementRef", "")).strip()
     source_title = str(payload.get("sourceTitle", "")).strip()
-    affects = 1 if payload.get("affectsOverall") else 0
+    affects_input = payload.get("affectsOverall")
+    if affects_input not in (None, False, True, 0, 1, "", "0", "1"):
+        raise ApiError(422, "invalid_field", "总体结论选项无效。")
+    affects = 1 if affects_input in (True, 1, "1") else 0
     if event_type not in {"author_claim", "formal_verification", "overall_verification", "retraction"}:
         raise ApiError(422, "invalid_field", "事件类型无效。", {"eventType": "不支持这个类型。"})
     if precision not in {"year", "month", "day"} or not source_title or not occurred:
         raise ApiError(422, "invalid_field", "日期、精度和来源都要填写。", {"sourceTitle": "请填写来源。"})
+    formats = {"year": (r"\d{4}", "%Y"), "month": (r"\d{4}-\d{2}", "%Y-%m"), "day": (r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d")}
+    pattern, date_format = formats[precision]
+    try:
+        if not re.fullmatch(pattern, occurred):
+            raise ValueError
+        datetime.strptime(occurred, date_format)
+    except ValueError:
+        raise ApiError(422, "invalid_field", "日期必须有效并与所选精度一致。", {"occurredOn": "请核对日期和精度。"})
+    if scope not in {"overall", "special_case"} or not statement_ref:
+        raise ApiError(422, "invalid_field", "请填写适用命题并选择有效范围。")
+    if affects and event_type not in {"overall_verification", "retraction"}:
+        raise ApiError(422, "invalid_field", "作者声明或形式化记录不能自动成为总体核验决定。")
     if affects or event_type == "overall_verification":
         if "overall_verifier" not in roles or scope != "overall":
             raise ApiError(403, "forbidden", "总体结论需要单独的核验权限，并且范围必须是原题。")
         affects = 1
-        event_type = "overall_verification" if event_type != "retraction" else event_type
     supersedes = payload.get("supersedesId")
+    if event_type == "retraction" and not supersedes:
+        raise ApiError(422, "invalid_field", "撤回必须指向已有事件。", {"supersedesId": "请选择要撤回的事件。"})
     if supersedes:
-        previous = conn.execute("SELECT problem_uid FROM events WHERE id = ?", (supersedes,)).fetchone()
-        if previous is None or previous["problem_uid"] != uid:
+        previous = conn.execute("SELECT problem_uid, event_type, affects_overall, is_public FROM events WHERE id = ?", (supersedes,)).fetchone()
+        if previous is None or previous["problem_uid"] != uid or not previous["is_public"]:
             raise ApiError(422, "invalid_field", "更正必须指向同一问题的已有事件。", {"supersedesId": "不能跨题引用。"})
+        if previous["affects_overall"] or previous["event_type"] == "overall_verification":
+            if "overall_verifier" not in roles or scope != "overall":
+                raise ApiError(403, "forbidden", "更正总体核验需要单独的核验权限，并且范围必须是原题。")
+            if event_type not in {"overall_verification", "retraction"}:
+                raise ApiError(422, "invalid_field", "总体核验只能由总体核验或撤回事件更正。")
+            affects = 1
+    verification = "submitted" if event_type == "author_claim" else "accepted"
     event_id = _next_event_id(conn)
     conn.execute(
         """
@@ -1805,7 +1831,7 @@ def _add_event(conn, user, uid: str, payload: dict) -> dict:
           id, problem_uid, event_type, occurred_on, date_precision, scope, statement_ref,
           source_title, source_href, verification_status, supersedes_id, contributor_handle,
           affects_overall, is_public
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?, ?, 1)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         """,
         (
             event_id,
@@ -1814,9 +1840,10 @@ def _add_event(conn, user, uid: str, payload: dict) -> dict:
             occurred,
             precision,
             scope,
-            str(payload.get("statementRef") or uid),
+            statement_ref,
             source_title,
             payload.get("sourceHref"),
+            verification,
             supersedes,
             user["handle"],
             affects,

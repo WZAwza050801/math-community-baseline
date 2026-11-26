@@ -486,6 +486,18 @@ def test_archive_editor_keeps_parent_pending_until_overall_evidence(client):
     assert "当前状态待核验" in client.get("/problems/Q-A").text
 
 
+def test_archive_event_validation_preserves_editors_input(client):
+    client.post('/login', data={'email': 'r@campus.example', 'password': 'fixture-password'}, follow_redirects=False)
+    response = client.post('/staff/problems/Q-A/events', data={
+        'eventType': 'author_claim', 'occurredOn': '2026-02-30', 'datePrecision': 'day',
+        'scope': 'overall', 'statementRef': '命题 <原稿>', 'sourceTitle': '来源 <草稿>',
+        'sourceHref': '/sources/source-01', 'intentId': 'event-invalid-preserved'})
+    assert response.status_code == 422
+    assert '2026-02-30' in response.text and '命题 &lt;原稿&gt;' in response.text
+    assert '来源 &lt;草稿&gt;' in response.text and 'event-invalid-preserved' in response.text
+    assert response.headers['cache-control'] == 'private, no-store'
+
+
 def test_member_news_submission_stays_in_editor_queue(client):
     client.post(
         "/login",

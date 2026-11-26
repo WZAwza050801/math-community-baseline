@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}档案编辑 {{ item.problemUid }} · 数学社区{% endblock %}
 {% block body %}
+{% set draft = draft | default({}) %}
 <article class="reading">
   <p class="crumb"><a href="/staff/problems">档案编辑</a> / {{ item.problemUid }}</p>
   <h1>{{ item.title }}</h1>
@@ -19,31 +20,31 @@
     <input type="hidden" name="intentId" value="{{ intent }}">
     <label>类型
       <select name="eventType">
-        <option value="author_claim">作者声明</option>
-        <option value="formal_verification">形式化核验</option>
-        <option value="overall_verification">总体核验</option>
-        <option value="retraction">撤回</option>
+        <option value="author_claim" {% if draft.eventType == 'author_claim' %}selected{% endif %}>作者声明</option>
+        <option value="formal_verification" {% if draft.eventType == 'formal_verification' %}selected{% endif %}>形式化核验</option>
+        <option value="overall_verification" {% if draft.eventType == 'overall_verification' %}selected{% endif %}>总体核验</option>
+        <option value="retraction" {% if draft.eventType == 'retraction' %}selected{% endif %}>撤回</option>
       </select>
     </label>
-    <label>日期 <input name="occurredOn" required placeholder="2024 或 2026-11-24"></label>
+    <label>日期 <input name="occurredOn" required placeholder="2024 或 2026-11-24" value="{{ draft.occurredOn | default('') }}"></label>
     <label>精度
       <select name="datePrecision">
-        <option value="year">只记年份</option>
-        <option value="month">只记月份</option>
-        <option value="day">精确到日</option>
+        <option value="year" {% if draft.datePrecision == 'year' %}selected{% endif %}>只记年份</option>
+        <option value="month" {% if draft.datePrecision == 'month' %}selected{% endif %}>只记月份</option>
+        <option value="day" {% if draft.datePrecision == 'day' %}selected{% endif %}>精确到日</option>
       </select>
     </label>
     <label>范围
       <select name="scope">
-        <option value="special_case">特例</option>
-        <option value="overall">原题总体</option>
+        <option value="special_case" {% if draft.scope == 'special_case' %}selected{% endif %}>特例</option>
+        <option value="overall" {% if draft.scope == 'overall' %}selected{% endif %}>原题总体</option>
       </select>
     </label>
-    <label>适用命题 <input name="statementRef" required></label>
-    <label>来源标题 <input name="sourceTitle" required></label>
-    <label>来源地址 <input name="sourceHref" placeholder="/sources/source-01"></label>
-    <label><input type="checkbox" name="affectsOverall" value="1"> 计入总体结论</label>
-    <label>更正所指向的事件 <input name="supersedesId" placeholder="E1"></label>
+    <label>适用命题 <input name="statementRef" required value="{{ draft.statementRef | default('') }}"></label>
+    <label>来源标题 <input name="sourceTitle" required value="{{ draft.sourceTitle | default('') }}"></label>
+    <label>来源地址 <input name="sourceHref" placeholder="/sources/source-01" value="{{ draft.sourceHref | default('') }}"></label>
+    <label><input type="checkbox" name="affectsOverall" value="1" {% if draft.affectsOverall == '1' %}checked{% endif %}> 计入总体结论</label>
+    <label>更正所指向的事件 <input name="supersedesId" placeholder="E1" value="{{ draft.supersedesId | default('') }}"></label>
     <button type="submit">记入时间线</button>
   </form>
   <p><a href="/problems/{{ item.problemUid }}">查看公开档案</a></p>

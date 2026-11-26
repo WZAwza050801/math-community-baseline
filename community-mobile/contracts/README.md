@@ -32,6 +32,8 @@ kind = topic | reply | revision | report
 
 `GET /api/v1/problems/{uid}` 的 `events` 保留原有 `type`、`scope`、`verificationStatus`、`datePrecision`、`statementRef`、`sourceTitle`、`sourceHref` 和 `supersedesId`。响应另外提供展示用的 `typeLabel`、`scopeLabel`、`verificationStatusLabel`、`datePrecisionLabel`、`safeSourceHref` 和 `supersededByIds`；旧客户端可以忽略新增字段。`supersededByIds` 只由同一公开时间线中可见的后续事件计算。`accepted` 显示为“已接纳”，表示事件记录的状态，并不独立证明原题成立；总体状态继续以服务端的 `overallStatus` 为准。
 
+`GET /api/v1/problems` 中每项的 `overallStatus` 与 `overallStatusLabel` 和同一问题详情采用相同的公开证据计算；当核验或撤回后下一次读取列表，不使用导入时残留的旧状态。仅作者声明默认标记 `submitted`，不会自动成为总体核验；特例也不能自动改变原题。发表证据时日期必须符合所选精度并是有效日期，明确适用命题和范围；撤回需指向同一问题的公开事件，变更总体核验须具备单独权限。旧客户端可以忽略新增的列表标签。
+
 来源 `href` 原样保留以便核对；只有 `safeSourceHref` / 来源项 `safeHref` 可用于网页链接，未知或不安全地址仅作为文本展示。移动端只把受支持的站内来源和楼层地址转换为站内跳转，其他地址以可复制的文本展示。旧响应缺少展示字段时，移动端按照原字段展示，未知值保留为“未识别”，不得猜测已核验。
 
 `GET /api/v1/sources/{id}` 也提供原始 `href` 和经过安全检查的 `safeHref`。来源表没有单独说明字段时，`note` 为“来源说明未提供。”，不推断资料是否为合成来源；演示夹具整体仍是合成数据。站内自引用地址保留为文本，不作为打开原文的链接。
