@@ -35,7 +35,7 @@
       <view wx:elif="{{!notifications.length}}" class="empty">还没有通知。</view>
       <view wx:if="{{notificationsState === 'ready'}}" class="row" wx:for="{{notifications}}" wx:key="id" data-id="{{item.id}}" data-topic="{{item.topicId}}" data-post="{{item.postNumber}}" bindtap="openNotice">
         <view>{{item.body}}</view>
-        <view class="meta">{{item.read ? '已读' : '未读'}}<text wx:if="{{item.topicId}}"> · {{item.topicId}}/{{item.postNumber}}</text></view>
+        <view class="meta">{{openingNotice === item.id ? '正在打开…' : item.read ? '已读' : '未读'}}<text wx:if="{{item.topicId}}"> · {{item.topicId}}/{{item.postNumber}}</text></view>
       </view>
     </view>
     <view class="panel">

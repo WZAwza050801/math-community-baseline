@@ -35,7 +35,7 @@ function emptyPrivate() {
     bio: "", researchAreas: "", campusBadgeVisible: false, campusEligible: false,
     decisionId: "", reason: "", blockHandle: "", closureEmail: "",
     closurePassword: "", confirmation: "", publicView: "", message: "", hasSuspendedDrafts: false, hasLegacyDrafts: false,
-    postsState: "loading", reputationState: "loading", notificationsState: "loading", profileState: "loading"
+    postsState: "loading", reputationState: "loading", notificationsState: "loading", profileState: "loading", openingNotice: ""
   };
 }
 
@@ -68,10 +68,23 @@ Page({
     postsState: "loading",
     reputationState: "loading",
     notificationsState: "loading",
-    profileState: "loading"
+    profileState: "loading",
+    openingNotice: ""
   },
   onShow() {
+    this.noticeVisible = true;
     this.refresh();
+  },
+  onHide() {
+    this.noticeVisible = false;
+    this.noticeEpoch = (this.noticeEpoch || 0) + 1;
+    this.noticeInFlight = null;
+    this.setData({ openingNotice: "" });
+  },
+  onUnload() {
+    this.noticeVisible = false;
+    this.noticeEpoch = (this.noticeEpoch || 0) + 1;
+    this.noticeInFlight = null;
   },
   async refresh() {
     const session = loadSession();
@@ -92,17 +105,11 @@ Page({
       emailVerified: Boolean(session.user.emailVerified), postsState: "loading", reputationState: "loading",
       notificationsState: "loading", profileState: "loading" });
     const current = () => this.refreshEpoch === epoch && sameSession(session, loadSession()) && origin() === server;
+    const noticeRevision = this.noticeReadRevision || 0;
     const accept = (result) => {
       if (!current()) return false;
       if (result.status !== 401) return true;
-      const expired = expireSession(loadSession(), server);
-      saveSession(expired);
-      this.refreshEpoch++;
-      this.displayOwner = null;
-      this.setData({ ...emptyPrivate(), hasSuspendedDrafts: Boolean(expired.suspendedDrafts && expired.suspendedDrafts.length),
-        message: expired.suspendedDrafts && expired.suspendedDrafts.length
-          ? "登录已失效，请重新登录。原账号草稿暂时保留在本机。"
-          : "登录已失效，请重新登录。" });
+      this.expirePrivateSession({ session, server });
       return false;
     };
     this.setData({
@@ -143,6 +150,7 @@ Page({
       }),
       request("/api/v1/me/notifications").then((notifications) => {
         if (!accept(notifications)) return;
+        if (noticeRevision !== (this.noticeReadRevision || 0)) return;
         this.setData({ notifications: notifications.ok ? notifications.body.items || [] : [],
           notificationsState: notifications.ok ? "ready" : "error" });
       }),
@@ -183,6 +191,25 @@ Page({
   privateCurrent(context) {
     return origin() === context.server && sameSession(context.session, loadSession()) &&
       this.displayOwner === ownerKey(context.server, context.session);
+  },
+  expirePrivateSession(context) {
+    if (!this.privateCurrent(context)) return;
+    let expired;
+    try {
+      expired = expireSession(loadSession(), context.server);
+      saveSession(expired);
+    } catch (_) {
+      this.refreshEpoch = (this.refreshEpoch || 0) + 1;
+      this.displayOwner = null;
+      this.setData({ ...emptyPrivate(), message: "登录已失效，但本机草稿状态未能保存，请检查存储。" });
+      return;
+    }
+    this.refreshEpoch = (this.refreshEpoch || 0) + 1;
+    this.displayOwner = null;
+    this.setData({ ...emptyPrivate(), hasSuspendedDrafts: Boolean(expired.suspendedDrafts && expired.suspendedDrafts.length),
+      message: expired.suspendedDrafts && expired.suspendedDrafts.length
+        ? "登录已失效，请重新登录。原账号草稿暂时保留在本机。"
+        : "登录已失效，请重新登录。" });
   },
   restoreLegacyDrafts() {
     const session = loadSession();
@@ -460,16 +487,51 @@ Page({
   async openNotice(event) {
     const context = this.privateContext();
     if (!context) return;
+    if (this.noticeVisible === false || this.data.notificationsState !== "ready") return;
     const id = event.currentTarget.dataset.id;
-    const topicId = event.currentTarget.dataset.topic;
-    const postNumber = event.currentTarget.dataset.post;
-    await request(`/api/v1/me/notifications/${id}/read`, { method: "POST" });
-    if (!this.privateCurrent(context)) return;
-    if (topicId && postNumber) {
-      wx.navigateTo({ url: `/pages/discussion/detail?topicId=${topicId}&postNumber=${postNumber}` });
-      return;
+    const notice = (this.data.notifications || []).find((item) => item && item.id === id);
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(id) || !notice) return;
+    if (this.noticeInFlight && this.privateCurrent(this.noticeInFlight.context)) return;
+    const operation = { context, epoch: this.noticeEpoch || 0, sequence: this.noticeSequence = (this.noticeSequence || 0) + 1 };
+    this.noticeInFlight = operation;
+    const current = () => this.noticeVisible !== false && (this.noticeEpoch || 0) === operation.epoch &&
+      this.noticeInFlight === operation && this.privateCurrent(context);
+    this.setData({ openingNotice: id, message: "" });
+    try {
+      const result = await request(`/api/v1/me/notifications/${encodeURIComponent(id)}/read`, { method: "POST" });
+      if (!current()) return;
+      if (result.status === 401) {
+        this.expirePrivateSession(context);
+        return;
+      }
+      if (!result.ok || !result.body || result.body.id !== id || result.body.read !== true) {
+        this.setData({ message: "通知已读状态尚未确认，请检查网络后重试。" });
+        return;
+      }
+      this.noticeReadRevision = (this.noticeReadRevision || 0) + 1;
+      this.setData({ notificationsState: "ready", notifications: (this.data.notifications || []).map((item) =>
+        item && item.id === id ? { ...item, read: true } : item) });
+      if (notice.topicId == null && notice.postNumber == null) {
+        this.setData({ message: "通知已读。" });
+        return;
+      }
+      const topicId = Number(notice.topicId);
+      const postNumber = Number(notice.postNumber);
+      if (!Number.isSafeInteger(topicId) || topicId <= 0 || !Number.isSafeInteger(postNumber) || postNumber <= 0) {
+        this.setData({ message: "通知已读，但目标楼层无法识别。" });
+        return;
+      }
+      wx.navigateTo({ url: `/pages/discussion/detail?topicId=${topicId}&postNumber=${postNumber}`,
+        fail: () => { if (this.noticeVisible !== false && (this.noticeEpoch || 0) === operation.epoch &&
+          this.noticeSequence === operation.sequence && this.privateCurrent(context)) {
+          this.setData({ message: "通知已读，但暂时无法打开讨论，请重试。" });
+        } } });
+    } finally {
+      if (this.noticeInFlight === operation) {
+        this.noticeInFlight = null;
+        if (this.noticeVisible !== false && this.privateCurrent(context)) this.setData({ openingNotice: "" });
+      }
     }
-    this.refresh();
   },
   openReply(event) {
     if (!this.privateContext()) return;

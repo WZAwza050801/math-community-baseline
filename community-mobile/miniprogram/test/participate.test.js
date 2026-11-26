@@ -642,8 +642,69 @@ test("same account, problem and floor across the shared client", async () => {
   assert.equal(Boolean(notice), true);
   assert.equal(notice.read, false);
   assert.equal(notice.postNumber, asked.body.postNumber);
+  let noticePage;
+  let noticeSession = authorWeb;
+  let loseReadResponse = true;
+  const noticeNavigation = [];
+  global.Page = (value) => { noticePage = value; };
+  global.getApp = () => ({ globalData: { apiBase: origin } });
+  global.wx = {
+    getStorageSync: () => JSON.stringify(noticeSession),
+    setStorageSync: (_, value) => { noticeSession = JSON.parse(value); },
+    navigateTo: ({ url }) => noticeNavigation.push(url),
+    request(options) {
+      fetch(options.url, { method: options.method, headers: options.header }).then(async (response) => {
+        const data = await response.json();
+        if (loseReadResponse && options.url.endsWith(`/notifications/${notice.id}/read`)) {
+          loseReadResponse = false;
+          options.fail({ errMsg: "simulated lost response" });
+        } else options.success({ statusCode: response.status, data });
+      }).catch(() => options.fail({ errMsg: "network unavailable" }));
+    }
+  };
+  const noticePagePath = require.resolve("../pages/me/index");
+  delete require.cache[noticePagePath];
+  require(noticePagePath);
+  const accountPage = Object.assign({}, noticePage, {
+    data: { ...noticePage.data, signedIn: true, notificationsState: "ready", notifications: [notice] },
+    displayOwner: `${origin}\u0000${authorWeb.user.forumUserId}`,
+    setData(next) { Object.assign(this.data, next); }
+  });
+  const noticeEvent = { currentTarget: { dataset: { id: notice.id, topic: 999, post: 999 } } };
+  await accountPage.openNotice(noticeEvent);
+  assert.deepEqual(noticeNavigation, []);
+  assert.match(accountPage.data.message, /未确认|无法确认/);
+  assert.equal((await as(authorWeb, "/api/v1/me/notifications")).body.items.find((item) => item.id === notice.id).read, true);
+  await accountPage.openNotice(noticeEvent);
+  assert.deepEqual(noticeNavigation, [`/pages/discussion/detail?topicId=102&postNumber=${notice.postNumber}`]);
   const marked = await as(authorWeb, `/api/v1/me/notifications/${notice.id}/read`, { method: "POST" });
   assert.equal(marked.body.read, true);
+  const setTestFloorState = (state) => execFileSync("uv", ["run", "--locked", "python", "-c",
+    "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('UPDATE posts SET state=? WHERE topic_id=? AND post_number=?', (sys.argv[2], 102, int(sys.argv[3]))); c.commit(); c.close()",
+    dbPath, state, String(notice.postNumber)], { cwd: webRoot, stdio: "pipe" });
+  try {
+    // Only this isolated database is changed to model a previously shared floor being withdrawn.
+    setTestFloorState("withdrawn");
+    const withdrawn = await callApi(fetch, origin, { path: `/api/v1/discussions/102?postNumber=${notice.postNumber}` });
+    assert.equal(withdrawn.body.targetState, "withdrawn");
+    assert.equal(withdrawn.body.posts.some((post) => post.postNumber === notice.postNumber), false);
+    assert.equal((await as(authorWeb, "/api/v1/me/notifications")).body.items.find((item) => item.id === notice.id).read, true);
+    let discussionDefinition;
+    global.Page = (value) => { discussionDefinition = value; };
+    global.getCurrentPages = () => [{}, {}];
+    const discussionPath = require.resolve("../pages/discussion/detail");
+    delete require.cache[discussionPath];
+    require(discussionPath);
+    const discussionPage = Object.assign({}, discussionDefinition, {
+      data: { ...discussionDefinition.data },
+      setData(next, done) { Object.assign(this.data, next); if (done) done(); }
+    });
+    await discussionPage.onLoad({ topicId: "102", postNumber: String(notice.postNumber) });
+    assert.equal(discussionPage.data.targetState, "withdrawn");
+    assert.equal(discussionPage.data.posts.some((post) => post.postNumber === notice.postNumber), false);
+  } finally {
+    setTestFloorState("published");
+  }
   const profile = await as(authorApp, "/api/v1/me", {
     method: "PUT",
     json: {
