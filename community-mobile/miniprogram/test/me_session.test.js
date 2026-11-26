@@ -93,6 +93,50 @@ test("an invalid logout response is not reported as success", async () => {
   assert.match(mounted.page.data.message, /未确认.*重试/);
 });
 
+test("confirmed logout protects pending drafts without retaining the token", async () => {
+  const m = mount(() => ({ ok: true, accountClosed: false }));
+  m.stored.drafts = { news: { body: "待确认投稿", intentId: "news-pending-a", submissionPending: true }, proof: {} };
+  await m.page.logout();
+  assert.equal(m.stored.token, null);
+  assert.deepEqual(m.stored.drafts, {});
+  assert.equal(m.stored.suspendedDrafts[0].drafts.news.body, "待确认投稿");
+  assert.equal(m.stored.suspendedDrafts[0].drafts.proof, undefined);
+  assert.equal(m.page.data.hasSuspendedDrafts, true);
+  assert.match(m.page.data.message, /草稿.*本机/);
+});
+
+test("a storage failure after remote logout preserves the pending local record", async () => {
+  const m = mount(() => ({ ok: true, accountClosed: false }));
+  m.stored.drafts = { news: { body: "待确认投稿", intentId: "news-pending-a", submissionPending: true } };
+  global.wx.setStorageSync = () => { throw new Error("storage full"); };
+  await m.page.logout();
+  assert.equal(m.stored.drafts.news.intentId, "news-pending-a");
+  assert.match(m.page.data.message, /服务器已退出.*本机/);
+});
+
+test("logout keeps a draft updated while the server request was pending", async () => {
+  let finish;
+  const m = mount(() => new Promise((resolve) => { finish = resolve; }));
+  m.stored.drafts = { news: { body: "旧正文" } };
+  const pending = m.page.logout();
+  m.stored.drafts.news.body = "刚刚更新的正文";
+  finish({ ok: true, accountClosed: false });
+  await pending;
+  assert.equal(m.stored.suspendedDrafts[0].drafts.news.body, "刚刚更新的正文");
+});
+
+test("account closure removes current drafts while keeping another account's suspended drafts", async () => {
+  const m = mount(() => ({ closureId: "closure-a" }));
+  m.stored.drafts = { news: { body: "注销账号稿件", submissionPending: true } };
+  m.stored.suspendedDrafts = [{ owner: "b", server: "http://127.0.0.1:8000", drafts: { proof: { title: "B 的草稿" } } }];
+  await m.page.closeAccount();
+  assert.equal(m.stored.token, null);
+  assert.deepEqual(m.stored.drafts, {});
+  assert.equal(m.stored.suspendedDrafts.length, 1);
+  assert.equal(m.stored.suspendedDrafts[0].owner, "b");
+  assert.equal(m.stored.suspendedDrafts[0].drafts.proof.title, "B 的草稿");
+});
+
 test("server-revoked session clears stale private data without affecting a new account", async () => {
   for (const revokedAt of ["/me/posts", "/me/reputation", "/me/notifications", "/me"]) {
     const mounted = mount((options) => {

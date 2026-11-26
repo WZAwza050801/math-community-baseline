@@ -161,7 +161,7 @@ test("logout response loss and revoked session recovery use the isolated server"
   assert.equal(recovered.drafts.proof.title, "待恢复草稿");
 });
 
-test("news submission recovers its receipt after the server response is lost", async () => {
+test("news receipt survives a lost response, logout and account switches", async () => {
   let stored = await login("lin.an@campus.example");
   let definition;
   let dropFirstPost = true;
@@ -188,9 +188,10 @@ test("news submission recovers its receipt after the server response is lost", a
   const modulePath = require.resolve("../pages/news/submit");
   delete require.cache[modulePath];
   require(modulePath);
+  const newsDefinition = definition;
   const createPage = () => {
-    const page = Object.assign({}, definition, {
-      data: { ...definition.data }, setData(next) { Object.assign(this.data, next); }
+    const page = Object.assign({}, newsDefinition, {
+      data: { ...newsDefinition.data }, setData(next) { Object.assign(this.data, next); }
     });
     page.onLoad();
     return page;
@@ -202,9 +203,35 @@ test("news submission recovers its receipt after the server response is lost", a
   })) first.edit({ currentTarget: { dataset: { field } }, detail: { value } });
   await first.submit();
   assert.equal(stored.drafts.news.submissionPending, true);
+  const originalIntent = stored.drafts.news.intentId;
+  const oldToken = stored.token;
+  const mePath = require.resolve("../pages/me/index");
+  delete require.cache[mePath];
+  require(mePath);
+  const me = Object.assign({}, definition, {
+    displayOwner: `${origin}\u0000${stored.user.forumUserId}`,
+    data: { ...definition.data, signedIn: true }, setData(next) { Object.assign(this.data, next); }
+  });
+  await me.logout();
+  assert.equal(stored.token, null);
+  assert.equal(stored.suspendedDrafts[0].drafts.news.intentId, originalIntent);
+  assert.equal((await callApi(fetch, origin, { path: "/api/v1/me", token: oldToken })).status, 401);
+  const response = await callApi(fetch, origin, { method: "POST", path: "/api/v1/auth/login",
+    json: { email: "lin.an@campus.example", password } });
+  stored = loginSession(stored, response.body, origin);
+  assert.equal(stored.drafts.news.intentId, originalIntent);
+  const otherResponse = await callApi(fetch, origin, { method: "POST", path: "/api/v1/auth/login",
+    json: { email: "qiao.bei@outside.example", password } });
+  stored = loginSession(stored, otherResponse.body, origin);
+  assert.equal(stored.drafts.news, undefined);
+  assert.equal(stored.suspendedDrafts[0].drafts.news.intentId, originalIntent);
+  const originalResponse = await callApi(fetch, origin, { method: "POST", path: "/api/v1/auth/login",
+    json: { email: "lin.an@campus.example", password } });
+  stored = loginSession(stored, originalResponse.body, origin);
+  assert.equal(stored.drafts.news.intentId, originalIntent);
   const retry = createPage();
   await retry.submit();
-  assert.equal(calls.filter((item) => item.method === "POST").length, 1);
+  assert.equal(calls.filter((item) => item.url.endsWith("/api/v1/news/submissions")).length, 1);
   assert.equal(calls.filter((item) => item.method === "GET").length, 1);
   assert.equal(retry.data.ok, true);
   assert.match(retry.data.message, /稿件编号 news-/);

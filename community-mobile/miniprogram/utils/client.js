@@ -7,7 +7,9 @@ function createSession() {
 function loginSession(session, body, server) {
   const user = body && body.user;
   if (!user || !user.forumUserId || !body.token) return session;
-  if (session.token && server && session.server !== server) {
+  if (session.token && session.server && !server) return session;
+  if (session.token && ((server && session.server !== server) ||
+      (session.user && session.user.forumUserId !== user.forumUserId))) {
     session = expireSession(session, session.server || null);
   }
   const same = session.user && session.user.forumUserId === user.forumUserId &&
@@ -43,12 +45,18 @@ function logoutSession(session) {
 
 function expireSession(session, server) {
   const cleared = logoutSession(session);
-  if (session.user && session.user.forumUserId && session.drafts && Object.keys(session.drafts).length) {
+  const drafts = Object.create(null);
+  for (const key of Object.keys(session.drafts || {})) {
+    const draft = session.drafts[key];
+    if (draft !== null && draft !== undefined &&
+        (typeof draft !== "object" || Object.keys(draft).length > 0)) drafts[key] = draft;
+  }
+  if (session.user && session.user.forumUserId && Object.keys(drafts).length) {
     server = server || null;
     const existing = cleared.suspendedDrafts || [];
     cleared.suspendedDrafts = existing.filter((item) =>
       item.owner !== session.user.forumUserId || item.server !== server);
-    cleared.suspendedDrafts.push({ owner: session.user.forumUserId, server, drafts: session.drafts });
+    cleared.suspendedDrafts.push({ owner: session.user.forumUserId, server, drafts });
   }
   return cleared;
 }

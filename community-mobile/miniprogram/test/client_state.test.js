@@ -36,7 +36,29 @@ test("expired drafts return only to the same account and server", () => {
   assert.equal(readDraft(server, "proof"), undefined);
 });
 
-test("switching accounts drops the previous draft", () => {
+test("directly switching accounts retains each account's drafts and pending request", () => {
+  const server = "http://127.0.0.1:8000";
+  let a = loginSession(createSession(), { token: "token-a", user: { forumUserId: "a" } }, server);
+  a = rememberDraft(a, "news", { body: "A 私人稿件", intentId: "news-pending-a", submissionPending: true });
+  const b = loginSession(a, { token: "token-b", user: { forumUserId: "b" } }, server);
+  assert.equal(b.drafts.news, undefined);
+  assert.equal(b.suspendedDrafts[0].owner, "a");
+  assert.equal(b.suspendedDrafts[0].drafts.news.intentId, "news-pending-a");
+  const aAgain = loginSession(b, { token: "token-a2", user: { forumUserId: "a" } }, server);
+  assert.equal(aAgain.drafts.news.body, "A 私人稿件");
+  assert.equal(aAgain.drafts.news.submissionPending, true);
+});
+
+test("a login without a server cannot replace a bound session or discard its draft", () => {
+  const server = "http://127.0.0.1:8000";
+  let session = loginSession(createSession(), { token: "a", user: { forumUserId: "a" } }, server);
+  session = rememberDraft(session, "news", { body: "原稿" });
+  const unchanged = loginSession(session, { token: "b", user: { forumUserId: "b" } });
+  assert.equal(unchanged, session);
+  assert.equal(unchanged.drafts.news.body, "原稿");
+});
+
+test("legacy drafts with unknown server remain isolated when switching accounts", () => {
   let session = loginSession(createSession(), {
     token: "a",
     user: { forumUserId: "user-a", handle: "lin-an", emailVerified: true }
@@ -47,12 +69,14 @@ test("switching accounts drops the previous draft", () => {
     user: { forumUserId: "user-b", handle: "qiao-bei", emailVerified: true }
   });
   assert.equal(readDraft(other, "composer"), undefined);
+  assert.equal(other.suspendedDrafts[0].server, null);
   assert.equal(isCurrent(session.generation, other), false);
   const again = loginSession(other, {
     token: "a2",
     user: { forumUserId: "user-a", handle: "lin-an", emailVerified: true }
   });
   assert.equal(readDraft(again, "composer"), undefined);
+  assert.equal(again.suspendedDrafts[0].drafts.composer.title, "我的证明");
   assert.equal(logoutSession(again).token, null);
 });
 

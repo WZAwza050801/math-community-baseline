@@ -196,12 +196,19 @@ Page({
       this.setData({ message: "退出结果未确认，请检查网络后重试。" });
       return;
     }
-    const next = logoutSession(loadSession());
-    saveSession(next);
+    const next = expireSession(loadSession(), server);
+    try {
+      saveSession(next);
+    } catch (_) {
+      this.setData({ message: "服务器已退出，但本机草稿状态未能保存，请检查存储后重试。" });
+      return;
+    }
     this.refreshEpoch = (this.refreshEpoch || 0) + 1;
     this.displayOwner = null;
     this.setData({ ...emptyPrivate(), hasSuspendedDrafts: Boolean(next.suspendedDrafts && next.suspendedDrafts.length),
-      message: "已退出这一台设备，社区账号还在。" });
+      message: next.suspendedDrafts && next.suspendedDrafts.length
+        ? "已退出这一台设备，社区账号还在。待恢复草稿保留在本机。"
+        : "已退出这一台设备，社区账号还在。" });
   },
   editBlock(event) {
     this.setData({ blockHandle: event.detail.value });
