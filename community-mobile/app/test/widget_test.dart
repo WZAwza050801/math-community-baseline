@@ -5,6 +5,7 @@ import 'package:community_app/community_api.dart';
 import 'package:community_app/read_path.dart';
 import 'package:community_app/report_store.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _MemoryReportStore extends ReportStore {
@@ -1856,10 +1857,46 @@ void main() {
     await tester.tap(find.byKey(const Key('open-floor')));
     await tester.pumpAndSettle();
     expect(find.textContaining('代码 `\$\$x^2\$\$` 是例子'), findsOneWidget);
-    expect(find.text('y^2'), findsOneWidget);
+    expect(find.byKey(const Key('math-display-0')), findsOneWidget);
     expect(find.byKey(const Key('formula-block-0')), findsOneWidget);
     expect(find.byKey(const Key('formula-block-1')), findsNothing);
     expect(find.textContaining('\$\$z^2\$\$'), findsOneWidget);
+  });
+
+  testWidgets('discussion renders inline and display math with source access and fallback', (tester) async {
+    await tester.pumpWidget(CommunityApp(bundle: bundle));
+    await tester.tap(find.byKey(const Key('news-news-demo-01')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-floor')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('math-inline-0')), findsOneWidget);
+    expect(find.byKey(const Key('math-display-0')), findsOneWidget);
+    expect(find.byType(Math), findsAtLeastNWidgets(2));
+    expect(find.text('点按公式可查看、复制源码。'), findsOneWidget);
+    expect(find.textContaining(r'\badcommand{x}'), findsOneWidget);
+    expect(find.textContaining(r'$100'), findsOneWidget);
+    final formulaWidth = tester.getSize(find.byKey(const Key('formula-block-0'))).width;
+    expect(formulaWidth, lessThanOrEqualTo(tester.view.physicalSize.width / tester.view.devicePixelRatio));
+    final sourceControl = find.byKey(const Key('math-source-display-0'));
+    await tester.ensureVisible(sourceControl);
+    await tester.tapAt(tester.getTopLeft(sourceControl) + const Offset(12, 12));
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectableText), findsWidgets);
+    expect(find.textContaining('pmatrix'), findsOneWidget);
+  });
+
+  testWidgets('inline math delimiter inside code stays literal', (tester) async {
+    final discussion = bundle.raw['discussion102'] as Map<String, dynamic>;
+    final post = (discussion['posts'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['postNumber'] == 3);
+    post['sourceMarkdown'] = r'代码 `\(x\)` 后面 \(y\) 和 $100。';
+    await tester.pumpWidget(CommunityApp(bundle: bundle));
+    await tester.tap(find.byKey(const Key('news-news-demo-01')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-floor')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(r'代码 `\(x\)` 后面'), findsOneWidget);
+    expect(find.byKey(const Key('math-inline-0')), findsOneWidget);
+    expect(find.byKey(const Key('math-inline-1')), findsNothing);
   });
 
   testWidgets('news reaches floor 3, the problem, the source, and back', (
@@ -1871,7 +1908,7 @@ void main() {
     await tester.tap(find.byKey(const Key('open-floor')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('post-3')), findsOneWidget);
-    expect(find.textContaining('pmatrix'), findsOneWidget);
+    expect(find.byKey(const Key('math-display-0')), findsOneWidget);
     final formulaWidth = tester
         .getSize(find.byKey(const Key('formula-block-0')))
         .width;

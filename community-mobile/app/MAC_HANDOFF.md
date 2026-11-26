@@ -75,3 +75,7 @@ flutter run -d ios --dart-define=COMMUNITY_ORIGIN=http://127.0.0.1:8000
 ## 2026-11-26 举报恢复依赖交接
 
 Flutter 举报恢复新增 `path_provider` 与 `crypto`，请与 `pubspec.lock` 一起恢复，先执行 `flutter pub get --enforce-lockfile`。iOS 的应用专用目录、强退恢复、隐私和真机行为尚未在 Mac/Xcode 实测；当前 Windows 的 Android 模拟器回执见 `../WINDOWS_WORKLOG_L39.md`。
+
+## 2026-11-26 数学公式排版交接
+
+共用代码新增 `flutter_math_fork` 0.7.4，依赖和传递依赖固定在 `pubspec.lock`，按上述 `flutter pub get --enforce-lockfile` 恢复。Android 35 模拟器已验证行内求和、矩阵、源码查看和非法公式回退；这不代表 iOS 已验收。Mac 请使用同一提交在 iOS 模拟器及真机检查行内/块级、宽公式局部滚动、点击与选择源码、非法公式、暗色模式和 VoiceOver；并比对网页 KaTeX 对常用表达式的支持差异。相关 Windows 回执见 `../WINDOWS_WORKLOG_L63.md`。

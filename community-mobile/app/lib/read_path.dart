@@ -1,6 +1,7 @@
 import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:material_ui/material_ui.dart';
 
 final RouteObserver<ModalRoute<dynamic>> _communityRouteObserver = RouteObserver<ModalRoute<dynamic>>();
@@ -850,57 +851,113 @@ class _FloorBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pattern = RegExp(r'(```.*?```|`(?:(?!\n\s*\n)[^`])+`|\$\$.*?\$\$)', dotAll: true);
+    final pattern = RegExp(r'(```.*?```|`(?:(?!\n\s*\n)[^`])+`|\$\$.*?\$\$|\\\(.*?\\\))', dotAll: true);
     final matches = pattern.allMatches(text).toList();
     if (matches.isEmpty) return Text(text);
-    final blocks = <Widget>[];
-    var cursor = 0;
-    var formulaIndex = 0;
-    for (final match in matches) {
-      final token = match.group(0)!;
-      if (token.startsWith('`') && !token.startsWith('```')) continue;
-      if (match.start > cursor) {
-        blocks.add(Text(text.substring(cursor, match.start)));
-      }
-      if (token.startsWith(r'$$')) {
-        blocks.add(
-          Container(
-            key: Key('formula-block-${formulaIndex++}'),
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            decoration: BoxDecoration(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final blocks = <Widget>[];
+        final spans = <InlineSpan>[];
+        var cursor = 0;
+        var displayIndex = 0;
+        var inlineIndex = 0;
+        void flushText() {
+          if (spans.isEmpty) return;
+          blocks.add(Text.rich(TextSpan(children: List.of(spans))));
+          spans.clear();
+        }
+        for (final match in matches) {
+          final token = match.group(0)!;
+          if (token.startsWith('`') && !token.startsWith('```')) continue;
+          if (match.start > cursor) spans.add(TextSpan(text: text.substring(cursor, match.start)));
+          if (token.startsWith(r'\(')) {
+            final index = inlineIndex++;
+            spans.add(WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: _MathExpression(source: token.substring(2, token.length - 2), index: index, display: false),
+                ),
+              ),
+            ));
+          } else if (token.startsWith(r'$$')) {
+            flushText();
+            final index = displayIndex++;
+            blocks.add(Container(
+              key: Key('formula-block-$index'),
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: _MathExpression(source: token.substring(2, token.length - 2), index: index, display: true),
+              ),
+            ));
+          } else if (token.startsWith('```')) {
+            flushText();
+            blocks.add(Container(
+              padding: const EdgeInsets.all(8),
               color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Text(
-                token.substring(2, token.length - 2),
-                softWrap: false,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Text(token.substring(3, token.length - 3), softWrap: false),
               ),
-            ),
+            ));
+          }
+          cursor = match.end;
+        }
+        if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor)));
+        flushText();
+        if (displayIndex > 0 || inlineIndex > 0) {
+          blocks.add(Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('点按公式可查看、复制源码。', style: Theme.of(context).textTheme.bodySmall),
+          ));
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: blocks);
+      },
+    );
+  }
+}
+
+class _MathExpression extends StatelessWidget {
+  const _MathExpression({required this.source, required this.index, required this.display});
+
+  final String source;
+  final int index;
+  final bool display;
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = display ? 'display' : 'inline';
+    final formula = source.length > 10000
+        ? Text('公式过长，保留源码：$source')
+        : Math.tex(
+            source.trim(),
+            key: Key('math-$kind-$index'),
+            mathStyle: display ? MathStyle.display : MathStyle.text,
+            settings: const TexParserSettings(maxExpand: 1000),
+            onErrorFallback: (_) => Text('公式无法排版：$source'),
+          );
+    return Semantics(
+      button: true,
+      label: '查看公式源码',
+      child: InkWell(
+        key: Key('math-source-$kind-$index'),
+        onTap: () => showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('公式源码'),
+            content: SingleChildScrollView(child: SelectableText(source)),
+            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('关闭'))],
           ),
-        );
-      } else if (token.startsWith('```')) {
-        blocks.add(
-          Container(
-            padding: const EdgeInsets.all(8),
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Text(
-                token.substring(3, token.length - 3),
-                softWrap: false,
-              ),
-            ),
-          ),
-        );
-      }
-      cursor = match.end;
-    }
-    if (cursor < text.length) blocks.add(Text(text.substring(cursor)));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: blocks,
+        ),
+        child: formula,
+      ),
     );
   }
 }

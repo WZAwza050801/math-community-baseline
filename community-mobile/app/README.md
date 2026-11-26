@@ -14,6 +14,8 @@ flutter run -d windows
 
 网站运行时，App 从公开接口读取首页、新闻详情、专题目录和详情、讨论楼层、开放问题档案、来源与搜索。服务器返回撤下或错误时，App 显示当前状态并提供重试，不使用旧夹具覆盖服务端结果。问题事件保留日期精度、作用范围与核验状态；从问题页返回已打开的楼层时复用原页面。
 
+讨论正文使用 `flutter_math_fork` 0.7.4 排版 `\(行内公式\)` 与 `$$块级公式$$`；点击公式可打开并选择源码，超长或不能识别的表达式保留原文。代码中的分隔符和金额保持字面值，长公式使用各自的横向滚动区域。该组件为 Apache-2.0 许可、纯 Dart/Flutter 依赖，具体版本及依赖由 `pubspec.lock` 固定。它与网页 KaTeX 支持的命令不完全相同；Android 模拟器已走查，iOS 模拟器、真机、VoiceOver 和数学命令兼容性须在 Mac 实测。
+
 举报结果未确认时，App 会在应用专用目录暂存举报说明和请求标识，不保存登录凭据；重新登录原账号并打开同一楼层的举报后，先查询受理结果，再在必要时重试原请求。受理后删除记录；卸载、清除应用数据或更换设备会丢失该记录。`path_provider` 与 `crypto` 为该功能新增依赖，版本由 `pubspec.lock` 固定。
 
 本机 Android SDK 已装在 `%LOCALAPPDATA%\Android\Sdk`（cmdline-tools + platform 35/36 + build-tools）。`flutter doctor` 的 Android toolchain 通过后可：
