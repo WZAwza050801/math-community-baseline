@@ -51,6 +51,18 @@ void main() {
           .cast<Map<String, dynamic>>()
           .firstWhere((topic) => topic['topicId'] == miniTopicId);
       expect(miniPost['title'], _miniTitle);
+      final miniStatus = await api.submissionStatus(
+        kind: 'topic',
+        intentId: 'joint-mini-proof-01',
+      );
+      expect(miniStatus['found'], isTrue);
+      expect(miniStatus['topicId'], miniTopicId);
+
+      final statusBeforeAppProof = await api.submissionStatus(
+        kind: 'topic',
+        intentId: _appIntentId,
+      );
+      expect(statusBeforeAppProof['found'], isFalse);
 
       final first = await api.createProof(
         title: _appTitle,
@@ -59,6 +71,13 @@ void main() {
         intentId: _appIntentId,
       );
       expect(first['state'], 'pending');
+      final appStatus = await api.submissionStatus(
+        kind: 'topic',
+        intentId: _appIntentId,
+      );
+      expect(appStatus['found'], isTrue);
+      expect(appStatus['topicId'], first['topicId']);
+      expect(appStatus['state'], 'pending');
       final retryApi = CommunityApi(origin: origin);
       final retryLogin = await retryApi.login(
         'lin.an@campus.example',

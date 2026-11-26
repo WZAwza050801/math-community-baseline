@@ -51,6 +51,11 @@ void main() {
       expect(again['topicId'], first['topicId']);
       final questioner = CommunityApi(origin: origin);
       await _within(questioner.login('qiao.bei@outside.example', 'fixture-password'));
+      final quoteStatusBefore = await _within(questioner.submissionStatus(
+        kind: 'reply',
+        intentId: 'app-quote-intent-01',
+      ));
+      expect(quoteStatusBefore['found'], isFalse);
       final quote = await _within(questioner.quoteFloor(
         topicId: 102,
         postNumber: 3,
@@ -59,6 +64,12 @@ void main() {
         intentId: 'app-quote-intent-01',
       ));
       expect(quote['state'], 'published');
+      final quoteStatus = await _within(questioner.submissionStatus(
+        kind: 'reply',
+        intentId: 'app-quote-intent-01',
+      ));
+      expect(quoteStatus['found'], isTrue);
+      expect(quoteStatus['postNumber'], quote['postNumber']);
       final floor = await _within(questioner.getPublic('/api/v1/discussions/102?postNumber=3'));
       final posts = (floor['posts'] as List).cast<Map<String, dynamic>>();
       final reply = posts.firstWhere((post) => post['postNumber'] == quote['postNumber']);

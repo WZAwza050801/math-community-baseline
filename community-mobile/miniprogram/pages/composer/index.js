@@ -19,13 +19,15 @@ Page({
     sourceMarkdown: "",
     message: "",
     ok: false,
-    submitting: false
+    submitting: false,
+    submissionPending: false
   },
   onLoad(query) {
     const mode = query.mode === "question" || query.mode === "revise" ? query.mode : "proof";
     const session = loadSession();
     const draft = readDraft(session, mode) || {};
     this.intentId = draft.intentId || newIntent(mode);
+    this.submissionPending = Boolean(draft.submissionPending);
     this.setData({
       mode,
       heading: mode === "question" ? "提出质疑" : mode === "revise" ? "修订后退回稿" : "发表证明",
@@ -41,7 +43,9 @@ Page({
       postNumber: query.postNumber || "",
       excerpt: query.excerpt ? decodeURIComponent(query.excerpt) : draft.excerpt || "",
       title: draft.title || "",
-      sourceMarkdown: draft.sourceMarkdown || ""
+      sourceMarkdown: draft.sourceMarkdown || "",
+      submissionPending: this.submissionPending,
+      message: this.submissionPending ? "上次提交结果未确认。重试前会先查询。" : ""
     });
   },
   edit(event) {
@@ -54,8 +58,10 @@ Page({
       sourceMarkdown: field === "sourceMarkdown" ? value : this.data.sourceMarkdown,
       problemUid: field === "problemUid" ? value : this.data.problemUid,
       communityId: this.data.communityId,
-      excerpt: this.data.excerpt
+      excerpt: this.data.excerpt,
+      submissionPending: false
     });
+    this.submissionPending = false;
     saveSession(session);
   },
   async submit() {
@@ -70,9 +76,47 @@ Page({
       this.setData({ ok: false, message: "验证邮箱后才能发表。" });
       return;
     }
+    const submissionKind = this.data.mode === "proof"
+      ? "topic"
+      : this.data.mode === "question" ? "reply" : null;
+    const recoveringUnknown = Boolean(submissionKind && this.submissionPending);
     this.setData({ submitting: true, message: "" });
+    if (submissionKind) {
+      this.submissionPending = true;
+      const next = rememberDraft(loadSession(), this.data.mode, {
+        intentId: this.intentId,
+        title: this.data.title,
+        sourceMarkdown: this.data.sourceMarkdown,
+        problemUid: this.data.problemUid,
+        communityId: this.data.communityId,
+        excerpt: this.data.excerpt,
+        submissionPending: true
+      });
+      saveSession(next);
+      this.setData({ submissionPending: true });
+    }
     let result;
-    if (this.data.mode === "question") {
+    if (recoveringUnknown) {
+      const status = await request(
+        `/api/v1/me/submissions/${submissionKind}/${encodeURIComponent(this.intentId)}`,
+        { method: "GET" }
+      );
+      if (!status.ok) {
+        this.setData({
+          submitting: false,
+          ok: false,
+          message: (status.error && status.error.message) || "暂时无法查询上次提交状态。请联网后重试。"
+        });
+        return;
+      }
+      if (status.body && status.body.found === true) {
+        result = status;
+      } else if (!status.body || status.body.found !== false) {
+        this.setData({ submitting: false, ok: false, message: "提交状态无法识别，请稍后重试。" });
+        return;
+      }
+    }
+    if (!result && this.data.mode === "question") {
       result = await request(`/api/v1/discussions/${this.data.topicId}/replies`, {
         method: "POST",
         json: questionBody({
@@ -83,7 +127,7 @@ Page({
           intentId: this.intentId
         })
       });
-    } else if (this.data.mode === "revise") {
+    } else if (!result && this.data.mode === "revise") {
       result = await request(`/api/v1/discussions/${this.data.topicId}/revisions`, {
         method: "POST",
         json: {
@@ -92,7 +136,7 @@ Page({
           intentId: this.intentId
         }
       });
-    } else {
+    } else if (!result) {
       result = await request("/api/v1/discussions", {
         method: "POST",
         json: proofBody({
@@ -104,17 +148,34 @@ Page({
         })
       });
     }
-    this.setData({ submitting: false });
     if (!result.ok) {
+      const unknown = submissionKind && (result.status === 0 || result.status >= 500 || result.status === 409);
+      if (submissionKind) {
+        this.submissionPending = Boolean(unknown);
+        const next = rememberDraft(loadSession(), this.data.mode, {
+          intentId: this.intentId,
+          title: this.data.title,
+          sourceMarkdown: this.data.sourceMarkdown,
+          problemUid: this.data.problemUid,
+          communityId: this.data.communityId,
+          excerpt: this.data.excerpt,
+          submissionPending: this.submissionPending
+        });
+        saveSession(next);
+      }
       this.setData({ ok: false, message: (result.error && result.error.message) || "提交没有完成。可以再试一次。" });
+      this.setData({ submitting: false, submissionPending: this.submissionPending });
       return;
     }
     const cleared = rememberDraft(loadSession(), this.data.mode, {});
     saveSession(cleared);
+    this.submissionPending = false;
     const state = result.body.state === "published" ? "已公开" : result.body.state === "pending" ? "待审" : result.body.state;
     const floor = result.body.postNumber ? `，楼层 ${result.body.postNumber}` : "";
     this.setData({
       ok: true,
+      submitting: false,
+      submissionPending: false,
       message: `${state}。主题 ${result.body.topicId}${floor}。`
     });
   }

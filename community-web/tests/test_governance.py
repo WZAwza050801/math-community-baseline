@@ -106,6 +106,98 @@ def test_w18_w19_proof_review_and_retry(client):
     assert "紧性假设用于取极限" in public.text
 
 
+def test_w36_submission_status_is_private_and_reflects_review(client):
+    author = login(client, "lin.an@campus.example")
+    intent_id = "status-topic-01"
+    before = client.get(
+        f"/api/v1/me/submissions/topic/{intent_id}", headers=author
+    )
+    assert before.status_code == 200
+    assert before.json() == {"found": False}
+
+    created = client.post(
+        "/api/v1/discussions",
+        headers=author,
+        json={
+            "communityId": "number-theory",
+            "title": "状态查询合成测试",
+            "sourceMarkdown": "提交正文不可从状态接口读回。",
+            "intentId": intent_id,
+        },
+    )
+    topic_id = created.json()["topicId"]
+    pending = client.get(
+        f"/api/v1/me/submissions/topic/{intent_id}", headers=author
+    )
+    assert pending.status_code == 200
+    assert pending.json() == {
+        "found": True,
+        "kind": "topic",
+        "topicId": topic_id,
+        "postNumber": 1,
+        "state": "pending",
+        "version": 1,
+        "submissionId": f"topic-{topic_id}",
+    }
+    assert pending.headers["cache-control"] == "private, no-store"
+    assert "title" not in pending.json()
+    assert "sourceMarkdown" not in pending.json()
+    invalid_kind = client.get(
+        f"/api/v1/me/submissions/report/{intent_id}", headers=author
+    )
+    assert invalid_kind.status_code == 422
+
+    other = login(client, "qiao.bei@outside.example")
+    hidden = client.get(
+        f"/api/v1/me/submissions/topic/{intent_id}", headers=other
+    )
+    assert hidden.status_code == 200
+    assert hidden.json() == {"found": False}
+    client.cookies.clear()
+    assert client.get(f"/api/v1/me/submissions/topic/{intent_id}").status_code == 401
+
+    staff = login(client, "s1@campus.example")
+    client.post(
+        f"/api/v1/staff/topics/{topic_id}/decision",
+        headers=staff,
+        json={
+            "action": "approve",
+            "reason": "合成状态测试通过",
+            "expectedVersion": 1,
+            "intentId": "status-approve-01",
+        },
+    )
+    published = client.get(
+        f"/api/v1/me/submissions/topic/{intent_id}", headers=author
+    ).json()
+    assert published["state"] == "published"
+    assert published["version"] == 2
+
+
+def test_w36_reply_submission_status(client):
+    author = login(client, "qiao.bei@outside.example")
+    intent_id = "status-reply-01"
+    created = client.post(
+        "/api/v1/discussions/102/replies",
+        headers=author,
+        json={"sourceMarkdown": "合成回复状态查询。", "intentId": intent_id},
+    )
+    assert created.status_code == 200
+    status = client.get(
+        f"/api/v1/me/submissions/reply/{intent_id}", headers=author
+    )
+    assert status.status_code == 200
+    assert status.json() == {
+        "found": True,
+        "kind": "reply",
+        "topicId": 102,
+        "postNumber": created.json()["postNumber"],
+        "state": "published",
+        "version": 1,
+        "submissionId": created.json()["submissionId"],
+    }
+
+
 def test_w20_quote_and_like(client):
     author = login(client, "qiao.bei@outside.example")
     body = {

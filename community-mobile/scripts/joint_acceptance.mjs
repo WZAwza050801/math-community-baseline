@@ -187,12 +187,22 @@ async function main() {
     problemUid: "Q-A",
     intentId: "joint-mini-proof-01",
   });
+  const miniStatusBefore = await request(origin, mini, {
+    path: "/api/v1/me/submissions/topic/joint-mini-proof-01",
+  });
+  assert.deepEqual(miniStatusBefore, { found: false });
   const miniPost = await request(origin, mini, {
     method: "POST",
     path: "/api/v1/discussions",
     json: miniProof,
   });
   assert.equal(miniPost.state, "pending");
+  const miniStatus = await request(origin, mini, {
+    path: "/api/v1/me/submissions/topic/joint-mini-proof-01",
+  });
+  assert.equal(miniStatus.found, true);
+  assert.equal(miniStatus.topicId, miniPost.topicId);
+  assert.equal(miniStatus.state, "pending");
   const miniRetry = await request(origin, mini, {
     method: "POST",
     path: "/api/v1/discussions",
@@ -229,6 +239,12 @@ async function main() {
   const appMine = await request(origin, miniAgain, { path: "/api/v1/me/posts" });
   const appPost = appMine.topics.find((topic) => topic.title === appTitle);
   assert.ok(appPost, "Mini Program client could not read the proof created by Flutter");
+  const appStatus = await request(origin, miniAgain, {
+    path: "/api/v1/me/submissions/topic/joint-app-proof-01",
+  });
+  assert.equal(appStatus.found, true);
+  assert.equal(appStatus.topicId, appPost.topicId);
+  assert.equal(appStatus.state, "pending");
   const webPosts = await getPage(origin, "/account/posts", webCookie);
   assert.ok(webPosts.includes(miniTitle), "website session could not read the Mini Program proof");
   assert.ok(webPosts.includes(appTitle), "website session could not read the Flutter proof");
@@ -246,6 +262,7 @@ async function main() {
     source: { id: source.id, problemUid: source.problemUid },
     miniCreatedTopicId: miniTopicId,
     flutterCreatedTopicId: appPost.topicId,
+    submissionStatus: { mini: miniStatus.topicId, flutter: appStatus.topicId },
     sameDatabase: true,
     ok: true,
   }, null, 2));

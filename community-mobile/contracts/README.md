@@ -10,3 +10,14 @@ uv run python -m site_app.export_contract
 ```
 
 导出物不得包含 `PRIVATE-FIXTURE-ONLY`、隐藏帖标题或撤下稿标题。账号口令只属于合成邮箱 `campus.example` / `outside.example`。
+
+## 投稿结果恢复
+
+已登录用户可以查询自己的主题或回复提交状态：
+
+```text
+GET /api/v1/me/submissions/{kind}/{intentId}
+kind = topic | reply
+```
+
+查询使用当前会话身份，不接收用户编号。未找到时返回 `{"found": false}`；找到时只返回提交类型、主题编号、楼层编号、当前状态、版本和提交编号，不返回标题、正文或请求摘要。客户端只在前次提交结果未知时调用；若未找到，用完全相同的请求内容和 `intentId` 重试。该接口不得缓存。

@@ -68,6 +68,15 @@ class CommunityApi {
     }, token);
   }
 
+  Future<Map<String, dynamic>> submissionStatus({
+    required String kind,
+    required String intentId,
+  }) {
+    return getMine(
+      '/api/v1/me/submissions/${Uri.encodeComponent(kind)}/${Uri.encodeComponent(intentId)}',
+    );
+  }
+
   Future<Map<String, dynamic>> quoteFloor({
     required int topicId,
     required int postNumber,

@@ -133,6 +133,13 @@ def install(app: FastAPI) -> None:
             user = _require_user(conn, request)
             return _my_posts(conn, user)
 
+    @app.get("/api/v1/me/submissions/{kind}/{intent_id}")
+    def my_submission(kind: str, intent_id: str, request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            body = _submission_status(conn, user, kind, intent_id)
+        return JSONResponse(body, headers={"Cache-Control": "private, no-store"})
+
     @app.get("/api/v1/me/reputation")
     def my_reputation(request: Request):
         with _db(request) as conn:
@@ -1747,6 +1754,58 @@ def _my_posts(conn, user) -> dict:
             for row in topics
         ],
         "replies": [dict(row) for row in replies],
+    }
+
+
+def _submission_status(conn, user, kind: str, intent_id: str) -> dict:
+    actions = {"topic": "create-topic", "reply": "reply"}
+    action = actions.get(kind)
+    if action is None:
+        raise ApiError(422, "invalid_field", "提交类型无效。", {"kind": "请选择主题或回复。"})
+    if not INTENT.fullmatch(intent_id):
+        raise ApiError(422, "invalid_field", "请求标识无效。", {"intentId": "请求标识无效。"})
+
+    intent = conn.execute(
+        "SELECT response_json FROM intents WHERE actor_id = ? AND action = ? AND intent_id = ?",
+        (user["forum_user_id"], action, intent_id),
+    ).fetchone()
+    if intent is None:
+        return {"found": False}
+
+    original = json.loads(intent["response_json"])
+    topic_id = int(original["topicId"])
+    post_number = int(original.get("postNumber", 1))
+    if kind == "topic":
+        current = conn.execute(
+            "SELECT state, version FROM topics WHERE id = ? AND author_id = ?",
+            (topic_id, user["forum_user_id"]),
+        ).fetchone()
+        if current is None:
+            return {"found": False}
+        return {
+            "found": True,
+            "kind": kind,
+            "topicId": topic_id,
+            "postNumber": 1,
+            "state": current["state"],
+            "version": current["version"],
+            "submissionId": f"topic-{topic_id}",
+        }
+
+    current = conn.execute(
+        "SELECT id, state, version FROM posts WHERE topic_id = ? AND post_number = ? AND author_id = ?",
+        (topic_id, post_number, user["forum_user_id"]),
+    ).fetchone()
+    if current is None:
+        return {"found": False}
+    return {
+        "found": True,
+        "kind": kind,
+        "topicId": topic_id,
+        "postNumber": post_number,
+        "state": current["state"],
+        "version": current["version"],
+        "submissionId": f"post-{current['id']}",
     }
 
 

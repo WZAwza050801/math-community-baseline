@@ -505,14 +505,26 @@ class _DiscussionPageState extends State<DiscussionPage> {
                   return;
                 }
                 try {
-                  final result = await api.quoteFloor(
-                    topicId: widget.topicId,
-                    postNumber: widget.postNumber,
-                    excerpt: '仍需紧性假设',
-                    sourceMarkdown: '这一步是否还需要紧性假设？',
-                    intentId:
-                        'app-floor-quote-${widget.topicId}-${widget.postNumber}',
+                  final intentId =
+                      'app-floor-quote-${widget.topicId}-${widget.postNumber}';
+                  final prior = await api.submissionStatus(
+                    kind: 'reply',
+                    intentId: intentId,
                   );
+                  late final Map<String, dynamic> result;
+                  if (prior['found'] == true) {
+                    result = prior;
+                  } else if (prior['found'] == false) {
+                    result = await api.quoteFloor(
+                      topicId: widget.topicId,
+                      postNumber: widget.postNumber,
+                      excerpt: '仍需紧性假设',
+                      sourceMarkdown: '这一步是否还需要紧性假设？',
+                      intentId: intentId,
+                    );
+                  } else {
+                    throw ApiException(502, '无法确认上次引用楼层的状态。');
+                  }
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
@@ -1262,7 +1274,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         proofOwner.value = accountKey;
         campusBadgeVisible = user['campusBadgeVisible'] == true;
         message = proofResultPending.value
-            ? '上次证明提交结果未确认，重试会复用原请求标识。'
+            ? '上次证明提交结果未确认，重试前会先查询。'
             : '${user['handle']} ${user['forumUserId']}';
       });
       await loadNotifications();
@@ -1336,12 +1348,33 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       setState(() => message = '请先登录后再发表证明。');
       return;
     }
+    final recoveringUnknown = proofResultPending.value;
     setState(() {
       publishingProof = true;
       proofResultPending.value = true;
       message = '提交中…';
     });
+    var checkingStatus = recoveringUnknown;
     try {
+      if (recoveringUnknown) {
+        final status = await api.submissionStatus(
+          kind: 'topic',
+          intentId: proofIntent.value,
+        );
+        checkingStatus = false;
+        if (status['found'] == true) {
+          if (!mounted) return;
+          setState(() {
+            message = '主题 ${status['topicId']} ${status['state']}';
+            proofWasSubmitted.value = true;
+            proofResultPending.value = false;
+          });
+          return;
+        }
+        if (status['found'] != false) {
+          throw const FormatException('提交状态无法识别。');
+        }
+      }
       final result = await api.createProof(
         title: title.value.text.trim(),
         sourceMarkdown: body.value.text.trim(),
@@ -1355,7 +1388,17 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         proofResultPending.value = false;
       });
     } on ApiException catch (error) {
-      if (mounted) setState(() => message = error.message);
+      if (mounted) {
+        setState(() {
+          message = error.message;
+          if (!checkingStatus &&
+              error.status >= 400 &&
+              error.status < 500 &&
+              error.status != 409) {
+            proofResultPending.value = false;
+          }
+        });
+      }
     } catch (_) {
       if (mounted) {
         setState(() => message = '提交遇到网络错误。请保持内容不变后重试。');
@@ -1500,18 +1543,18 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         ),
         if (canUseProofDraft) ...[
           if (proofResultPending.value)
-            const ListTile(title: Text('上次证明提交结果未确认，重试会复用原请求标识。')),
+            const ListTile(title: Text('上次证明提交结果未确认，重试前会先查询。')),
           TextField(
             key: const Key('proof-title'),
             controller: title.value,
-            enabled: !publishingProof,
+            enabled: !publishingProof && !proofResultPending.value,
             decoration: const InputDecoration(labelText: '证明标题'),
             onChanged: (_) => proofDraftChanged(),
           ),
           TextField(
             key: const Key('proof-body'),
             controller: body.value,
-            enabled: !publishingProof,
+            enabled: !publishingProof && !proofResultPending.value,
             decoration: const InputDecoration(labelText: '证明正文'),
             onChanged: (_) => proofDraftChanged(),
           ),
@@ -1522,6 +1565,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
                   ? '提交中…'
                   : proofWasSubmitted.value
                   ? '已提交；修改后可再发'
+                  : proofResultPending.value
+                  ? '确认 / 重试上次提交'
                   : '发表证明',
             ),
             onTap: publishingProof || proofWasSubmitted.value ? null : publish,

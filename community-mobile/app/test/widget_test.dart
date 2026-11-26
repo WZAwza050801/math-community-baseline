@@ -87,6 +87,7 @@ void main() {
     tester,
   ) async {
     final requests = <Map<String, dynamic>>[];
+    final statusQueries = <String>[];
     var serverCreatedTopics = 0;
     final api =
         CommunityApi(
@@ -115,6 +116,18 @@ void main() {
               }
               if (path == '/api/v1/me/notifications') {
                 return {'items': <Object>[]};
+              }
+              if (path.startsWith('/api/v1/me/submissions/topic/')) {
+                statusQueries.add('$path $token');
+                return {
+                  'found': true,
+                  'kind': 'topic',
+                  'topicId': 117,
+                  'postNumber': 1,
+                  'state': 'pending',
+                  'version': 1,
+                  'submissionId': 'topic-117',
+                };
               }
               if (path == '/api/v1/discussions' && method == 'POST') {
                 requests.add(Map<String, dynamic>.from(json!));
@@ -173,9 +186,13 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('publish-proof')));
     await tester.tap(find.byKey(const Key('publish-proof')));
     await tester.pumpAndSettle();
-    expect(requests, hasLength(2));
-    expect(requests.last['intentId'], intentId);
-    expect(requests.last['title'], '可恢复证明');
+    expect(requests, hasLength(1));
+    expect(statusQueries, hasLength(1));
+    expect(
+      statusQueries.single,
+      contains('/api/v1/me/submissions/topic/$intentId'),
+    );
+    expect(statusQueries.single, endsWith('session-a'));
     expect(serverCreatedTopics, 1);
 
     final accountScroll = find.descendant(
@@ -258,6 +275,63 @@ void main() {
     expect(find.byKey(const Key('quote-floor')), findsNothing);
     expect(find.byKey(const Key('like-floor')), findsNothing);
     expect(find.byKey(const Key('report-floor')), findsNothing);
+  });
+
+  testWidgets('quote retry queries the existing reply before posting again', (
+    tester,
+  ) async {
+    var statusQueries = 0;
+    var replyWrites = 0;
+    final api =
+        CommunityApi(
+            origin: 'http://127.0.0.1',
+            send: (method, path, json, token) async {
+              if (path == '/api/v1/home') {
+                return {
+                  'news': bundle.news,
+                  'topTopics': bundle.topTopics,
+                  'topicsState': 'ok',
+                };
+              }
+              if (path == '/api/v1/discussions/102?postNumber=3') {
+                return bundle.discussion(102)!;
+              }
+              if (path.startsWith('/api/v1/me/submissions/reply/')) {
+                statusQueries += 1;
+                if (statusQueries == 1) return {'found': false};
+                return {
+                  'found': true,
+                  'kind': 'reply',
+                  'topicId': 102,
+                  'postNumber': 8,
+                  'state': 'published',
+                  'version': 1,
+                  'submissionId': 'post-208',
+                };
+              }
+              if (path == '/api/v1/discussions/102/replies' &&
+                  method == 'POST') {
+                replyWrites += 1;
+                throw ApiException(503, '服务器已写入，但响应丢失。');
+              }
+              return {};
+            },
+          )
+          ..token = 'session-a'
+          ..user = {'forumUserId': 17, 'handle': 'lin-an'};
+
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('quote-floor')));
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+
+    expect(statusQueries, 2);
+    expect(replyWrites, 1);
   });
 
   testWidgets('withdrawn live news does not show fixture content', (
@@ -660,6 +734,9 @@ void main() {
                     return firstResponse.future;
                   }
                   return {'topicId': 116 + requests.length, 'state': 'pending'};
+                }
+                if (path.startsWith('/api/v1/me/submissions/topic/')) {
+                  return {'found': false};
                 }
                 return {};
               },

@@ -1,0 +1,146 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+
+function mountComposer({ mode = "proof", draft, respond }) {
+  let definition;
+  let stored = {
+    token: "session-a",
+    user: { forumUserId: "user-a", handle: "lin-an", emailVerified: true },
+    generation: 1,
+    drafts: { [mode]: draft }
+  };
+  const requests = [];
+  global.Page = (page) => { definition = page; };
+  global.getApp = () => ({ globalData: { useFixture: false, apiBase: "http://127.0.0.1:8000" } });
+  global.wx = {
+    getStorageSync(key) {
+      return key === "community.session" ? JSON.stringify(stored) : "";
+    },
+    setStorageSync(key, value) {
+      if (key === "community.session") stored = JSON.parse(value);
+    },
+    request(options) {
+      requests.push(options);
+      const result = respond(options);
+      options.success({ statusCode: result.status, data: result.body });
+    }
+  };
+  const modulePath = require.resolve("../pages/composer/index");
+  delete require.cache[modulePath];
+  require(modulePath);
+  const page = Object.assign({}, definition, {
+    data: { ...definition.data },
+    setData(next) { Object.assign(this.data, next); }
+  });
+  return { definition, page, requests, get stored() { return stored; } };
+}
+
+test("pending proof recovers the server status without posting twice", async () => {
+  const mounted = mountComposer({
+    draft: {
+      intentId: "proof-intent-01",
+      title: "合成证明",
+      sourceMarkdown: "正文",
+      communityId: "number-theory",
+      submissionPending: true
+    },
+    respond(options) {
+      assert.equal(options.method, "GET");
+      return {
+        status: 200,
+        body: { found: true, kind: "topic", topicId: 117, postNumber: 1, state: "pending", version: 1 }
+      };
+    }
+  });
+  mounted.definition.onLoad.call(mounted.page, { mode: "proof" });
+
+  await mounted.definition.submit.call(mounted.page);
+
+  assert.equal(mounted.requests.length, 1);
+  assert.equal(mounted.requests[0].url, "http://127.0.0.1:8000/api/v1/me/submissions/topic/proof-intent-01");
+  assert.equal(mounted.requests[0].header.Authorization, "Bearer session-a");
+  assert.equal(mounted.page.data.ok, true);
+  assert.match(mounted.page.data.message, /主题 117/);
+  assert.equal(mounted.stored.drafts.proof.submissionPending, undefined);
+});
+
+test("pending question checks reply status, then replays the same intent if absent", async () => {
+  const mounted = mountComposer({
+    mode: "question",
+    draft: {
+      intentId: "question-intent-01",
+      sourceMarkdown: "这一步是否需要紧性？",
+      topicId: "102",
+      postNumber: "3",
+      excerpt: "仍需紧性假设",
+      submissionPending: true
+    },
+    respond(options) {
+      if (options.method === "GET") return { status: 200, body: { found: false } };
+      return { status: 200, body: { topicId: 102, postNumber: 8, state: "published" } };
+    }
+  });
+  mounted.definition.onLoad.call(mounted.page, { mode: "question", topicId: "102", postNumber: "3" });
+
+  await mounted.definition.submit.call(mounted.page);
+
+  assert.deepEqual(mounted.requests.map((request) => request.method), ["GET", "POST"]);
+  assert.equal(mounted.requests[0].url, "http://127.0.0.1:8000/api/v1/me/submissions/reply/question-intent-01");
+  assert.equal(mounted.requests[1].data.intentId, "question-intent-01");
+  assert.equal(mounted.page.data.ok, true);
+  assert.equal(mounted.page.data.submissionPending, false);
+});
+
+test("failed status lookup keeps the draft pending and does not submit", async () => {
+  const mounted = mountComposer({
+    draft: {
+      intentId: "proof-intent-02",
+      title: "合成证明",
+      sourceMarkdown: "正文",
+      submissionPending: true
+    },
+    respond() {
+      return { status: 503, body: { error: { message: "服务暂不可用" } } };
+    }
+  });
+  mounted.definition.onLoad.call(mounted.page, { mode: "proof" });
+
+  await mounted.definition.submit.call(mounted.page);
+
+  assert.equal(mounted.requests.length, 1);
+  assert.equal(mounted.page.data.submitting, false);
+  assert.equal(mounted.page.data.submissionPending, true);
+  assert.equal(mounted.stored.drafts.proof.submissionPending, true);
+});
+
+test("intent conflict stays pending until the existing submission is recovered", async () => {
+  let postCount = 0;
+  const mounted = mountComposer({
+    draft: {
+      intentId: "proof-intent-03",
+      title: "合成证明",
+      sourceMarkdown: "正文",
+      submissionPending: false
+    },
+    respond(options) {
+      if (options.method === "GET") {
+        return {
+          status: 200,
+          body: { found: true, kind: "topic", topicId: 118, postNumber: 1, state: "pending", version: 1 }
+        };
+      }
+      postCount += 1;
+      return { status: 409, body: { error: { message: "请求标识已用于其他内容。" } } };
+    }
+  });
+  mounted.definition.onLoad.call(mounted.page, { mode: "proof" });
+
+  await mounted.definition.submit.call(mounted.page);
+  assert.equal(mounted.page.data.submissionPending, true);
+  await mounted.definition.submit.call(mounted.page);
+
+  assert.equal(postCount, 1);
+  assert.deepEqual(mounted.requests.map((request) => request.method), ["POST", "GET"]);
+  assert.equal(mounted.page.data.ok, true);
+  assert.equal(mounted.page.data.submissionPending, false);
+});
