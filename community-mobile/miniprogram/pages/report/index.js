@@ -13,6 +13,17 @@ function validSaved(saved, topicId, postNumber) {
     saved.topicId === Number(topicId) && saved.postNumber === Number(postNumber);
 }
 
+function validDraft(saved, topicId, postNumber) {
+  return saved && typeof saved === "object" && !Array.isArray(saved) &&
+    typeof saved.intentId === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(saved.intentId) &&
+    ["", "abuse", "spam", "unverified-batch"].includes(saved.ruleCode) &&
+    typeof saved.note === "string" && saved.topicId === Number(topicId) && saved.postNumber === Number(postNumber);
+}
+
+function sameStored(a, b) {
+  return a.present === b.present && JSON.stringify(a.value) === JSON.stringify(b.value);
+}
+
 function readStored(key) {
   const value = wx.getStorageSync(key);
   if (value === "" || value === null || value === undefined) {
@@ -25,7 +36,7 @@ function readStored(key) {
 Page({
   data: {
     topicId: "", postNumber: "", ruleCode: "", note: "", message: "", ok: false,
-    submitting: false, submissionPending: false, storageCorrupt: false
+    submitting: false, submissionPending: false, storageCorrupt: false, draftCorrupt: false, draftSaveFailed: false
   },
   onLoad(query) {
     this.active = true;
@@ -47,42 +58,139 @@ Page({
     this.ownerServer = server;
     this.ownerLoaded = true;
     this.storageKey = owner && `community.report.pending.${encodeURIComponent(server)}.${encodeURIComponent(owner)}.${encodeURIComponent(this.data.topicId)}.${encodeURIComponent(this.data.postNumber)}`;
+    this.draftKey = owner && `community.report.draft.${encodeURIComponent(server)}.${encodeURIComponent(owner)}.${encodeURIComponent(this.data.topicId)}.${encodeURIComponent(this.data.postNumber)}`;
     let saved;
     let present = false;
+    let draft = { present: false, value: undefined };
     try {
       if (this.storageKey) {
         const stored = readStored(this.storageKey);
         saved = stored.value;
         present = stored.present;
+        draft = readStored(this.draftKey);
       }
       this.storageError = false;
     } catch (_) {
       this.storageError = true;
     }
     const corrupt = present && !validSaved(saved, this.data.topicId, this.data.postNumber);
+    const draftCorrupt = draft.present && !validDraft(draft.value, this.data.topicId, this.data.postNumber);
+    this.draftSnapshot = draft;
+    this.draftIntent = validDraft(draft.value, this.data.topicId, this.data.postNumber) ? draft.value.intentId : null;
     this.pendingBody = validSaved(saved, this.data.topicId, this.data.postNumber) ? saved : null;
+    const restored = !this.pendingBody && !corrupt && !draftCorrupt && draft.present ? draft.value : null;
     this.setData({
-      ruleCode: this.pendingBody ? this.pendingBody.ruleCode : "",
-      note: this.pendingBody ? this.pendingBody.note : "",
+      ruleCode: this.pendingBody ? this.pendingBody.ruleCode : restored ? restored.ruleCode : "",
+      note: this.pendingBody ? this.pendingBody.note : restored ? restored.note : "",
       submissionPending: Boolean(this.pendingBody), storageCorrupt: corrupt, submitting: false, ok: false,
+      draftCorrupt, draftSaveFailed: false,
       message: this.storageError ? "无法读取本地举报记录，请检查存储后重试。"
         : corrupt ? "本机举报记录已损坏，无法确认上次结果。"
-        : this.pendingBody ? "上次举报结果未确认，继续前将先查询。" : ""
+        : this.pendingBody ? "上次举报结果未确认，继续前将先查询。"
+        : draftCorrupt ? "本机举报草稿已损坏，请先处理原记录。" : restored ? "已恢复尚未提交的举报草稿。" : ""
     });
   },
+  currentOwner() {
+    const session = loadSession();
+    return this.active && Boolean(this.owner && this.ownerToken) && ownerOf(session) === this.owner &&
+      session.token === this.ownerToken && session.generation === this.ownerGeneration && origin() === this.ownerServer;
+  },
+  saveDraft() {
+    if (!this.currentOwner() || !this.draftKey || this.data.draftCorrupt) return false;
+    try {
+      const current = readStored(this.draftKey);
+      if (!sameStored(current, this.draftSnapshot)) {
+        this.setData({ draftCorrupt: true, message: "本机草稿已变化，请重新打开后检查。" });
+        return false;
+      }
+      const intentId = this.draftIntent || `report-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+      const draft = { topicId: Number(this.data.topicId), postNumber: Number(this.data.postNumber),
+        ruleCode: this.data.ruleCode, note: this.data.note, intentId };
+      if (!validDraft(draft, this.data.topicId, this.data.postNumber)) throw new Error("invalid draft");
+      this.draftIntent = intentId;
+      wx.setStorageSync(this.draftKey, draft);
+      this.draftSnapshot = { present: true, value: draft };
+      this.setData({ draftSaveFailed: false });
+      return true;
+    } catch (_) {
+      this.setData({ draftSaveFailed: true, message: "举报草稿未能保存，请先复制说明或检查本机存储。" });
+      return false;
+    }
+  },
   choose(event) {
-    if (!this.data.submitting && !this.data.submissionPending && !this.data.storageCorrupt && !this.data.ok) {
-      this.setData({ ruleCode: event.currentTarget.dataset.code });
+    if (!this.currentOwner()) { this.loadOwner(); return; }
+    const code = event.currentTarget.dataset.code;
+    if (!this.data.submitting && !this.data.submissionPending && !this.data.storageCorrupt && !this.data.draftCorrupt && !this.data.ok &&
+        ["abuse", "spam", "unverified-batch"].includes(code)) {
+      this.setData({ ruleCode: code });
+      this.saveDraft();
     }
   },
   edit(event) {
-    if (!this.data.submitting && !this.data.submissionPending && !this.data.storageCorrupt && !this.data.ok) {
+    if (!this.currentOwner()) { this.loadOwner(); return; }
+    if (!this.data.submitting && !this.data.submissionPending && !this.data.storageCorrupt && !this.data.draftCorrupt && !this.data.ok &&
+        typeof event.detail.value === "string") {
       this.setData({ note: event.detail.value });
+      this.saveDraft();
     }
   },
   clearStored(intentId) {
     const saved = wx.getStorageSync(this.storageKey);
     if (saved && saved.intentId === intentId) wx.removeStorageSync(this.storageKey);
+  },
+  retireMatchingDraft(body) {
+    const draft = readStored(this.draftKey);
+    if (!draft.present || !validDraft(draft.value, this.data.topicId, this.data.postNumber)) return;
+    if (draft.value.intentId !== body.intentId || draft.value.ruleCode !== body.ruleCode ||
+        draft.value.note.trim() !== body.note) return;
+    wx.removeStorageSync(this.draftKey);
+    this.draftSnapshot = readStored(this.draftKey);
+    this.draftIntent = null;
+  },
+  restoreRejectedDraft(body) {
+    const draft = readStored(this.draftKey);
+    if (draft.present && (!validDraft(draft.value, this.data.topicId, this.data.postNumber) ||
+        draft.value.intentId !== body.intentId || draft.value.ruleCode !== body.ruleCode ||
+        draft.value.note.trim() !== body.note)) throw new Error("another draft exists");
+    if (!draft.present) wx.setStorageSync(this.draftKey, { ...body });
+    this.draftSnapshot = readStored(this.draftKey);
+    this.draftIntent = body.intentId;
+  },
+  discardDraft() {
+    if (this.data.submitting || this.data.submissionPending || !this.currentOwner() || !this.draftKey) return;
+    const key = this.draftKey;
+    const session = loadSession();
+    const server = origin();
+    let snapshot;
+    try {
+      snapshot = readStored(key);
+      if (!sameStored(snapshot, this.draftSnapshot)) {
+        this.setData({ message: "本机草稿已变化，请重新打开后检查。" });
+        return;
+      }
+    } catch (_) { this.setData({ message: "无法读取本机草稿，请检查存储。" }); return; }
+    wx.showModal({
+      title: "清除未提交的举报草稿？",
+      content: "清除后无法恢复这份本机草稿。",
+      confirmText: "确认清除",
+      success: (answer) => {
+        if (!answer.confirm || !this.active) return;
+        const now = loadSession();
+        if (ownerOf(now) !== this.owner || now.token !== session.token || now.generation !== session.generation ||
+            origin() !== server || this.draftKey !== key) { this.loadOwner(); return; }
+        try {
+          if (!sameStored(readStored(key), snapshot)) {
+            this.setData({ draftCorrupt: true, message: "本机草稿已变化，请重新打开后检查。" });
+            return;
+          }
+          if (snapshot.present) wx.removeStorageSync(key);
+          this.draftSnapshot = readStored(key);
+          this.draftIntent = null;
+          this.setData({ ruleCode: "", note: "", draftCorrupt: false, draftSaveFailed: false,
+            message: "未提交的举报草稿已清除。" });
+        } catch (_) { this.setData({ message: "草稿未能清除，请检查本机存储。" }); }
+      }
+    });
   },
   discard() {
     if (this.data.submitting || (!this.data.submissionPending && !this.data.storageCorrupt)) return;
@@ -118,8 +226,9 @@ Page({
           }
           wx.removeStorageSync(key);
           this.pendingBody = null;
-          this.setData({ ruleCode: "", note: "", submissionPending: false, storageCorrupt: false,
-            ok: false, message: "本机记录已清除。请确认原举报情况后再提交。" });
+          this.ownerLoaded = false;
+          this.loadOwner();
+          this.setData({ message: "本机记录已清除。请确认原举报情况后再提交。" });
         } catch (_) { this.setData({ message: "本机记录未能清除，请检查存储后重试。" }); }
       }
     });
@@ -137,7 +246,7 @@ Page({
       this.setData({ message: "账号注销处理中或已注销，请确认账号状态后再操作。" });
       return;
     }
-    if (this.storageError || this.data.storageCorrupt) {
+    if (this.storageError || this.data.storageCorrupt || (!this.pendingBody && this.data.draftCorrupt)) {
       this.setData({ message: "无法读取本地举报记录，请检查存储后重试。" });
       return;
     }
@@ -173,10 +282,11 @@ Page({
     };
     const recovering = Boolean(this.pendingBody);
     if (!recovering) {
+      if (!this.saveDraft()) return;
       const body = reportBody({
         topicId: this.data.topicId, postNumber: this.data.postNumber,
         ruleCode: this.data.ruleCode, note: this.data.note.trim(),
-        intentId: `report-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+        intentId: this.draftIntent
       });
       try {
         wx.setStorageSync(this.storageKey, body);
@@ -187,6 +297,11 @@ Page({
       this.pendingBody = body;
     }
     this.setData({ submitting: true, submissionPending: true, message: "正在确认举报…" });
+    try { this.retireMatchingDraft(this.pendingBody); }
+    catch (_) {
+      this.setData({ submitting: false, message: "本机草稿未能安全整理，举报尚未发送，请检查存储后重试。" });
+      return;
+    }
     let result;
     if (recovering) {
       result = await request(`/api/v1/me/submissions/report/${encodeURIComponent(this.pendingBody.intentId)}`, { method: "GET" });
@@ -205,7 +320,11 @@ Page({
     if (!current()) return;
     if (!result.ok) {
       if (!recovering && result.status >= 400 && result.status < 500 && result.status !== 409) {
-        try { this.clearStored(this.pendingBody.intentId); this.pendingBody = null; } catch (_) { /* Keep the original request for safety. */ }
+        try {
+          this.restoreRejectedDraft(this.pendingBody);
+          this.clearStored(this.pendingBody.intentId);
+          this.pendingBody = null;
+        } catch (_) { /* Keep the original request for safety. */ }
       }
       this.setData({ submitting: false, submissionPending: Boolean(this.pendingBody), ok: false,
         message: this.pendingBody ? "举报结果尚未确认，请保持内容并重试。" : (result.error && result.error.message) || "举报没有提交。" });

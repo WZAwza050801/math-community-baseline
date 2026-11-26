@@ -28,6 +28,11 @@ function setup(response) {
 
 test('confirmed account closure removes only the matching report records', async () => {
   const x = setup((opts) => opts.success({ statusCode: 200, data: { closureId: 'ok' } }));
+  const draftKey = (owner, server) => `community.report.draft.${encodeURIComponent(server)}.${encodeURIComponent(owner)}.102.2`;
+  const draft = { topicId: 102, postNumber: 2, ruleCode: '', note: 'unfinished', intentId: 'report-test' };
+  x.storage.set(draftKey('a', x.server), draft);
+  x.storage.set(draftKey('b', x.server), draft);
+  x.storage.set(draftKey('a', 'http://other'), draft);
   const before = JSON.parse(x.storage.get('community.session'));
   before.suspendedDrafts = [
     { owner: 'a', server: x.server, drafts: { proof: { title: 'old A' } } },
@@ -38,6 +43,9 @@ test('confirmed account closure removes only the matching report records', async
   assert.equal(x.storage.has(x.key('a', x.server, 2)), false);
   assert.equal(x.storage.has(x.key('b', x.server, 2)), true);
   assert.equal(x.storage.has(x.key('a', 'http://other', 2)), true);
+  assert.equal(x.storage.has(draftKey('a', x.server)), false);
+  assert.equal(x.storage.has(draftKey('b', x.server)), true);
+  assert.equal(x.storage.has(draftKey('a', 'http://other')), true);
   assert.deepEqual(JSON.parse(x.storage.get('community.session')).suspendedDrafts.map((item) => item.owner), ['b']);
 });
 

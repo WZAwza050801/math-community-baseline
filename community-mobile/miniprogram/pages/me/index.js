@@ -13,9 +13,10 @@ function ownerKey(server, session) {
 
 function reportKeys(server, owner) {
   if (typeof wx.getStorageInfoSync !== "function") throw new Error("storage enumeration unavailable");
-  const prefix = `community.report.pending.${encodeURIComponent(server)}.${encodeURIComponent(owner)}.`;
-  return wx.getStorageInfoSync().keys.filter((key) =>
-    typeof key === "string" && key.startsWith(prefix) && /^[1-9]\d*\.[1-9]\d*$/.test(key.slice(prefix.length)));
+  const prefixes = ["pending", "draft"].map((kind) =>
+    `community.report.${kind}.${encodeURIComponent(server)}.${encodeURIComponent(owner)}.`);
+  return wx.getStorageInfoSync().keys.filter((key) => typeof key === "string" && prefixes.some((prefix) =>
+    key.startsWith(prefix) && /^[1-9]\d*\.[1-9]\d*$/.test(key.slice(prefix.length))));
 }
 
 function snapshotReports(server, owner) {
