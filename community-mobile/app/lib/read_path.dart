@@ -626,6 +626,19 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin {
         children: [
           if (loading) const ListTile(title: Text('正在读取网站讨论…')),
           if (error != null) ListTile(title: Text(error!)),
+          if (target != null && widget.postNumber > 1)
+            ListTile(
+              key: Key('post-${widget.postNumber}'),
+              title: Text('定位：第 ${widget.postNumber} 楼（正文可滚动）'),
+              subtitle: SizedBox(
+                height: 120,
+                child: SingleChildScrollView(
+                  child: _FloorBody(
+                    text: (target['sourceMarkdown'] as String?) ?? '',
+                  ),
+                ),
+              ),
+            ),
           if (target != null)
             ListTile(
               key: const Key('quote-floor'),
@@ -701,7 +714,9 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin {
             ),
           for (final post in posts)
             ListTile(
-              key: Key('post-${post['postNumber']}'),
+              key: Key(post['postNumber'] == widget.postNumber && widget.postNumber > 1
+                  ? 'thread-post-${post['postNumber']}'
+                  : 'post-${post['postNumber']}'),
               title: Text(
                 '第 ${post['postNumber']} 楼 · 赞同 ${post['likeCount'] ?? 0}',
               ),

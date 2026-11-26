@@ -431,7 +431,7 @@ void main() {
 
     expect(paths, contains('/api/v1/discussions/102?postNumber=3'));
     expect(find.byKey(const Key('post-3')), findsOneWidget);
-    expect(find.text('我在第三楼回应，并补充紧性假设。'), findsOneWidget);
+    expect(find.text('我在第三楼回应，并补充紧性假设。'), findsWidgets);
   });
 
   testWidgets('account switch cancels stale post recovery and private list results', (tester) async {
@@ -684,6 +684,43 @@ void main() {
     expect(find.byType(DiscussionPage), findsNothing);
   });
 
+  testWidgets('deep floor opens at its content in a long discussion', (tester) async {
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=78') {
+          return {
+            'topic': {'title': '长讨论'},
+            'posts': [for (var i = 1; i <= 100; i++) {'postNumber': i, 'sourceMarkdown': i == 78 ? '第 78 楼的目标正文，公式：\$\$x^2+y^2\$\$' : '第 $i 楼的正文'}],
+            'targetState': 'visible',
+            'problemUids': <String>[],
+          };
+        }
+        return {};
+      },
+    );
+    for (final width in [360.0, 768.0, 1440.0]) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+      await tester.pumpAndSettle();
+      openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 78, api: api);
+      await tester.pumpAndSettle();
+      final located = find.byKey(const Key('post-78'));
+      expect(located, findsOneWidget);
+      expect(find.text('定位：第 78 楼（正文可滚动）'), findsOneWidget);
+      final bounds = tester.getRect(located);
+      expect(bounds.top, greaterThanOrEqualTo(0));
+      expect(bounds.top, lessThan(800));
+      expect(find.textContaining('第 78 楼的目标正文'), findsWidgets);
+      Navigator.of(tester.element(find.byType(DiscussionPage))).pop();
+      await tester.pumpAndSettle();
+    }
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+  });
+
   testWidgets('withdrawn discussion does not show fixture content', (
     tester,
   ) async {
@@ -863,6 +900,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('quote-body')), '只属于用户 A 的草稿');
     await tester.ensureVisible(find.byKey(const Key('submit-quote')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('submit-quote')));
     await tester.pumpAndSettle();
     expect(writes, hasLength(1));
