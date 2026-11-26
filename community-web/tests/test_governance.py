@@ -143,7 +143,7 @@ def test_w36_submission_status_is_private_and_reflects_review(client):
     assert "title" not in pending.json()
     assert "sourceMarkdown" not in pending.json()
     invalid_kind = client.get(
-        f"/api/v1/me/submissions/report/{intent_id}", headers=author
+        f"/api/v1/me/submissions/unknown/{intent_id}", headers=author
     )
     assert invalid_kind.status_code == 422
 
@@ -172,6 +172,26 @@ def test_w36_submission_status_is_private_and_reflects_review(client):
     ).json()
     assert published["state"] == "published"
     assert published["version"] == 2
+
+
+def test_report_submission_status_is_private_and_only_confirms_receipt(client):
+    reporter = login(client, "lin.an@campus.example")
+    path = "/api/v1/me/submissions/report/report-recovery-01"
+    assert client.get(path, headers=reporter).json() == {"found": False}
+    response = client.post("/api/v1/reports", headers=reporter, json={
+        "topicId": 102, "postNumber": 2, "ruleCode": "abuse",
+        "note": "仅举报人本人填写的私密说明", "intentId": "report-recovery-01",
+    })
+    assert response.status_code == 200
+    status = client.get(path, headers=reporter)
+    assert status.headers["cache-control"] == "private, no-store"
+    assert status.json() == {
+        "found": True, "kind": "report", "reportId": response.json()["reportId"]
+    }
+    other = login(client, "qiao.bei@outside.example")
+    assert client.get(path, headers=other).json() == {"found": False}
+    client.cookies.clear()
+    assert client.get(path).status_code == 401
 
 
 def test_w36_reply_submission_status(client):

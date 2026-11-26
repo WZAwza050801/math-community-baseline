@@ -1783,10 +1783,10 @@ def _my_posts(conn, user) -> dict:
 
 
 def _submission_status(conn, user, kind: str, intent_id: str) -> dict:
-    actions = {"topic": "create-topic", "reply": "reply", "revision": "revise"}
+    actions = {"topic": "create-topic", "reply": "reply", "revision": "revise", "report": "report"}
     action = actions.get(kind)
     if action is None:
-        raise ApiError(422, "invalid_field", "提交类型无效。", {"kind": "请选择主题、回复或修订。"})
+        raise ApiError(422, "invalid_field", "提交类型无效。", {"kind": "请选择主题、回复、修订或举报。"})
     if not INTENT.fullmatch(intent_id):
         raise ApiError(422, "invalid_field", "请求标识无效。", {"intentId": "请求标识无效。"})
 
@@ -1798,6 +1798,8 @@ def _submission_status(conn, user, kind: str, intent_id: str) -> dict:
         return {"found": False}
 
     original = json.loads(intent["response_json"])
+    if kind == "report":
+        return {"found": True, "kind": "report", "reportId": original["reportId"]}
     topic_id = int(original["topicId"])
     post_number = int(original.get("postNumber", 1))
     if kind in {"topic", "revision"}:

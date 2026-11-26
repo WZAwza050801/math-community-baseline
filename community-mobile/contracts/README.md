@@ -17,10 +17,12 @@ uv run python -m site_app.export_contract
 
 ```text
 GET /api/v1/me/submissions/{kind}/{intentId}
-kind = topic | reply | revision
+kind = topic | reply | revision | report
 ```
 
 查询使用当前会话身份，不接收用户编号。未找到时返回 `{"found": false}`；找到时只返回提交类型、主题编号、楼层编号、当前状态、版本和提交编号，不返回标题、正文或请求摘要。退回修订按主题当前审核状态返回。客户端只在前次提交结果未知时调用；若未找到，用完全相同的请求内容、版本和 `intentId` 重试。该接口不得缓存。
+
+举报可使用相同接口的 `kind=report` 确认是否已受理。找到时仅返回 `{"found": true, "kind": "report", "reportId": "…"}`；不返回举报说明、被举报对象或站务处理状态。未找到时仍为 `{"found": false}`，查询限定当前举报人且不得缓存。此结果只表示已受理，不代表举报成立或审核已结束。
 
 `GET /api/v1/me/posts` 仅返回当前账号的发布记录，并使用 `Cache-Control: private, no-store`。对 `needs_revision` 的主题，该响应额外包含本人原稿 `sourceMarkdown`，用于预填修订编辑器；其他状态不返回正文。不得将该字段放入公开资料或跨账号响应。
 

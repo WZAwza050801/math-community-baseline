@@ -1,6 +1,7 @@
 <view class="wrap">
   <view class="title">举报第 {{postNumber}} 楼</view>
   <view class="meta">举报只进入站务队列，不会改变风评。数学上的质疑请用引用回复。</view>
+  <view class="meta">结果未确认时，举报内容会暂存在本机，用于恢复提交。</view>
   <view wx:if="{{message}}" class="{{ok ? 'meta' : 'state'}}">{{message}}</view>
   <view class="row" data-code="abuse" bindtap="choose">辱骂或人身攻击</view>
   <view class="row" data-code="spam" bindtap="choose">垃圾信息</view>
@@ -8,7 +9,7 @@
   <view class="meta">已选：{{ruleCode || "未选"}}</view>
   <view class="field">
     <view class="meta">说明</view>
-    <textarea value="{{note}}" data-field="note" bindinput="edit" />
+    <textarea value="{{note}}" data-field="note" bindinput="edit" disabled="{{submitting || submissionPending || ok}}" />
   </view>
-  <view class="row" bindtap="submit">提交举报</view>
+  <button bindtap="submit" disabled="{{submitting || ok}}">{{submitting ? '提交中…' : submissionPending ? '确认上次举报' : ok ? '已提交' : '提交举报'}}</button>
 </view>

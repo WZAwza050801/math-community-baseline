@@ -103,6 +103,51 @@ test.after(() => {
   }
 });
 
+test("report page recovers a lost response against the isolated site", async () => {
+  const session = await login("lin.an@campus.example");
+  const storage = new Map();
+  let definition;
+  let postCount = 0;
+  let acceptedId;
+  global.getApp = () => ({ globalData: { apiBase: origin } });
+  global.Page = (page) => { definition = page; };
+  global.wx = {
+    getStorageSync(key) { return key === "community.session" ? JSON.stringify(session) : storage.get(key); },
+    setStorageSync(key, value) { storage.set(key, value); },
+    removeStorageSync(key) { storage.delete(key); },
+    async request(options) {
+      const response = await fetch(options.url, {
+        method: options.method, headers: options.header,
+        body: options.data ? JSON.stringify(options.data) : undefined
+      });
+      const body = await response.json();
+      if (options.method === "POST") {
+        postCount++;
+        assert.equal(response.status, 200);
+        acceptedId = body.reportId;
+        options.fail(new Error("response deliberately dropped"));
+      } else options.success({ statusCode: response.status, data: body });
+    }
+  };
+  const modulePath = require.resolve("../pages/report/index");
+  delete require.cache[modulePath];
+  require(modulePath);
+  const makePage = () => Object.assign({}, definition, {
+    data: { ...definition.data }, setData(value) { Object.assign(this.data, value); }
+  });
+  const page = makePage();
+  page.onLoad({ topicId: "102", postNumber: "2" });
+  page.choose({ currentTarget: { dataset: { code: "abuse" } } });
+  page.edit({ detail: { value: "隔离测试举报" } });
+  await page.submit();
+  const reopened = makePage();
+  reopened.onLoad({ topicId: "102", postNumber: "2" });
+  await reopened.submit();
+  assert.equal(postCount, 1);
+  assert.equal(reopened.data.ok, true);
+  assert.ok(reopened.data.message.includes(acceptedId));
+});
+
 test("same account, problem and floor across the shared client", async () => {
   const home = await callApi(fetch, origin, { path: "/api/v1/home" });
   assert.deepEqual(home.body.topTopics.map((item) => item.id), demo.topTopicIds);
