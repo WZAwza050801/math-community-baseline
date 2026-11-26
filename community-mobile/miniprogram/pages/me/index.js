@@ -34,7 +34,8 @@ function emptyPrivate() {
     entries: [], notifications: [], trust: "", netPoints: "", nickname: "",
     bio: "", researchAreas: "", campusBadgeVisible: false, campusEligible: false,
     decisionId: "", reason: "", blockHandle: "", closureEmail: "",
-    closurePassword: "", confirmation: "", publicView: "", message: "", hasSuspendedDrafts: false, hasLegacyDrafts: false
+    closurePassword: "", confirmation: "", publicView: "", message: "", hasSuspendedDrafts: false, hasLegacyDrafts: false,
+    postsState: "loading", reputationState: "loading", notificationsState: "loading", profileState: "loading"
   };
 }
 
@@ -63,7 +64,11 @@ Page({
     message: "",
     publicView: "",
     hasSuspendedDrafts: false,
-    hasLegacyDrafts: false
+    hasLegacyDrafts: false,
+    postsState: "loading",
+    reputationState: "loading",
+    notificationsState: "loading",
+    profileState: "loading"
   },
   onShow() {
     this.refresh();
@@ -72,15 +77,20 @@ Page({
     const session = loadSession();
     const server = origin();
     const epoch = this.refreshEpoch = (this.refreshEpoch || 0) + 1;
-    const owner = ownerKey(server, session);
+    const owner = session.token ? ownerKey(server, session) : null;
     if (this.displayOwner !== owner) {
       this.displayOwner = owner;
+      this.profileEdits = {};
+      this.profileEditRevision = 0;
       this.setData(emptyPrivate());
     }
-    if (!session.user) {
+    if (!session.user || !session.token) {
       this.setData({ ...emptyPrivate(), hasSuspendedDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.length) });
       return;
     }
+    this.setData({ signedIn: true, handle: session.user.handle,
+      emailVerified: Boolean(session.user.emailVerified), postsState: "loading", reputationState: "loading",
+      notificationsState: "loading", profileState: "loading" });
     const current = () => this.refreshEpoch === epoch && sameSession(session, loadSession()) && origin() === server;
     const accept = (result) => {
       if (!current()) return false;
@@ -120,12 +130,18 @@ Page({
       notifications: notifications.ok ? notifications.body.items || [] : [],
       trust: reputation.ok ? reputation.body.publicTrustLevel : "",
       netPoints: reputation.ok ? String(reputation.body.netPoints) : "",
-      nickname: self.nickname || (visible ? visible.nickname : ""),
-      bio: self.bio || "",
-      researchAreas: (self.researchAreas || []).join("、"),
-      campusBadgeVisible: Boolean(self.campusBadgeVisible),
-      campusEligible: Boolean(self.campusEligible),
-      publicView: visible ? `${visible.nickname} · ${visible.publicTrustLevel}` : "",
+      ...(me.ok ? {
+        ...(!(this.profileEdits || {}).nickname ? { nickname: self.nickname || (visible ? visible.nickname : "") } : {}),
+        ...(!(this.profileEdits || {}).bio ? { bio: self.bio || "" } : {}),
+        ...(!(this.profileEdits || {}).researchAreas ? { researchAreas: (self.researchAreas || []).join("、") } : {}),
+        ...(!(this.profileEdits || {}).campusBadgeVisible ? { campusBadgeVisible: Boolean(self.campusBadgeVisible) } : {}),
+        campusEligible: Boolean(self.campusEligible)
+      } : {}),
+      publicView: visible ? `${visible.nickname} · ${visible.publicTrustLevel}` : "暂时无法读取",
+      postsState: posts.ok ? "ready" : "error",
+      reputationState: reputation.ok ? "ready" : "error",
+      notificationsState: notifications.ok ? "ready" : "error",
+      profileState: me.ok ? "ready" : "error",
       hasSuspendedDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.length),
       hasLegacyDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.some((item) =>
         item && item.owner === session.user.forumUserId && item.server === null)),
@@ -378,21 +394,30 @@ Page({
       url: `/pages/composer/index?mode=revise&topicId=${topicId}&expectedVersion=${expectedVersion}`
     });
   },
+  markProfileEdited(field) {
+    this.profileEditRevision = (this.profileEditRevision || 0) + 1;
+    this.profileEdits = { ...this.profileEdits, [field]: this.profileEditRevision };
+  },
   editNickname(event) {
+    this.markProfileEdited("nickname");
     this.setData({ nickname: event.detail.value });
   },
   editBio(event) {
+    this.markProfileEdited("bio");
     this.setData({ bio: event.detail.value });
   },
   editAreas(event) {
+    this.markProfileEdited("researchAreas");
     this.setData({ researchAreas: event.detail.value });
   },
   toggleBadge(event) {
+    this.markProfileEdited("campusBadgeVisible");
     this.setData({ campusBadgeVisible: Boolean(event.detail.value.length) });
   },
   async saveProfile() {
     const context = this.privateContext();
     if (!context) return;
+    const submittedEdits = { ...this.profileEdits };
     const areas = this.data.researchAreas.split(/[、,，]/).map((item) => item.trim()).filter(Boolean);
     const result = await request("/api/v1/me", {
       method: "PUT",
@@ -407,7 +432,12 @@ Page({
     this.setData({
       message: result.ok ? "公开资料已更新。" : ((result.error && result.error.message) || "资料没有保存。")
     });
-    if (result.ok) this.refresh();
+    if (result.ok) {
+      for (const field of Object.keys(submittedEdits)) {
+        if (this.profileEdits && this.profileEdits[field] === submittedEdits[field]) delete this.profileEdits[field];
+      }
+      this.refresh();
+    }
   },
   async openNotice(event) {
     const context = this.privateContext();

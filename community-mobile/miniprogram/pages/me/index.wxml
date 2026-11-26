@@ -10,31 +10,39 @@
     <view wx:if="{{hasSuspendedDrafts}}" class="row" bindtap="discardSuspendedDrafts">清除本机待恢复草稿</view>
     <view class="meta">{{handle}} · {{emailVerified ? '邮箱已验证' : '邮箱未验证'}}</view>
     <view class="meta">公开身份：{{publicView}}</view>
-    <view class="meta">本人风评 {{trust}} · {{netPoints}}</view>
+    <view wx:if="{{reputationState === 'ready'}}" class="meta">本人风评 {{trust}} · {{netPoints}}</view>
     <view class="row" bindtap="compose">发表证明</view>
     <view class="row" bindtap="submitNews">投稿新闻</view>
     <view class="panel">
       <view class="hot-title">资料设置</view>
-      <input value="{{nickname}}" bindinput="editNickname" placeholder="昵称" />
-      <textarea value="{{bio}}" bindinput="editBio" placeholder="简介" />
-      <input value="{{researchAreas}}" bindinput="editAreas" placeholder="研究方向，用顿号或逗号分隔" />
-      <checkbox-group wx:if="{{campusEligible}}" bindchange="toggleBadge">
-        <label><checkbox value="on" checked="{{campusBadgeVisible}}" />在公开资料显示校内标识</label>
-      </checkbox-group>
-      <view class="row" bindtap="saveProfile">保存公开资料</view>
+      <view wx:if="{{profileState === 'loading'}}" class="empty">正在读取资料…</view>
+      <view wx:elif="{{profileState === 'error'}}" class="state" bindtap="refresh">资料读取失败，点击重试。已输入的内容会保留。</view>
+      <block wx:else>
+        <input value="{{nickname}}" bindinput="editNickname" placeholder="昵称" />
+        <textarea value="{{bio}}" bindinput="editBio" placeholder="简介" />
+        <input value="{{researchAreas}}" bindinput="editAreas" placeholder="研究方向，用顿号或逗号分隔" />
+        <checkbox-group wx:if="{{campusEligible}}" bindchange="toggleBadge">
+          <label><checkbox value="on" checked="{{campusBadgeVisible}}" />在公开资料显示校内标识</label>
+        </checkbox-group>
+        <view class="row" bindtap="saveProfile">保存公开资料</view>
+      </block>
     </view>
     <view class="panel">
       <view class="hot-title">站内通知</view>
-      <view wx:if="{{!notifications.length}}" class="empty">还没有通知。</view>
-      <view class="row" wx:for="{{notifications}}" wx:key="id" data-id="{{item.id}}" data-topic="{{item.topicId}}" data-post="{{item.postNumber}}" bindtap="openNotice">
+      <view wx:if="{{notificationsState === 'loading'}}" class="empty">正在读取通知…</view>
+      <view wx:elif="{{notificationsState === 'error'}}" class="state" bindtap="refresh">通知读取失败，点击重试。</view>
+      <view wx:elif="{{!notifications.length}}" class="empty">还没有通知。</view>
+      <view wx:if="{{notificationsState === 'ready'}}" class="row" wx:for="{{notifications}}" wx:key="id" data-id="{{item.id}}" data-topic="{{item.topicId}}" data-post="{{item.postNumber}}" bindtap="openNotice">
         <view>{{item.body}}</view>
         <view class="meta">{{item.read ? '已读' : '未读'}}<text wx:if="{{item.topicId}}"> · {{item.topicId}}/{{item.postNumber}}</text></view>
       </view>
     </view>
     <view class="panel">
       <view class="hot-title">我的发表</view>
-      <view wx:if="{{!topics.length}}" class="empty">还没有主题。</view>
-      <view class="row" wx:for="{{topics}}" wx:key="topicId">
+      <view wx:if="{{postsState === 'loading'}}" class="empty">正在读取主题…</view>
+      <view wx:elif="{{postsState === 'error'}}" class="state" bindtap="refresh">主题读取失败，点击重试。</view>
+      <view wx:elif="{{!topics.length}}" class="empty">还没有主题。</view>
+      <view wx:if="{{postsState === 'ready'}}" class="row" wx:for="{{topics}}" wx:key="topicId">
         <view>{{item.title}}</view>
         <view class="meta">{{item.publiclyListed ? '已公开' : item.state}}</view>
         <view wx:if="{{item.reviewReason}}" class="meta">退回理由：{{item.reviewReason}}</view>
@@ -43,8 +51,10 @@
     </view>
     <view class="panel">
       <view class="hot-title">我的回复</view>
-      <view wx:if="{{!replies.length}}" class="empty">还没有回复。</view>
-      <view class="row" wx:for="{{replies}}" wx:key="index" data-topic="{{item.topicId}}" data-post="{{item.postNumber}}" bindtap="openReply">
+      <view wx:if="{{postsState === 'loading'}}" class="empty">正在读取回复…</view>
+      <view wx:elif="{{postsState === 'error'}}" class="state" bindtap="refresh">回复读取失败，点击重试。</view>
+      <view wx:elif="{{!replies.length}}" class="empty">还没有回复。</view>
+      <view wx:if="{{postsState === 'ready'}}" class="row" wx:for="{{replies}}" wx:key="index" data-topic="{{item.topicId}}" data-post="{{item.postNumber}}" bindtap="openReply">
         <view>{{item.topicTitle}} · 第{{item.postNumber}}楼</view>
         <view class="meta">{{item.state === 'pending' ? '待审核' : item.state === 'published' ? '已发布' : item.state}}</view>
         <view class="meta">{{item.preview}}</view>
@@ -52,8 +62,10 @@
     </view>
     <view class="panel">
       <view class="hot-title">风评明细</view>
-      <view wx:if="{{!entries.length}}" class="empty">还没有处理记录。</view>
-      <view class="row" wx:for="{{entries}}" wx:key="decisionId" data-id="{{item.decisionId}}" bindtap="useDecision">
+      <view wx:if="{{reputationState === 'loading'}}" class="empty">正在读取风评明细…</view>
+      <view wx:elif="{{reputationState === 'error'}}" class="state" bindtap="refresh">风评明细读取失败，点击重试。</view>
+      <view wx:elif="{{!entries.length}}" class="empty">还没有处理记录。</view>
+      <view wx:if="{{reputationState === 'ready'}}" class="row" wx:for="{{entries}}" wx:key="decisionId" data-id="{{item.decisionId}}" bindtap="useDecision">
         <view>{{item.pointsDelta}} · {{item.reason}}</view>
         <view class="meta">申诉 {{item.appealState}} · {{item.topicId}}/{{item.postNumber}}</view>
         <view wx:if="{{item.restrictionKind === 'posting' && (item.restrictionActive === true || item.restrictionActive === false)}}" class="meta">{{item.restrictionEnforced === false ? '历史记录，未执行发表限制' : item.restrictionActive ? '发表限制生效中' : '本条发表限制已结束'}}<text wx:if="{{item.restrictionEnforced !== false && item.expiresAt}}">；截止时间：{{item.expiresAt}}</text><text wx:if="{{item.restrictionEnforced !== false && !item.expiresAt}}">；无预设截止时间</text></view>
