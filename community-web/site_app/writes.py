@@ -1221,6 +1221,8 @@ def _reply(conn, user, topic_id: int, payload: dict) -> dict:
     quote_number = quote.get("postNumber")
     excerpt = None
     if quote_topic or quote_number:
+        if _public_topic(conn, quote_topic) is None:
+            raise ApiError(404, "not_found", "要引用的楼层已经不能使用。")
         target = conn.execute(
             "SELECT source_markdown, state FROM posts WHERE topic_id = ? AND post_number = ?",
             (quote_topic, quote_number),
