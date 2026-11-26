@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -27,6 +27,7 @@ from site_app.read_api import (
     news_list,
     problem_detail,
     problem_list,
+    public_attachment,
     search,
     source_detail,
 )
@@ -124,7 +125,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/discussions/{topic_id}")
     def api_discussion(topic_id: int, request: Request, postNumber: int | None = None):
         with _conn(request) as conn:
-            return discussion_detail(conn, _origin(request), topic_id, post_number=postNumber, forum_ok=_forum_ok(request))
+            item = discussion_detail(conn, _origin(request), topic_id, post_number=postNumber, forum_ok=_forum_ok(request))
+        return JSONResponse(item, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/v1/attachments/{attachment_id}/content")
+    def api_attachment_content(attachment_id: str, request: Request):
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                   "Content-Security-Policy": "sandbox", "Cross-Origin-Resource-Policy": "same-origin"}
+        try:
+            with _conn(request) as conn:
+                attachment = public_attachment(conn, attachment_id, forum_ok=_forum_ok(request))
+        except ApiError as exc:
+            return JSONResponse(exc.body(), status_code=exc.status, headers=headers)
+        return Response(attachment["content"], media_type=attachment["media_type"], headers=headers)
 
     @app.get("/api/v1/problems")
     def api_problems(request: Request, cursor: str | None = None, limit: int = 20):
@@ -189,7 +202,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for post in item["posts"]:
             post["html"] = render_blocks(post["blocks"])
             post["reportIntent"] = "floor-report-" + secrets.token_hex(4)
-        return _page(request, "discussion.html", {"item": item})
+        response = _page(request, "discussion.html", {"item": item})
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/problems", response_class=HTMLResponse)
     def page_problems(request: Request):

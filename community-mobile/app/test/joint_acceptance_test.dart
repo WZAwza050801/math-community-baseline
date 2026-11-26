@@ -37,6 +37,8 @@ void main() {
       final third = (floor['posts'] as List)
           .cast<Map<String, dynamic>>()
           .firstWhere((post) => post['postNumber'] == 3);
+      expect((third['attachments'] as List).map((item) => item['id']).toList(),
+          ['demo-image-1', 'demo-pdf-1']);
       expect((third['sourceMarkdown'] as String).contains('仍需紧性假设'), isTrue);
       final blocks = (third['blocks'] as List).cast<Map<String, dynamic>>();
       expect(blocks.any((block) => block['type'] == 'code' && (block['text'] as String).contains('pending')), isTrue);

@@ -12,6 +12,11 @@ HIDDEN_TITLE = "HIDDEN-TITLE-113"
 WITHDRAWN_TITLE = "WITHDRAWN-SECRET-TITLE"
 FLOOR_SECRET = "FLOOR11-SECRET"
 
+DEMO_ATTACHMENTS = [
+    ("demo-image-1", "合成图示.png", "image/png", "synthetic-plot.png"),
+    ("demo-pdf-1", "合成讲义.pdf", "application/pdf", "synthetic-note.pdf"),
+]
+
 PROOF = """这一楼公开讲解一个尚未核验的想法。
 
 行内式子 \\( \\sum_{i=1}^{n} a_i \\) 仍需紧性假设。

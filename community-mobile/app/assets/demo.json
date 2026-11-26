@@ -329,6 +329,7 @@
             ]
           }
         ],
+        "attachments": [],
         "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-1"
@@ -354,6 +355,7 @@
             ]
           }
         ],
+        "attachments": [],
         "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-2"
@@ -472,6 +474,22 @@
             ]
           }
         ],
+        "attachments": [
+          {
+            "id": "demo-image-1",
+            "name": "合成图示.png",
+            "mediaType": "image/png",
+            "size": 853,
+            "contentPath": "/api/v1/attachments/demo-image-1/content"
+          },
+          {
+            "id": "demo-pdf-1",
+            "name": "合成讲义.pdf",
+            "mediaType": "application/pdf",
+            "size": 694,
+            "contentPath": "/api/v1/attachments/demo-pdf-1/content"
+          }
+        ],
         "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-3"
@@ -497,6 +515,7 @@
             ]
           }
         ],
+        "attachments": [],
         "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-4"
@@ -522,6 +541,7 @@
             ]
           }
         ],
+        "attachments": [],
         "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-5"
@@ -547,6 +567,7 @@
             ]
           }
         ],
+        "attachments": [],
         "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-6"
@@ -572,6 +593,7 @@
             ]
           }
         ],
+        "attachments": [],
         "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-7"
@@ -597,6 +619,7 @@
             ]
           }
         ],
+        "attachments": [],
         "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-8"
@@ -622,6 +645,7 @@
             ]
           }
         ],
+        "attachments": [],
         "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-9"
@@ -647,6 +671,7 @@
             ]
           }
         ],
+        "attachments": [],
         "likeCount": 0,
         "quoteRef": null,
         "publicUrl": "http://127.0.0.1:8000/discussions/102#post-10"

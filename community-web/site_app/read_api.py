@@ -726,6 +726,16 @@ def _post_payload(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) -> di
         "SELECT COUNT(*) FROM likes WHERE topic_id = ? AND post_number = ?",
         (row["topic_id"], row["post_number"]),
     ).fetchone()[0]
+    attachments = []
+    for item in conn.execute(
+        "SELECT id, name, media_type, length(content) AS size FROM attachments "
+        "WHERE topic_id = ? AND post_number = ? AND state = 'published' ORDER BY id",
+        (row["topic_id"], row["post_number"]),
+    ):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", item["id"]):
+            continue
+        attachments.append({"id": item["id"], "name": item["name"], "mediaType": item["media_type"],
+                            "size": item["size"], "contentPath": f"/api/v1/attachments/{item['id']}/content"})
     return {
         "postId": row["id"],
         "topicId": row["topic_id"],
@@ -734,10 +744,30 @@ def _post_payload(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) -> di
         "createdAt": row["created_at"],
         "sourceMarkdown": row["source_markdown"],
         "blocks": parse_blocks(row["source_markdown"]),
+        "attachments": attachments,
         "likeCount": like_count,
         "quoteRef": _quote_ref(conn, row, origin),
         "publicUrl": _floor_url(origin, row["topic_id"], row["post_number"]),
     }
+
+
+def public_attachment(conn: sqlite3.Connection, attachment_id: str, *, forum_ok: bool) -> sqlite3.Row:
+    if not forum_ok:
+        raise ApiError(503, "forum_unavailable", "附件暂时不能核对，请稍后再试。")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", attachment_id):
+        raise ApiError(404, "not_found", "附件已撤下或不存在。")
+    row = conn.execute(
+        """SELECT a.media_type, a.content FROM attachments a
+           JOIN posts p ON p.topic_id = a.topic_id AND p.post_number = a.post_number
+           JOIN topics t ON t.id = p.topic_id
+           JOIN communities c ON c.id = t.community_id
+           WHERE a.id = ? AND a.state = 'published' AND p.state = 'published'
+             AND t.state = 'published' AND t.visibility = 'public' AND c.visibility = 'public'""",
+        (attachment_id,),
+    ).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", "附件已撤下或不存在。")
+    return row
 
 
 def _quote_ref(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) -> dict | None:

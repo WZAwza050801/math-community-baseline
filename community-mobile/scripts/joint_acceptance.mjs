@@ -184,6 +184,9 @@ async function main() {
   const structuredCode = floorThree.blocks.find((block) => block.type === 'code');
   const structuredMath = floorThree.blocks.find((block) => block.type === 'formula' && block.text.includes('pmatrix'));
   const miniFloor = discussionView(floor).posts.find((post) => post.postNumber === 3);
+  const attachmentIds = miniFloor.attachments.map((item) => item.id);
+  assert.deepEqual(attachmentIds, ['demo-image-1', 'demo-pdf-1']);
+  for (const item of miniFloor.attachments) assert.ok(webFloor.includes(item.contentPath));
   assert.equal(miniFloor.contentBlocks.find((block) => block.type === 'code').text, structuredCode.text);
   assert.ok(miniFloor.contentBlocks.some((block) => block.type === 'formula' && block.text === structuredMath.text && block.nodes));
   assert.ok(webFloor.includes('class="code-block"') && webFloor.includes('pmatrix'));
@@ -309,6 +312,7 @@ async function main() {
     topTopicIds: home.topTopics.slice(0, 10).map((item) => item.id),
     floor: { topicId: 102, postNumber: floor.targetPostNumber, state: floor.targetState },
     contentBlocks: { codeAndFormulaMatchWebsite: true },
+    attachments: { floor: '102#3', ids: attachmentIds, websiteAndMiniMetadataMatch: true },
     problem: { uid: problem.problemUid, statusAfterBothWrites: afterBothWrites.overallStatus },
     evidence: { basisId: basis.eventId, decisionId: conclusion.eventId, before: verified.overallStatus,
       after: afterWithdrawal.overallStatus, sameAcrossClients: true },

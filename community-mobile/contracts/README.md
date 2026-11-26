@@ -58,6 +58,8 @@ kind = topic | reply | revision | report
 
 ## 讨论正文结构
 
+公开讨论楼层响应可包含 `attachments` 数组：每项有稳定 `id`、显示名 `name`、`mediaType`、字节数 `size` 和同源相对 `contentPath`。当前本地演示只提供合成 PNG/PDF，没有上传或私有附件能力。`GET contentPath` 每次重新检查附件、楼层、讨论和专题的公开状态；任一撤下/私有返回 404，论坛状态无法核对返回 503；附件、讨论页面及讨论 JSON 禁止缓存。离线 JSON 中只有描述，没有附件文件；旧服务可能不返回数组，客户端应视为无可用附件，不得自行猜测文件地址。微信和 Flutter 的附件显示与系统打开尚未实现。
+
 公开楼层的 `sourceMarkdown` 保留原文，`blocks` 由网站解析并用于网页阅读：块类型为 `paragraph`、`formula`、`code`；段落内联类型为 `text`、`code`、`link`、`formula`。小程序和 Flutter 优先读取服务端结构，链接同时保留标签和地址，代码与公式保持独立；公式节点不能渲染时保留源码。旧响应没有 `blocks`，或结构含客户端尚不识别的类型时，移动端退回基于 `sourceMarkdown` 的旧阅读逻辑，不丢掉正文。小程序可复制整楼源码；Flutter 公式可点开源码。
 
 `POST /api/v1/content/preview` 接收 `sourceMarkdown`，返回同一次解析得到的网页 `html` 和 `blocks`。响应设置 `private, no-store`，不发表或写入草稿；移动端将草稿发送到当前配置的网站服务，按楼层阅读使用相同的结构和本地公式排版器预览，不提供链接跳转。正文变化、页面离开或账号变化后忽略过期结果；服务不可用或不认识返回结构时保留输入并提示失败。旧服务若没有 `blocks` 需要更新服务后才能预览，不能把本地猜测作为成功预览。

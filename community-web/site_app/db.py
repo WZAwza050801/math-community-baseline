@@ -7,7 +7,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from site_app.demo_data import build_demo
+from site_app.demo_data import DEMO_ATTACHMENTS, build_demo
 from site_app.textutil import normalize_query
 
 SCHEMA = """
@@ -104,6 +104,17 @@ CREATE TABLE IF NOT EXISTS posts (
   version INTEGER NOT NULL,
   intent_id TEXT,
   UNIQUE (topic_id, post_number)
+);
+
+CREATE TABLE IF NOT EXISTS attachments (
+  id TEXT PRIMARY KEY,
+  topic_id INTEGER NOT NULL,
+  post_number INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  media_type TEXT NOT NULL CHECK (media_type IN ('image/png', 'application/pdf')),
+  content BLOB NOT NULL CHECK (length(content) <= 2097152),
+  state TEXT NOT NULL CHECK (state IN ('published', 'withdrawn')),
+  FOREIGN KEY (topic_id, post_number) REFERENCES posts(topic_id, post_number)
 );
 
 CREATE TABLE IF NOT EXISTS news (
@@ -631,6 +642,12 @@ def seed_demo(conn: sqlite3.Connection, *, reset: bool = False) -> None:
             "INSERT INTO topic_problems (problem_uid, topic_id, post_number) VALUES (?, ?, ?)",
             (row["problem_uid"], row["topic_id"], row["post_number"]),
         )
+    attachment_dir = Path(__file__).resolve().parent / "demo_attachments"
+    for attachment_id, name, media_type, file_name in DEMO_ATTACHMENTS:
+        conn.execute(
+            "INSERT INTO attachments (id, topic_id, post_number, name, media_type, content, state) VALUES (?, 102, 3, ?, ?, ?, 'published')",
+            (attachment_id, name, media_type, (attachment_dir / file_name).read_bytes()),
+        )
     conn.execute(
         "INSERT INTO meta (key, value) VALUES ('stats_as_of', ?), ('identity_backend', 'local-demo')",
         (data["as_of"],),
@@ -708,6 +725,7 @@ def _clear(conn: sqlite3.Connection) -> None:
         "account_closures",
         "list_snapshot",
         "topic_problems",
+        "attachments",
         "posts",
         "topics",
         "news",

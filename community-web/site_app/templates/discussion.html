@@ -30,6 +30,9 @@
     <div class="floor-body">
       <h2>第 {{ post.postNumber }} 楼</h2>
       {{ post.html | safe }}
+      {% for attachment in post.attachments %}
+      <p><a href="{{ attachment.contentPath }}">查看附件：{{ attachment.name }}</a></p>
+      {% endfor %}
       {% for uid in item.problemUids %}
       <p><a href="/problems/{{ uid }}?topicId={{ item.topic.id }}&amp;postNumber={{ post.postNumber }}">从这一楼查看相关问题 {{ uid }}</a></p>
       {% endfor %}
