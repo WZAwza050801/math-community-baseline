@@ -1035,6 +1035,28 @@ def test_w29_special_case_does_not_solve_parent(client):
     assert crossed.status_code == 422
 
 
+def test_news_submission_status_is_private_minimal_and_idempotent(client):
+    author = login(client, "lin.an@campus.example")
+    other = login(client, "qiao.bei@outside.example")
+    intent = "news-status-recovery-01"
+    path = f"/api/v1/me/submissions/news/{intent}"
+    assert client.get(path, headers=author).json() == {"found": False}
+    payload = {"title": "合成私密投稿", "summary": "摘要", "body": "不应出现在状态查询",
+               "sourceName": "合成来源", "sourceUrl": "https://example.test/recovery-71",
+               "intentId": intent}
+    submitted = client.post("/api/v1/news/submissions", headers=author, json=payload)
+    assert submitted.status_code == 200
+    status = client.get(path, headers=author)
+    assert status.status_code == 200
+    assert status.headers["cache-control"] == "private, no-store"
+    assert status.json() == {"found": True, "kind": "news", "newsId": submitted.json()["newsId"]}
+    assert "不应出现在状态查询" not in status.text
+    assert client.get(path, headers=other).json() == {"found": False}
+    client.cookies.clear()
+    assert client.get(path).status_code == 401
+    assert client.post("/api/v1/news/submissions", headers=author, json=payload).json()["newsId"] == submitted.json()["newsId"]
+
+
 def test_w28_three_news_sources_stay_drafts_until_edited(client):
     member = login(client, "lin.an@campus.example")
     submission = {

@@ -161,6 +161,56 @@ test("logout response loss and revoked session recovery use the isolated server"
   assert.equal(recovered.drafts.proof.title, "待恢复草稿");
 });
 
+test("news submission recovers its receipt after the server response is lost", async () => {
+  let stored = await login("lin.an@campus.example");
+  let definition;
+  let dropFirstPost = true;
+  const calls = [];
+  global.Page = (value) => { definition = value; };
+  global.getApp = () => ({ globalData: { apiBase: origin } });
+  global.wx = {
+    getStorageSync: () => JSON.stringify(stored),
+    setStorageSync: (_, value) => { stored = JSON.parse(value); },
+    request(options) {
+      calls.push(options);
+      fetch(options.url, {
+        method: options.method, headers: options.header,
+        body: options.data ? JSON.stringify(options.data) : undefined
+      }).then(async (response) => {
+        const data = await response.json();
+        if (dropFirstPost && options.method === "POST") {
+          dropFirstPost = false;
+          options.fail({ errMsg: "simulated response loss" });
+        } else options.success({ statusCode: response.status, data });
+      }).catch(() => options.fail({ errMsg: "network unavailable" }));
+    }
+  };
+  const modulePath = require.resolve("../pages/news/submit");
+  delete require.cache[modulePath];
+  require(modulePath);
+  const createPage = () => {
+    const page = Object.assign({}, definition, {
+      data: { ...definition.data }, setData(next) { Object.assign(this.data, next); }
+    });
+    page.onLoad();
+    return page;
+  };
+  const first = createPage();
+  for (const [field, value] of Object.entries({
+    title: "合成新闻稿", summary: "合成摘要", body: "仅测试正文",
+    sourceName: "测试来源", sourceUrl: "https://example.test/news-recovery-l71"
+  })) first.edit({ currentTarget: { dataset: { field } }, detail: { value } });
+  await first.submit();
+  assert.equal(stored.drafts.news.submissionPending, true);
+  const retry = createPage();
+  await retry.submit();
+  assert.equal(calls.filter((item) => item.method === "POST").length, 1);
+  assert.equal(calls.filter((item) => item.method === "GET").length, 1);
+  assert.equal(retry.data.ok, true);
+  assert.match(retry.data.message, /稿件编号 news-/);
+  assert.deepEqual(stored.drafts.news, {});
+});
+
 test("two isolated servers with the same account id do not exchange tokens or drafts", async () => {
   const port = await freePort();
   const secondOrigin = `http://127.0.0.1:${port}`;
