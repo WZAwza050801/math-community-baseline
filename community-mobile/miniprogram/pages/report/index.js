@@ -36,7 +36,8 @@ function readStored(key) {
 Page({
   data: {
     topicId: "", postNumber: "", ruleCode: "", note: "", message: "", ok: false,
-    submitting: false, submissionPending: false, storageCorrupt: false, draftCorrupt: false, draftSaveFailed: false
+    submitting: false, submissionPending: false, storageCorrupt: false, draftCorrupt: false, draftSaveFailed: false,
+    storageReadFailed: false
   },
   onLoad(query) {
     this.active = true;
@@ -46,12 +47,25 @@ Page({
   },
   onShow() { this.loadOwner(); },
   onUnload() { this.active = false; },
+  safeSession() {
+    try { return loadSession(); }
+    catch (_) {
+      this.setData({ storageReadFailed: true, submitting: false,
+        message: "无法读取本机账号记录，请检查存储后重试。" });
+      return null;
+    }
+  },
+  retryStorage() { this.loadOwner(); },
   loadOwner() {
-    const session = loadSession();
+    const session = this.safeSession();
+    if (!session) return false;
     const owner = ownerOf(session);
     const server = origin();
     if (owner === this.owner && session.token === this.ownerToken &&
-        session.generation === this.ownerGeneration && server === this.ownerServer && this.ownerLoaded) return;
+        session.generation === this.ownerGeneration && server === this.ownerServer && this.ownerLoaded && !this.storageError) {
+      if (this.data.storageReadFailed) this.setData({ storageReadFailed: false, message: "本机记录已恢复读取。" });
+      return true;
+    }
     this.owner = owner;
     this.ownerToken = session.token;
     this.ownerGeneration = session.generation;
@@ -83,20 +97,22 @@ Page({
       ruleCode: this.pendingBody ? this.pendingBody.ruleCode : restored ? restored.ruleCode : "",
       note: this.pendingBody ? this.pendingBody.note : restored ? restored.note : "",
       submissionPending: Boolean(this.pendingBody), storageCorrupt: corrupt, submitting: false, ok: false,
-      draftCorrupt, draftSaveFailed: false,
+      draftCorrupt, draftSaveFailed: false, storageReadFailed: this.storageError,
       message: this.storageError ? "无法读取本地举报记录，请检查存储后重试。"
         : corrupt ? "本机举报记录已损坏，无法确认上次结果。"
         : this.pendingBody ? "上次举报结果未确认，继续前将先查询。"
         : draftCorrupt ? "本机举报草稿已损坏，请先处理原记录。" : restored ? "已恢复尚未提交的举报草稿。" : ""
     });
+    return !this.storageError;
   },
   currentOwner() {
-    const session = loadSession();
+    const session = this.safeSession();
+    if (!session) return false;
     return this.active && Boolean(this.owner && this.ownerToken) && ownerOf(session) === this.owner &&
       session.token === this.ownerToken && session.generation === this.ownerGeneration && origin() === this.ownerServer;
   },
   saveDraft() {
-    if (!this.currentOwner() || !this.draftKey || this.data.draftCorrupt) return false;
+    if (this.data.storageReadFailed || !this.currentOwner() || !this.draftKey || this.data.draftCorrupt) return false;
     try {
       const current = readStored(this.draftKey);
       if (!sameStored(current, this.draftSnapshot)) {
@@ -118,7 +134,8 @@ Page({
     }
   },
   choose(event) {
-    if (!this.currentOwner()) { this.loadOwner(); return; }
+    if (this.data.storageReadFailed) return;
+    if (!this.currentOwner()) { if (!this.data.storageReadFailed) this.loadOwner(); return; }
     const code = event.currentTarget.dataset.code;
     if (!this.data.submitting && !this.data.submissionPending && !this.data.storageCorrupt && !this.data.draftCorrupt && !this.data.ok &&
         ["abuse", "spam", "unverified-batch"].includes(code)) {
@@ -127,7 +144,8 @@ Page({
     }
   },
   edit(event) {
-    if (!this.currentOwner()) { this.loadOwner(); return; }
+    if (this.data.storageReadFailed) return;
+    if (!this.currentOwner()) { if (!this.data.storageReadFailed) this.loadOwner(); return; }
     if (!this.data.submitting && !this.data.submissionPending && !this.data.storageCorrupt && !this.data.draftCorrupt && !this.data.ok &&
         typeof event.detail.value === "string") {
       this.setData({ note: event.detail.value });
@@ -157,9 +175,10 @@ Page({
     this.draftIntent = body.intentId;
   },
   discardDraft() {
-    if (this.data.submitting || this.data.submissionPending || !this.currentOwner() || !this.draftKey) return;
+    if (this.data.storageReadFailed || this.data.submitting || this.data.submissionPending || !this.currentOwner() || !this.draftKey) return;
     const key = this.draftKey;
-    const session = loadSession();
+    const session = this.safeSession();
+    if (!session) return;
     const server = origin();
     let snapshot;
     try {
@@ -175,7 +194,8 @@ Page({
       confirmText: "确认清除",
       success: (answer) => {
         if (!answer.confirm || !this.active) return;
-        const now = loadSession();
+        const now = this.safeSession();
+        if (!now) return;
         if (ownerOf(now) !== this.owner || now.token !== session.token || now.generation !== session.generation ||
             origin() !== server || this.draftKey !== key) { this.loadOwner(); return; }
         try {
@@ -193,8 +213,9 @@ Page({
     });
   },
   discard() {
-    if (this.data.submitting || (!this.data.submissionPending && !this.data.storageCorrupt)) return;
-    const session = loadSession();
+    if (this.data.storageReadFailed || this.data.submitting || (!this.data.submissionPending && !this.data.storageCorrupt)) return;
+    const session = this.safeSession();
+    if (!session) return;
     if (!this.active || !this.owner || ownerOf(session) !== this.owner ||
         session.token !== this.ownerToken || session.generation !== this.ownerGeneration) {
       this.loadOwner();
@@ -211,7 +232,8 @@ Page({
       confirmText: "清除记录",
       success: (answer) => {
         if (!answer.confirm || !this.active) return;
-        const now = loadSession();
+        const now = this.safeSession();
+        if (!now) return;
         if (ownerOf(now) !== this.owner || now.token !== session.token ||
             now.generation !== session.generation || origin() !== server || this.storageKey !== key) {
           this.loadOwner();
@@ -235,8 +257,9 @@ Page({
   },
   async submit() {
     if (this.data.submitting || this.data.ok) return;
-    this.loadOwner();
-    const session = loadSession();
+    if (!this.loadOwner()) return;
+    const session = this.safeSession();
+    if (!session) return;
     const owner = ownerOf(session);
     if (!owner || !session.token) {
       wx.navigateTo({ url: "/pages/auth/index" });
@@ -275,7 +298,8 @@ Page({
     const generation = session.generation;
     const server = origin();
     const current = () => {
-      const now = loadSession();
+      const now = this.safeSession();
+      if (!now) return false;
       const valid = this.active && ownerOf(now) === owner && now.token === token && now.generation === generation && origin() === server;
       if (!valid && this.active) this.loadOwner();
       return valid;
@@ -304,7 +328,8 @@ Page({
     }
     let result;
     if (recovering) {
-      result = await request(`/api/v1/me/submissions/report/${encodeURIComponent(this.pendingBody.intentId)}`, { method: "GET" });
+      try { result = await request(`/api/v1/me/submissions/report/${encodeURIComponent(this.pendingBody.intentId)}`, { method: "GET" }); }
+      catch (_) { this.setData({ submitting: false, storageReadFailed: true, message: "无法确认本机记录或请求结果，请检查后重试。" }); return; }
       if (!current()) return;
       if (!result.ok || !result.body || (result.body.found !== true && result.body.found !== false)) {
         this.setData({ submitting: false, message: "暂时无法确认上次举报，请联网后重试。" });
@@ -316,7 +341,10 @@ Page({
       this.setData({ submitting: false, message: "账号注销处理中或已注销，请确认账号状态后再操作。" });
       return;
     }
-    if (!result) result = await request("/api/v1/reports", { method: "POST", json: this.pendingBody });
+    if (!result) {
+      try { result = await request("/api/v1/reports", { method: "POST", json: this.pendingBody }); }
+      catch (_) { this.setData({ submitting: false, storageReadFailed: true, message: "无法确认本机记录或请求结果，请检查后重试。" }); return; }
+    }
     if (!current()) return;
     if (!result.ok) {
       if (!recovering && result.status >= 400 && result.status < 500 && result.status !== 409) {

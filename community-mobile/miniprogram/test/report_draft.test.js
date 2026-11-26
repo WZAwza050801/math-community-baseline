@@ -6,12 +6,16 @@ function setup() {
   let server = 'http://one';
   let session = { token: 'token-a', server, user: { forumUserId: 'a' }, generation: 1, drafts: {} };
   let failSave = false;
+  let failRead = null;
   const storage = new Map();
   const calls = [];
   global.getApp = () => ({ globalData: { apiBase: server } });
   global.Page = (value) => { definition = value; };
   global.wx = {
-    getStorageSync(key) { return key === 'community.session' ? JSON.stringify(session) : storage.get(key); },
+    getStorageSync(key) {
+      if (failRead && key.includes(failRead)) throw new Error('storage read unavailable');
+      return key === 'community.session' ? JSON.stringify(session) : storage.get(key);
+    },
     getStorageInfoSync() { return { keys: [...storage.keys()] }; },
     setStorageSync(key, value) {
       if (key === 'community.session') session = JSON.parse(value);
@@ -38,7 +42,8 @@ function setup() {
     account(id) { session = { token: `token-${id}`, server, user: { forumUserId: id }, generation: session.generation + 1, drafts: {} }; },
     service(value) { server = value; session = { ...session, server: value, generation: session.generation + 1 }; },
     logout() { session = { token: null, server, user: null, generation: session.generation + 1, drafts: {} }; },
-    failStorage(value) { failSave = value; }
+    failStorage(value) { failSave = value; },
+    failRead(value) { failRead = value; }
   };
 }
 
@@ -127,4 +132,60 @@ test('storage failure keeps the entered note visible and prevents submitting', a
   await first.submit();
   assert.equal(x.calls.length, 0);
   assert.equal(first.data.note, '尚未保存的内容');
+});
+
+test('a transient draft read failure can be retried without replacing saved input', () => {
+  const x = setup();
+  const original = x.page();
+  original.edit({ detail: { value: '原有草稿' } });
+  original.onUnload();
+  x.failRead('community.report.draft.');
+  const reopened = x.page();
+  assert.match(reopened.data.message, /读取|存储/);
+  assert.equal(reopened.data.storageReadFailed, true);
+  reopened.edit({ detail: { value: '不应覆盖原草稿' } });
+  x.failRead(null);
+  reopened.retryStorage();
+  assert.equal(reopened.data.note, '原有草稿');
+  assert.equal(reopened.data.storageReadFailed, false);
+  assert.equal(x.calls.length, 0);
+});
+
+test('a session read failure after sending keeps the pending report for receipt lookup', async () => {
+  const x = setup();
+  const page = x.page();
+  page.choose({ currentTarget: { dataset: { code: 'spam' } } });
+  page.edit({ detail: { value: '待确认内容' } });
+  let posts = 0;
+  global.wx.request = (options) => {
+    if (options.method === 'POST') {
+      posts++;
+      x.failRead('community.session');
+      options.success({ statusCode: 200, data: { reportId: 'rep-1' } });
+    } else options.success({ statusCode: 200, data: { found: true, reportId: 'rep-1' } });
+  };
+  await page.submit();
+  assert.equal(page.data.storageReadFailed, true);
+  assert.equal(page.data.submissionPending, true);
+  assert.equal(page.data.submitting, false);
+  x.failRead(null);
+  page.retryStorage();
+  await page.submit();
+  assert.equal(posts, 1);
+  assert.equal(page.data.ok, true);
+});
+
+test('a session read failure preserves the on-screen note and safely allows retry', () => {
+  const x = setup();
+  const page = x.page();
+  page.edit({ detail: { value: '正在填写' } });
+  x.failRead('community.session');
+  assert.doesNotThrow(() => page.edit({ detail: { value: '不应覆盖' } }));
+  assert.equal(page.data.note, '正在填写');
+  assert.equal(page.data.storageReadFailed, true);
+  x.failRead(null);
+  page.retryStorage();
+  assert.equal(page.data.note, '正在填写');
+  assert.equal(page.data.storageReadFailed, false);
+  assert.equal(x.calls.length, 0);
 });
