@@ -840,10 +840,44 @@ def install(app: FastAPI) -> None:
         try:
             with _db(request) as conn:
                 user = _require_user(conn, request)
-                _run(conn, lambda: _report(conn, user, payload))
+                result = _run(conn, lambda: _report(conn, user, payload))
         except ApiError as exc:
-            return _html(request, "reply.html", {"message": exc.message, "topicId": topic_id, "postNumber": payload.get("postNumber", ""), "excerpt": "", "intent": _new_intent()}, status=exc.status)
-        return RedirectResponse("/account", status_code=303)
+            intent = str(payload.get("intentId") or "")
+            previous = None
+            if exc.code == "intent_conflict" and INTENT.fullmatch(intent):
+                with _db(request) as conn:
+                    user = _optional_user(conn, request)
+                    if user is not None:
+                        previous = _submission_status(conn, user, "report", intent).get("reportId")
+            response = _html(request, "report_error.html", {
+                "message": exc.message, "topicId": topic_id, "postNumber": payload.get("postNumber", ""),
+                "note": payload.get("note", ""), "ruleCode": payload.get("ruleCode", ""),
+                "intent": intent if INTENT.fullmatch(intent) else _new_intent(),
+                "conflict": exc.code == "intent_conflict", "previousReportId": previous,
+            }, status=exc.status)
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+        response = RedirectResponse(f"/account/reports/{result['reportId']}", status_code=303)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.get("/account/reports/{report_id}")
+    def report_receipt(request: Request, report_id: str):
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                row = conn.execute(
+                    "SELECT id, topic_id, post_number FROM reports WHERE id = ? AND reporter_id = ?",
+                    (report_id, user["forum_user_id"]),
+                ).fetchone()
+                if row is None:
+                    raise ApiError(404, "not_found", "没有这张举报回执。")
+                receipt = dict(row)
+        except ApiError as exc:
+            return _private_error(request, exc)
+        response = _html(request, "report_receipt.html", {"receipt": receipt})
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.post("/discussions/{topic_id}/posts/{post_number}/like")
     async def like_form(topic_id: int, post_number: int, request: Request):
@@ -1358,7 +1392,9 @@ def _report(conn, user, payload: dict) -> dict:
         """
         SELECT p.author_id FROM posts p
         JOIN topics t ON t.id = p.topic_id
-        WHERE p.topic_id = ? AND p.post_number = ? AND p.state = 'published' AND t.visibility = 'public'
+        JOIN communities c ON c.id = t.community_id
+        WHERE p.topic_id = ? AND p.post_number = ? AND p.state = 'published'
+          AND t.state = 'published' AND t.visibility = 'public' AND c.visibility = 'public'
         """,
         (topic_id, post_number),
     ).fetchone()

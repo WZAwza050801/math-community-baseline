@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}举报回执 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <h1>举报已受理</h1>
+  <p>回执编号：{{ receipt.id }}</p>
+  <p>已提交给站务处理。受理不代表举报成立，举报本身不会自动改变风评。</p>
+  <p><a href="/discussions/{{ receipt.topic_id }}?postNumber={{ receipt.post_number }}#post-{{ receipt.post_number }}">返回讨论第 {{ receipt.post_number }} 楼</a></p>
+  <p><a href="/account">返回我的页面</a></p>
+</article>
+{% endblock %}

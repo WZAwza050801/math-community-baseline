@@ -1,4 +1,5 @@
 import threading
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -192,6 +193,28 @@ def test_report_submission_status_is_private_and_only_confirms_receipt(client):
     assert client.get(path, headers=other).json() == {"found": False}
     client.cookies.clear()
     assert client.get(path).status_code == 401
+
+
+def test_report_rejects_nonpublic_topic_or_community(client):
+    reporter = login(client, 'lin.an@campus.example')
+    db_path = client.app.state.settings.db_path
+    for index, (topic_state, topic_visibility, community_visibility, post_state) in enumerate([
+        ('withdrawn', 'public', 'public', 'published'),
+        ('published', 'private', 'public', 'published'),
+        ('published', 'public', 'private', 'published'),
+        ('published', 'public', 'public', 'withdrawn'),
+    ]):
+        with sqlite3.connect(db_path) as conn:
+            conn.execute('UPDATE topics SET state = ?, visibility = ? WHERE id = 102', (topic_state, topic_visibility))
+            conn.execute('UPDATE communities SET visibility = ? WHERE id = (SELECT community_id FROM topics WHERE id = 102)', (community_visibility,))
+            conn.execute('UPDATE posts SET state = ? WHERE topic_id = 102 AND post_number = 2', (post_state,))
+            conn.commit()
+        response = client.post('/api/v1/reports', headers=reporter, json={
+            'topicId': 102, 'postNumber': 2, 'ruleCode': 'abuse', 'note': '合成举报', 'intentId': f'private-target-{index}'
+        })
+        assert response.status_code == 422
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM reports WHERE intent_id LIKE 'private-target-%'").fetchone()[0] == 0
 
 
 def test_w36_reply_submission_status(client):

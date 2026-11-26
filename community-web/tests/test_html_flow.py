@@ -202,6 +202,55 @@ def test_closing_a_report_does_not_deduct_points(client):
     assert client.get('/api/v1/me/reputation').json()['netPoints'] == 10
 
 
+def test_report_receipt_is_private_idempotent_and_does_not_claim_validity(client):
+    client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'})
+    payload = {'postNumber': '2', 'ruleCode': 'abuse', 'note': '私密说明 <不要公开>', 'intentId': 'html-receipt-01'}
+    first = client.post('/discussions/102/report', data=payload, follow_redirects=False)
+    second = client.post('/discussions/102/report', data=payload, follow_redirects=False)
+    assert first.status_code == second.status_code == 303
+    assert first.headers['location'] == second.headers['location']
+    assert first.headers['location'].startswith('/account/reports/')
+    assert first.headers['cache-control'] == 'private, no-store'
+    receipt = client.get(first.headers['location'])
+    assert receipt.status_code == 200
+    assert receipt.headers['cache-control'] == 'private, no-store'
+    assert '举报已受理' in receipt.text
+    assert '不代表举报成立' in receipt.text
+    assert '私密说明' not in receipt.text
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM reports WHERE intent_id = 'html-receipt-01'").fetchone()[0] == 1
+
+    conflict = client.post('/discussions/102/report', data={**payload, 'note': '修改过的 <说明>'})
+    assert conflict.status_code == 409
+    assert conflict.headers['cache-control'] == 'private, no-store'
+    assert '修改过的 &lt;说明&gt;' in conflict.text
+    assert f'href="{first.headers["location"]}"' in conflict.text
+    assert '再次提交举报' not in conflict.text
+
+    client.post('/logout', follow_redirects=False)
+    unauthenticated = client.get(first.headers['location'])
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.headers['cache-control'] == 'private, no-store'
+    client.post('/login', data={'email': 'qiao.bei@outside.example', 'password': 'fixture-password'})
+    other = client.get(first.headers['location'])
+    assert other.status_code == 404
+    assert other.headers['cache-control'] == 'private, no-store'
+    assert '私密说明' not in other.text
+
+
+def test_report_validation_retains_note_and_original_request_identifier(client):
+    client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'})
+    payload = {'postNumber': '2', 'ruleCode': 'invalid', 'note': '待修改 <说明>', 'intentId': 'html-report-invalid-01'}
+    error = client.post('/discussions/102/report', data=payload)
+    assert error.status_code == 422
+    assert error.headers['cache-control'] == 'private, no-store'
+    assert '待修改 &lt;说明&gt;' in error.text
+    assert 'value="html-report-invalid-01"' in error.text
+    corrected = client.post('/discussions/102/report', data={**payload, 'ruleCode': 'abuse'}, follow_redirects=False)
+    assert corrected.status_code == 303
+    assert corrected.headers['location'].startswith('/account/reports/')
+
+
 def test_hidden_post_is_not_called_public(client):
     client.post(
         "/login",
