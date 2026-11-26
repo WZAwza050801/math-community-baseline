@@ -63,11 +63,12 @@ def news_detail(conn: sqlite3.Connection, origin: str, slug: str) -> dict:
             "body": row["body"],
             "byline": row["byline"],
             "sourceUrl": row["source_url"],
-            "problemUids": json.loads(row["problem_uids"]),
+            "problemUids": [uid for uid in json.loads(row["problem_uids"])
+                            if conn.execute("SELECT 1 FROM problems WHERE problem_uid = ?", (uid,)).fetchone()],
             "discussion": None,
         }
     )
-    if row["topic_id"] and _public_topic(conn, row["topic_id"]):
+    if row["topic_id"] and _public_floor(conn, row["topic_id"], row["post_number"]):
         item["discussion"] = {
             "topicId": row["topic_id"],
             "postNumber": row["post_number"],
@@ -275,7 +276,7 @@ def problem_detail(conn: sqlite3.Connection, origin: str, uid: str) -> dict:
         "SELECT topic_id, post_number FROM topic_problems WHERE problem_uid = ? ORDER BY topic_id",
         (canonical,),
     ):
-        if _public_topic(conn, link["topic_id"]):
+        if _public_floor(conn, link["topic_id"], link["post_number"]):
             links.append(
                 {
                     "topicId": link["topic_id"],
@@ -635,6 +636,17 @@ def _public_topic(conn: sqlite3.Connection, topic_id: int) -> sqlite3.Row | None
     ).fetchone()
 
 
+def _public_floor(conn: sqlite3.Connection, topic_id: int, post_number: int | None) -> bool:
+    if _public_topic(conn, topic_id) is None:
+        return False
+    if post_number is None:
+        return True
+    return conn.execute(
+        "SELECT 1 FROM posts WHERE topic_id = ? AND post_number = ? AND state = 'published'",
+        (topic_id, post_number),
+    ).fetchone() is not None
+
+
 def _rank_topics(conn: sqlite3.Connection):
     rows = conn.execute(
         """
@@ -698,7 +710,8 @@ def _topic_problems(conn: sqlite3.Connection, topic_id: int) -> list[str]:
     return [
         row["problem_uid"]
         for row in conn.execute(
-            "SELECT problem_uid FROM topic_problems WHERE topic_id = ? ORDER BY problem_uid",
+            "SELECT tp.problem_uid FROM topic_problems tp JOIN problems p ON p.problem_uid = tp.problem_uid "
+            "WHERE tp.topic_id = ? ORDER BY tp.problem_uid",
             (topic_id,),
         )
     ]

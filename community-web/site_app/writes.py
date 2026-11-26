@@ -18,7 +18,7 @@ from fastapi.templating import Jinja2Templates
 
 from site_app.db import hash_password, reindex
 from site_app.errors import ApiError
-from site_app.read_api import _basis_source_available, derived_overall, problem_detail, problem_list
+from site_app.read_api import _basis_source_available, _public_topic, derived_overall, problem_detail, problem_list
 
 _pages = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 STATE_LABELS = {
@@ -177,7 +177,8 @@ def install(app: FastAPI) -> None:
     @app.get("/api/v1/users/{handle}")
     def public_user(handle: str, request: Request):
         with _db(request) as conn:
-            return _public_profile(conn, handle)
+            body = _public_profile(conn, handle)
+        return JSONResponse(body, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/v1/discussions")
     async def create_discussion(request: Request):
@@ -287,7 +288,8 @@ def install(app: FastAPI) -> None:
             rows = conn.execute(
                 """
                 SELECT t.id, t.title FROM topics t
-                WHERE t.state = 'published' AND t.visibility = 'public'
+                JOIN communities c ON c.id = t.community_id
+                WHERE t.state = 'published' AND t.visibility = 'public' AND c.visibility = 'public'
                   AND t.author_id NOT IN (
                     SELECT blocked_id FROM blocks WHERE blocker_id = ?
                   )
@@ -295,7 +297,7 @@ def install(app: FastAPI) -> None:
                 """,
                 (user["forum_user_id"],),
             ).fetchall()
-        return {"items": [dict(row) for row in rows]}
+        return JSONResponse({"items": [dict(row) for row in rows]}, headers={"Cache-Control": "private, no-store"})
 
     @app.post("/api/v1/news/submissions")
     async def submit_news(request: Request):
@@ -740,7 +742,9 @@ def install(app: FastAPI) -> None:
     def public_profile_page(handle: str, request: Request):
         with _db(request) as conn:
             profile = _public_profile(conn, handle)
-        return _html(request, "user.html", {"profile": profile})
+        response = _html(request, "user.html", {"profile": profile})
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/account/posts")
     def posts_page(request: Request, message: str = ""):
@@ -750,7 +754,7 @@ def install(app: FastAPI) -> None:
                 return RedirectResponse("/login?next=/account/posts", status_code=303)
             topics = _my_posts(conn, user)["topics"]
         for topic in topics:
-            topic["label"] = _topic_label(topic["state"], topic["visibility"])
+            topic["label"] = "未公开" if topic["state"] == "published" and not topic["publiclyListed"] else _topic_label(topic["state"], topic["visibility"])
         response = _html(request, "posts.html", {"topics": topics, "intent": _new_intent(), "message": message})
         response.headers["Cache-Control"] = "private, no-store"
         return response
@@ -812,6 +816,8 @@ def install(app: FastAPI) -> None:
     @app.get("/discussions/{topic_id}/reply")
     def reply_page(request: Request, topic_id: int, postNumber: int = 3):
         with _db(request) as conn:
+            if _public_topic(conn, topic_id) is None:
+                raise ApiError(404, "not_found", "这个楼层不能引用。")
             post = conn.execute(
                 "SELECT source_markdown, state FROM posts WHERE topic_id = ? AND post_number = ?",
                 (topic_id, postNumber),
@@ -819,7 +825,9 @@ def install(app: FastAPI) -> None:
             if post is None or post["state"] != "published":
                 raise ApiError(404, "not_found", "这个楼层不能引用。")
             excerpt = post["source_markdown"].strip().splitlines()[0][:40]
-        return _html(request, "reply.html", {"topicId": topic_id, "postNumber": postNumber, "excerpt": excerpt, "intent": _new_intent()})
+        response = _html(request, "reply.html", {"topicId": topic_id, "postNumber": postNumber, "excerpt": excerpt, "intent": _new_intent()})
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.post("/discussions/{topic_id}/reply")
     async def reply_form(request: Request, topic_id: int):
@@ -1677,10 +1685,7 @@ def _news_links(conn, payload: dict, current=None):
             post_number = int(post_raw)
         except ValueError:
             raise ApiError(422, "invalid_field", "讨论楼层编号无效。", {"topicId": "请填写主题和楼层。"}) from None
-        topic = conn.execute(
-            "SELECT id FROM topics WHERE id = ? AND state = 'published' AND visibility = 'public'",
-            (topic_id,),
-        ).fetchone()
+        topic = _public_topic(conn, topic_id)
         post = conn.execute(
             "SELECT 1 FROM posts WHERE topic_id = ? AND post_number = ? AND state = 'published'",
             (topic_id, post_number),
@@ -1974,8 +1979,10 @@ def _my_posts(conn, user) -> dict:
     topics = conn.execute(
         """
         SELECT t.id, t.title, t.state, t.visibility, t.version, t.review_reason,
+               c.visibility AS community_visibility,
                p.source_markdown
         FROM topics t
+        JOIN communities c ON c.id = t.community_id
         LEFT JOIN posts p ON p.topic_id = t.id AND p.post_number = 1
         WHERE t.author_id = ? ORDER BY t.id
         """,
@@ -1984,8 +1991,10 @@ def _my_posts(conn, user) -> dict:
     replies = conn.execute(
         """
         SELECT p.topic_id, p.post_number, p.state, p.source_markdown,
-               t.title AS topic_title
+               t.title AS topic_title, t.state AS topic_state, t.visibility AS topic_visibility,
+               c.visibility AS community_visibility
         FROM posts p JOIN topics t ON t.id = p.topic_id
+        JOIN communities c ON c.id = t.community_id
         WHERE p.author_id = ? AND p.post_number > 1 ORDER BY p.id
         """,
         (user["forum_user_id"],),
@@ -1997,7 +2006,7 @@ def _my_posts(conn, user) -> dict:
                 "title": row["title"],
                 "state": row["state"],
                 "visibility": row["visibility"],
-                "publiclyListed": row["state"] == "published" and row["visibility"] == "public",
+                "publiclyListed": row["state"] == "published" and row["visibility"] == "public" and row["community_visibility"] == "public",
                 "version": row["version"],
                 "reviewReason": row["review_reason"],
                 "sourceMarkdown": row["source_markdown"] if row["state"] == "needs_revision" else None,
@@ -2010,7 +2019,7 @@ def _my_posts(conn, user) -> dict:
                 "postNumber": row["post_number"],
                 "state": row["state"],
                 "sourceMarkdown": row["source_markdown"],
-                "topicTitle": row["topic_title"],
+                "topicTitle": row["topic_title"] if row["topic_state"] == "published" and row["topic_visibility"] == "public" and row["community_visibility"] == "public" else "原讨论不可见",
             }
             for row in replies
         ],
@@ -2077,9 +2086,10 @@ def _public_profile(conn, handle: str) -> dict:
     user = _user_by_handle(conn, handle)
     works = conn.execute(
         """
-        SELECT id, title FROM topics
-        WHERE author_id = ? AND state = 'published' AND visibility = 'public'
-        ORDER BY id
+        SELECT t.id, t.title FROM topics t
+        JOIN communities c ON c.id = t.community_id
+        WHERE t.author_id = ? AND t.state = 'published' AND t.visibility = 'public' AND c.visibility = 'public'
+        ORDER BY t.id
         """,
         (user["forum_user_id"],),
     ).fetchall()
