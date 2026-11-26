@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
 import 'package:flutter/services.dart';
@@ -1931,6 +1933,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   final proofWasSubmitted = RestorableBool(false);
   final proofResultPending = RestorableBool(false);
   final proofOwner = RestorableStringN(null);
+  final proofOrigin = RestorableStringN(null);
   final revisionBody = RestorableTextEditingController();
   final revisionTopicId = RestorableInt(-1);
   final revisionExpectedVersion = RestorableInt(0);
@@ -1938,6 +1941,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   final revisionWasSubmitted = RestorableBool(false);
   final revisionResultPending = RestorableBool(false);
   final revisionOwner = RestorableStringN(null);
+  final revisionOrigin = RestorableStringN(null);
+  final savedDrafts = RestorableString('[]');
   final appealDecisionId = TextEditingController();
   final appealReason = TextEditingController();
   String message = '发表证明需要验证邮箱。';
@@ -1949,6 +1954,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   int myPostsRequestId = 0;
   int notificationsRequestId = 0;
   int reputationRequestId = 0;
+  int proofOperation = 0;
+  int revisionOperation = 0;
   List<Map<String, dynamic>> myTopics = const [];
   List<Map<String, dynamic>> myReplies = const [];
   List<Map<String, dynamic>> notifications = const [];
@@ -1967,6 +1974,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     registerForRestoration(proofWasSubmitted, 'proof-submitted');
     registerForRestoration(proofResultPending, 'proof-result-pending');
     registerForRestoration(proofOwner, 'proof-owner');
+    registerForRestoration(proofOrigin, 'proof-origin');
     registerForRestoration(revisionBody, 'revision-body');
     registerForRestoration(revisionTopicId, 'revision-topic-id');
     registerForRestoration(revisionExpectedVersion, 'revision-version');
@@ -1974,22 +1982,210 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     registerForRestoration(revisionWasSubmitted, 'revision-submitted');
     registerForRestoration(revisionResultPending, 'revision-result-pending');
     registerForRestoration(revisionOwner, 'revision-owner');
+    registerForRestoration(revisionOrigin, 'revision-origin');
+    registerForRestoration(savedDrafts, 'saved-account-drafts');
     final owner = _accountKey(widget.api?.user);
+    if (owner != null && proofOwner.value == null && revisionOwner.value == null) {
+      if (readSavedDrafts() == null) {
+        message = '本机草稿记录无法读取，原记录已保留，请勿覆盖。';
+        return;
+      }
+      if (!loadAccountDrafts(owner, widget.api!.origin)) {
+        message = '本机草稿记录无法读取，原记录已保留，请勿覆盖。';
+        return;
+      }
+    }
     if (owner != null && proofOwner.value == null) {
       proofOwner.value = owner;
+      proofOrigin.value = widget.api?.origin;
     }
     if (owner != null && revisionOwner.value == null) {
       revisionOwner.value = owner;
+      revisionOrigin.value = widget.api?.origin;
     }
   }
 
   String? get currentAccountKey => _accountKey(widget.api?.user);
 
   bool get canUseProofDraft =>
-      currentAccountKey != null && currentAccountKey == proofOwner.value;
+      currentAccountKey != null && currentAccountKey == proofOwner.value &&
+      proofOrigin.value == widget.api?.origin;
 
   bool get canUseRevisionDraft =>
-      currentAccountKey != null && currentAccountKey == revisionOwner.value;
+      currentAccountKey != null && currentAccountKey == revisionOwner.value &&
+      revisionOrigin.value == widget.api?.origin;
+
+  List<Map<String, dynamic>>? readSavedDrafts() {
+    try {
+      final value = jsonDecode(savedDrafts.value);
+      if (value is! List || value.any((item) => item is! Map<String, dynamic>)) return null;
+      final records = value.cast<Map<String, dynamic>>();
+      for (final record in records) {
+        if (record['owner'] is! String || (record['origin'] != null && record['origin'] is! String)) {
+          return null;
+        }
+        final proof = record['proof'];
+        final revision = record['revision'];
+        if (proof == null && revision == null) return null;
+        if (proof != null && (proof is! Map<String, dynamic> ||
+            proof['title'] is! String || proof['body'] is! String || proof['intent'] is! String ||
+            proof['pending'] is! bool || proof['submitted'] is! bool)) {
+          return null;
+        }
+        if (revision != null && (revision is! Map<String, dynamic> ||
+            revision['body'] is! String || revision['topicId'] is! int || revision['version'] is! int ||
+            revision['intent'] is! String || revision['pending'] is! bool || revision['submitted'] is! bool)) {
+          return null;
+        }
+      }
+      return records;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool saveCurrentDrafts() {
+    final records = readSavedDrafts();
+    if (records == null) return false;
+    void save(String? owner, String? server, String kind, Map<String, dynamic> draft) {
+      if (owner == null) return;
+      final index = records.indexWhere((entry) => entry['owner'] == owner && entry['origin'] == server);
+      final record = index < 0 ? <String, dynamic>{'owner': owner, 'origin': server} : Map<String, dynamic>.of(records[index]);
+      record[kind] = draft;
+      if (index < 0) {
+        records.add(record);
+      } else {
+        records[index] = record;
+      }
+    }
+    if (title.value.text.isNotEmpty || body.value.text.isNotEmpty || proofResultPending.value) {
+      save(proofOwner.value, proofOrigin.value, 'proof', {
+        'title': title.value.text, 'body': body.value.text, 'intent': proofIntent.value,
+        'pending': proofResultPending.value, 'submitted': proofWasSubmitted.value,
+      });
+    }
+    if (revisionTopicId.value >= 0 || revisionBody.value.text.isNotEmpty || revisionResultPending.value) {
+      save(revisionOwner.value, revisionOrigin.value, 'revision', {
+        'body': revisionBody.value.text, 'topicId': revisionTopicId.value,
+        'version': revisionExpectedVersion.value, 'intent': revisionIntent.value,
+        'pending': revisionResultPending.value, 'submitted': revisionWasSubmitted.value,
+      });
+    }
+    savedDrafts.value = jsonEncode(records);
+    return true;
+  }
+
+  bool loadAccountDrafts(String owner, String server) {
+    final records = readSavedDrafts()!;
+    final index = records.indexWhere((entry) => entry['owner'] == owner && entry['origin'] == server);
+    final entry = index < 0 ? null : records[index];
+    final proof = entry?['proof'];
+    final revision = entry?['revision'];
+    if (proof != null && (proof is! Map<String, dynamic> ||
+        proof['title'] is! String || proof['body'] is! String || proof['intent'] is! String ||
+        proof['pending'] is! bool || proof['submitted'] is! bool)) {
+      return false;
+    }
+    if (revision != null && (revision is! Map<String, dynamic> ||
+        revision['body'] is! String || revision['topicId'] is! int || revision['version'] is! int ||
+        revision['intent'] is! String || revision['pending'] is! bool || revision['submitted'] is! bool)) {
+      return false;
+    }
+    clearProofDraft();
+    clearRevisionDraft();
+    proofOwner.value = owner;
+    revisionOwner.value = owner;
+    proofOrigin.value = server;
+    revisionOrigin.value = server;
+    if (index < 0) return true;
+    records.removeAt(index);
+    if (proof is Map<String, dynamic>) {
+      title.value.text = proof['title'] as String? ?? '';
+      body.value.text = proof['body'] as String? ?? '';
+      proofIntent.value = proof['intent'] as String? ?? _newProofIntent();
+      proofResultPending.value = proof['pending'] == true;
+      proofWasSubmitted.value = proof['submitted'] == true;
+    }
+    if (revision is Map<String, dynamic>) {
+      revisionBody.value.text = revision['body'] as String? ?? '';
+      revisionTopicId.value = revision['topicId'] as int? ?? -1;
+      revisionExpectedVersion.value = revision['version'] as int? ?? 0;
+      revisionIntent.value = revision['intent'] as String? ?? _newRevisionIntent();
+      revisionResultPending.value = revision['pending'] == true;
+      revisionWasSubmitted.value = revision['submitted'] == true;
+    }
+    savedDrafts.value = jsonEncode(records);
+    return true;
+  }
+
+  Future<void> restoreLegacyDrafts() async {
+    final api = widget.api;
+    final owner = currentAccountKey;
+    final token = api?.token;
+    if (api == null || token == null || owner == null) return;
+    final snapshot = savedDrafts.value;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('恢复旧版草稿？'),
+        content: const Text('旧版未记录服务地址。请确认当前账号和服务就是原来的归属。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('确认恢复')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || !identical(widget.api, api) || api.token != token ||
+        _accountKey(api.user) != owner || savedDrafts.value != snapshot) {
+      return;
+    }
+    final records = readSavedDrafts();
+    if (records == null) {
+      setState(() => message = '本机草稿记录无法读取，原记录已保留。');
+      return;
+    }
+    final index = records.indexWhere((entry) => entry['owner'] == owner && entry['origin'] == null);
+    if (index < 0) return;
+    if (title.value.text.isNotEmpty || body.value.text.isNotEmpty || proofResultPending.value ||
+        revisionBody.value.text.isNotEmpty || revisionTopicId.value >= 0 || revisionResultPending.value ||
+        records.any((entry) => entry['owner'] == owner && entry['origin'] == api.origin)) {
+      setState(() => message = '当前已有草稿，请先处理当前草稿，再恢复旧版草稿。');
+      return;
+    }
+    setState(() {
+      records[index] = {...records[index], 'origin': api.origin};
+      savedDrafts.value = jsonEncode(records);
+      message = loadAccountDrafts(owner, api.origin)
+          ? '旧版草稿已恢复。'
+          : '旧版草稿记录无法读取，原记录已保留。';
+    });
+  }
+
+  Future<void> discardSavedDrafts() async {
+    final api = widget.api;
+    final token = api?.token;
+    final owner = _accountKey(api?.user);
+    final snapshot = savedDrafts.value;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('清除本机待恢复草稿？'),
+        content: const Text('清除后无法恢复这些未发表的草稿。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('确认清除')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || !identical(widget.api, api) || api?.token != token ||
+        _accountKey(api?.user) != owner || savedDrafts.value != snapshot) {
+      return;
+    }
+    setState(() {
+      savedDrafts.value = '[]';
+      message = '本机待恢复草稿已清除。';
+    });
+  }
 
   void clearProofDraft() {
     title.value.clear();
@@ -2025,6 +2221,25 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   }
 
   @override
+  void didUpdateWidget(covariant AccountTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.api, widget.api)) {
+      proofOperation++;
+      revisionOperation++;
+      publishingProof = false;
+      publishingRevision = false;
+      clearPrivateData();
+      nickname.clear();
+      bio.clear();
+      researchAreas.clear();
+      email.clear();
+      password.clear();
+      confirmation.clear();
+      message = '服务已变化，请登录后继续。';
+    }
+  }
+
+  @override
   void dispose() {
     email.dispose();
     password.dispose();
@@ -2041,6 +2256,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     proofWasSubmitted.dispose();
     proofResultPending.dispose();
     proofOwner.dispose();
+    proofOrigin.dispose();
     revisionBody.dispose();
     revisionTopicId.dispose();
     revisionExpectedVersion.dispose();
@@ -2048,6 +2264,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     revisionWasSubmitted.dispose();
     revisionResultPending.dispose();
     revisionOwner.dispose();
+    revisionOrigin.dispose();
+    savedDrafts.dispose();
     super.dispose();
   }
 
@@ -2069,14 +2287,28 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         '、',
       );
       setState(() {
-        if ((proofOwner.value != null && proofOwner.value != accountKey) ||
-            (revisionOwner.value != null && revisionOwner.value != accountKey)) {
-          clearProofDraft();
-          clearRevisionDraft();
+        if ((proofOwner.value != null && (proofOwner.value != accountKey || proofOrigin.value != api.origin)) ||
+            (revisionOwner.value != null && (revisionOwner.value != accountKey || revisionOrigin.value != api.origin))) {
+          if (!saveCurrentDrafts() || !loadAccountDrafts(accountKey, api.origin)) {
+            clearPrivateData();
+            message = '本机草稿记录无法读取，原草稿已保留，请勿覆盖。';
+            return;
+          }
+          proofOperation++;
+          revisionOperation++;
+          publishingProof = false;
+          publishingRevision = false;
           clearPrivateData();
+        } else if (proofOwner.value == null && revisionOwner.value == null) {
+          if (readSavedDrafts() == null || !loadAccountDrafts(accountKey, api.origin)) {
+            message = '本机草稿记录无法读取，原草稿已保留，请勿覆盖。';
+            return;
+          }
         }
         proofOwner.value = accountKey;
         revisionOwner.value = accountKey;
+        proofOrigin.value = api.origin;
+        revisionOrigin.value = api.origin;
         campusBadgeVisible = user['campusBadgeVisible'] == true;
         message = proofResultPending.value
             ? '上次证明提交结果未确认，重试前会先查询。'
@@ -2225,8 +2457,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
 
     final requestToken = api.token;
     final requestOwner = revisionOwner.value;
-    bool current() => mounted && api.token == requestToken &&
-        _accountKey(api.user) == requestOwner && revisionOwner.value == requestOwner;
+    final operation = ++revisionOperation;
+    bool current() => mounted && identical(widget.api, api) && api.token == requestToken &&
+        _accountKey(api.user) == requestOwner && revisionOwner.value == requestOwner &&
+        revisionOrigin.value == api.origin && revisionOperation == operation;
     final recoveringUnknown = revisionResultPending.value;
     var checkingStatus = recoveringUnknown;
     var statusNotFound = false;
@@ -2295,7 +2529,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         setState(() => message = '修订结果尚未确认。保持内容不变后重试。');
       }
     } finally {
-      if (mounted) setState(() => publishingRevision = false);
+      if (mounted && revisionOperation == operation) setState(() => publishingRevision = false);
     }
   }
 
@@ -2335,8 +2569,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     }
     final requestToken = api.token;
     final requestOwner = proofOwner.value;
-    bool current() => mounted && api.token == requestToken &&
-        _accountKey(api.user) == requestOwner && proofOwner.value == requestOwner;
+    final operation = ++proofOperation;
+    bool current() => mounted && identical(widget.api, api) && api.token == requestToken &&
+        _accountKey(api.user) == requestOwner && proofOwner.value == requestOwner &&
+        proofOrigin.value == api.origin && proofOperation == operation;
     final recoveringUnknown = proofResultPending.value;
     setState(() {
       publishingProof = true;
@@ -2393,7 +2629,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         setState(() => message = '提交遇到网络错误。请保持内容不变后重试。');
       }
     } finally {
-      if (mounted) setState(() => publishingProof = false);
+      if (mounted && proofOperation == operation) setState(() => publishingProof = false);
     }
   }
 
@@ -2416,17 +2652,28 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     final requestToken = api.token;
     try {
       await api.logout();
-      if (!mounted || api.token != null) return;
+      if (!mounted || !identical(widget.api, api) || api.token != null) return;
       setState(() {
+        if (!saveCurrentDrafts()) {
+          clearPrivateData();
+          message = '服务器已退出，本机草稿记录无法读取；原草稿仍保留。';
+          return;
+        }
+        proofOperation++;
+        revisionOperation++;
+        publishingProof = false;
+        publishingRevision = false;
         clearProofDraft();
         clearRevisionDraft();
         proofOwner.value = null;
         revisionOwner.value = null;
+        proofOrigin.value = null;
+        revisionOrigin.value = null;
         clearPrivateData();
         nickname.clear();
         bio.clear();
         researchAreas.clear();
-        message = '已退出这一台设备，社区账号还在。';
+        message = '已退出这一台设备，未发表草稿保留在本机供原账号恢复。';
       });
     } on ApiException catch (error) {
       if (mounted && api.token == requestToken) setState(() => message = error.message);
@@ -2461,6 +2708,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       return;
     }
     final requestToken = api.token;
+    final closedOwner = currentAccountKey;
     try {
       final result = await api.closeAccount(
         email: email.text.trim(),
@@ -2468,17 +2716,29 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         confirmation: confirmation.text.trim(),
         intentId: 'app-close-01',
       );
-      if (!mounted || api.token != null) return;
+      if (!mounted || !identical(widget.api, api) || api.token != null) return;
       setState(() {
+        final records = readSavedDrafts();
+        if (records != null) {
+          records.removeWhere((entry) => entry['owner'] == closedOwner && entry['origin'] == api.origin);
+          savedDrafts.value = jsonEncode(records);
+        }
+        proofOperation++;
+        revisionOperation++;
+        publishingProof = false;
+        publishingRevision = false;
         clearProofDraft();
         clearRevisionDraft();
         proofOwner.value = null;
         revisionOwner.value = null;
+        proofOrigin.value = null;
+        revisionOrigin.value = null;
         clearPrivateData();
         nickname.clear();
         bio.clear();
         researchAreas.clear();
-        message = '注销回执 ${result['closureId']}。网页、小程序和 App 的登录都已失效。';
+        message = '注销回执 ${result['closureId']}。网页、小程序和 App 的登录都已失效。'
+            '${records == null ? '本机部分草稿记录无法读取，请检查或清除本机待恢复草稿。' : ''}';
       });
     } on ApiException catch (error) {
       if (mounted && api.token == requestToken) setState(() => message = error.message);
@@ -2552,6 +2812,19 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
           title: const Text('登录'),
           onTap: login,
         ),
+        if (widget.api?.token != null && (readSavedDrafts()?.any((entry) =>
+            entry['owner'] == currentAccountKey && entry['origin'] == null) ?? false))
+          ListTile(
+            key: const Key('restore-legacy-drafts'),
+            title: const Text('恢复旧版待确认草稿'),
+            onTap: restoreLegacyDrafts,
+          ),
+        if (readSavedDrafts() == null || (readSavedDrafts()?.isNotEmpty ?? false))
+          ListTile(
+            key: const Key('discard-saved-drafts'),
+            title: const Text('清除本机待恢复草稿'),
+            onTap: discardSavedDrafts,
+          ),
         if (canUseProofDraft) ...[
           if (proofResultPending.value)
             const ListTile(title: Text('上次证明提交结果未确认，重试前会先查询。')),

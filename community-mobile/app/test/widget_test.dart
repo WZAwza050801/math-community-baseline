@@ -670,6 +670,279 @@ void main() {
     expect(find.text('下一页结果'), findsOneWidget);
   });
 
+  testWidgets('pending proof and revision survive logout and account switching', (tester) async {
+    final statusRequests = <String>[];
+    final api = CommunityApi(origin: 'http://127.0.0.1:8000', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/auth/login') {
+        final isB = json!['email'] == 'b@example.test';
+        return {'token': isB ? 'session-b' : 'session-a', 'user': {
+          'forumUserId': isB ? 'b' : 'a', 'handle': isB ? 'bob' : 'alice',
+          'nickname': isB ? 'Bob' : 'Alice', 'researchAreas': <String>[],
+        }};
+      }
+      if (path == '/api/v1/auth/logout') return {'ok': true};
+      if (path == '/api/v1/me/notifications') return {'items': <Object>[]};
+      if (path == '/api/v1/me/posts') return {'topics': <Object>[], 'replies': <Object>[]};
+      if (path.startsWith('/api/v1/me/submissions/topic/')) {
+        statusRequests.add(path);
+        return {'found': true, 'kind': 'topic', 'topicId': 117, 'state': 'pending'};
+      }
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    dynamic state = tester.state(find.byType(AccountTab));
+    state.title.value.text = 'A 的证明';
+    state.body.value.text = 'A 的私人正文';
+    state.proofResultPending.value = true;
+    state.revisionBody.value.text = 'A 的退回稿';
+    state.revisionTopicId.value = 221;
+    state.revisionExpectedVersion.value = 2;
+    state.revisionResultPending.value = true;
+    final intent = state.proofIntent.value as String;
+    await state.logout();
+    await tester.pumpAndSettle();
+    expect(api.token, isNull);
+    await tester.restartAndRestore();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    state = tester.state(find.byType(AccountTab));
+    state.email.text = 'b@example.test';
+    await state.login();
+    await tester.pumpAndSettle();
+    expect(state.body.value.text, isEmpty);
+    expect(state.revisionBody.value.text, isEmpty);
+    state.body.value.text = 'B 的私人正文';
+    state.email.text = 'a@example.test';
+    await state.login();
+    await tester.pumpAndSettle();
+    expect(state.title.value.text, 'A 的证明');
+    expect(state.body.value.text, 'A 的私人正文');
+    expect(state.revisionBody.value.text, 'A 的退回稿');
+    expect(state.revisionResultPending.value, isTrue);
+    expect(state.proofIntent.value, intent);
+    expect(state.proofResultPending.value, isTrue);
+    await state.publish();
+    await tester.pumpAndSettle();
+    expect(statusRequests, ['/api/v1/me/submissions/topic/$intent']);
+  });
+
+  testWidgets('unattributed legacy drafts need confirmation and never overwrite current content', (tester) async {
+    final api = CommunityApi(origin: 'http://127.0.0.1:8000', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/auth/login') {
+        return {'token': 'session-a', 'user': {
+          'forumUserId': 'a', 'handle': 'alice', 'researchAreas': <String>[],
+        }};
+      }
+      if (path == '/api/v1/me/notifications') return {'items': <Object>[]};
+      if (path == '/api/v1/me/posts') return {'topics': <Object>[], 'replies': <Object>[]};
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.title.value.text = '旧版证明';
+    state.body.value.text = '来源待确认的正文';
+    state.proofOrigin.value = null;
+    state.proofResultPending.value = true;
+    await state.login();
+    await tester.pumpAndSettle();
+    expect(state.body.value.text, isEmpty);
+    expect(state.savedDrafts.value, contains('来源待确认的正文'));
+    state.body.value.text = '当前服务的新草稿';
+    final blocked = state.restoreLegacyDrafts() as Future<void>;
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认恢复'));
+    await tester.pumpAndSettle();
+    await blocked;
+    expect(state.body.value.text, '当前服务的新草稿');
+    expect(state.savedDrafts.value, contains('来源待确认的正文'));
+    state.body.value.clear();
+    final restore = state.restoreLegacyDrafts() as Future<void>;
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认恢复'));
+    await tester.pumpAndSettle();
+    await restore;
+    expect(state.body.value.text, '来源待确认的正文');
+    expect(state.proofResultPending.value, isTrue);
+    expect(state.proofOrigin.value, api.origin);
+  });
+
+  testWidgets('corrupt saved draft data is not overwritten on logout', (tester) async {
+    final api = CommunityApi(origin: 'http://127.0.0.1:8000', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/auth/logout') return {'ok': true};
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.body.value.text = '未提交的草稿';
+    state.savedDrafts.value = '[{"owner":"a","origin":"http://127.0.0.1:8000","proof":"damaged"}]';
+    final corrupt = state.savedDrafts.value as String;
+    await state.logout();
+    await tester.pumpAndSettle();
+    expect(state.savedDrafts.value, corrupt);
+    expect(state.body.value.text, '未提交的草稿');
+    expect(state.message, contains('原草稿仍保留'));
+  });
+
+  testWidgets('old account submission cannot unlock a newer account submission', (tester) async {
+    final first = Completer<Map<String, dynamic>>();
+    final second = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(origin: 'http://127.0.0.1:8000', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/auth/login') {
+        return {'token': 'session-b', 'user': {
+          'forumUserId': 'b', 'handle': 'bob', 'researchAreas': <String>[],
+        }};
+      }
+      if (path == '/api/v1/me/notifications') return {'items': <Object>[]};
+      if (path == '/api/v1/me/posts') return {'topics': <Object>[], 'replies': <Object>[]};
+      if (path == '/api/v1/discussions' && method == 'POST') return token == 'session-a' ? first.future : second.future;
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.title.value.text = 'A 证明';
+    state.body.value.text = 'A 正文';
+    final old = state.publish() as Future<void>;
+    await tester.pump();
+    await state.login();
+    await tester.pump();
+    state.title.value.text = 'B 证明';
+    state.body.value.text = 'B 正文';
+    final current = state.publish() as Future<void>;
+    await tester.pump();
+    expect(state.publishingProof, isTrue);
+    first.complete({'topicId': 117, 'state': 'pending'});
+    await old;
+    await tester.pump();
+    expect(state.publishingProof, isTrue);
+    expect(state.proofResultPending.value, isTrue);
+    second.complete({'topicId': 118, 'state': 'pending'});
+    await current;
+    await tester.pumpAndSettle();
+    expect(state.publishingProof, isFalse);
+    expect(state.proofWasSubmitted.value, isTrue);
+  });
+
+  testWidgets('draft deletion confirmation cannot erase a newer session', (tester) async {
+    final api = CommunityApi(origin: 'http://127.0.0.1:8000', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/auth/logout') return {'ok': true};
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.body.value.text = 'A 私人草稿';
+    await state.logout();
+    await tester.pumpAndSettle();
+    final saved = state.savedDrafts.value as String;
+    final pending = state.discardSavedDrafts() as Future<void>;
+    await tester.pumpAndSettle();
+    api.token = 'session-b';
+    api.user = {'forumUserId': 'b'};
+    await tester.tap(find.text('确认清除'));
+    await tester.pumpAndSettle();
+    await pending;
+    expect(state.savedDrafts.value, saved);
+  });
+
+  testWidgets('the same account id on another server cannot access the first server draft', (tester) async {
+    CommunityApi makeApi(String server, String token) => CommunityApi(
+      origin: server,
+      send: (method, path, json, sentToken) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/auth/login') {
+          return {'token': token, 'user': {
+            'forumUserId': 'same-id', 'handle': 'alice', 'researchAreas': <String>[],
+          }};
+        }
+        if (path == '/api/v1/me/notifications') return {'items': <Object>[]};
+        if (path == '/api/v1/me/posts') return {'topics': <Object>[], 'replies': <Object>[]};
+        return {};
+      },
+    )..token = token..user = {'forumUserId': 'same-id', 'handle': 'alice'};
+    final first = makeApi('http://127.0.0.1:8000', 'token-a');
+    final second = makeApi('http://127.0.0.1:8001', 'token-b');
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: first));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    dynamic state = tester.state(find.byType(AccountTab));
+    state.title.value.text = '第一站证明';
+    state.body.value.text = '第一站私人正文';
+    state.myTopics = [{'topicId': 117, 'title': '第一站私人主题'}];
+    state.bio.text = '第一站私人资料';
+    state.password.text = '旧服务凭据';
+    state.message = '第一站私人状态';
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: second));
+    await tester.pumpAndSettle();
+    state = tester.state(find.byType(AccountTab));
+    expect(state.canUseProofDraft, isFalse);
+    expect(state.myTopics, isEmpty);
+    expect(state.bio.text, isEmpty);
+    expect(state.password.text, isEmpty);
+    expect(state.message, isNot('第一站私人状态'));
+    await state.login();
+    await tester.pumpAndSettle();
+    expect(state.body.value.text, isEmpty);
+    state.body.value.text = '第二站正文';
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: first));
+    await tester.pumpAndSettle();
+    state = tester.state(find.byType(AccountTab));
+    expect(state.canUseProofDraft, isFalse);
+    await state.login();
+    await tester.pumpAndSettle();
+    expect(state.body.value.text, '第一站私人正文');
+  });
+
+  testWidgets('late logout from another service cannot clear the current account page', (tester) async {
+    final pendingLogout = Completer<Map<String, dynamic>>();
+    CommunityApi makeApi(String server, String token, String owner) => CommunityApi(
+      origin: server,
+      send: (method, path, json, sentToken) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/auth/logout') return pendingLogout.future;
+        return {};
+      },
+    )..token = token..user = {'forumUserId': owner};
+    final first = makeApi('http://127.0.0.1:8000', 'token-a', 'a');
+    final second = makeApi('http://127.0.0.1:8001', 'token-b', 'b');
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: first));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    dynamic state = tester.state(find.byType(AccountTab));
+    final oldLogout = state.logout() as Future<void>;
+    await tester.pump();
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: second));
+    await tester.pumpAndSettle();
+    state = tester.state(find.byType(AccountTab));
+    state.myTopics = [{'topicId': 222, 'title': '第二站私人主题'}];
+    pendingLogout.complete({'ok': true});
+    await oldLogout;
+    await tester.pump();
+    expect(state.myTopics.single['title'], '第二站私人主题');
+    expect(second.token, 'token-b');
+  });
+
   testWidgets('restores a pending proof intent only for its account', (
     tester,
   ) async {
