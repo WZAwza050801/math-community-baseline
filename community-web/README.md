@@ -6,6 +6,8 @@
 
 网站使用 Python 3.12 和 `uv.lock`。Windows 在工作区根目录执行 `. .\enter-community-env.ps1` 可选择共享 Flutter 与 Node 工具；Python 由 `uv` 选择。Mac 使用本机的 uv 与 Python 3.12。
 
+Windows 演示可双击本目录的 `start-demo.cmd`，等待窗口显示启动完成，再在浏览器打开 `http://127.0.0.1:8000`。该入口只监听本机，使用 `%LOCALAPPDATA%\MathCommunityDemo\demo-8000.sqlite` 保存合成演示数据；关闭窗口或按 Ctrl+C 停止。数据库会保留供下次使用，请勿输入真实个人或研究数据。若 8000 已被占用，入口会退出而不会停止原服务；可在本目录的 PowerShell 中运行 `./start-demo.ps1 -Port 8997`，再访问对应端口。不同端口使用不同演示数据库。微信小程序默认固定连接 8000，换端口只启动网站，不会自动改变小程序的连接地址。
+
 ```shell
 uv sync --locked --python 3.12
 uv run python -m site_app.export_contract

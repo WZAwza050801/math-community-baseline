@@ -22,6 +22,8 @@ Node 逻辑测试不等于页面编译或真机走查。网站运行命令见 `c
 
 小程序默认从 `http://127.0.0.1:8000` 读取网站演示 API。要在开发者工具模拟器查看真实接口数据，在项目根目录的 PowerShell 中启动一份隔离的合成数据网站：
 
+也可在 Windows 双击 `community-web/start-demo.cmd`；若 8000 已被占用，该入口会说明情况，不会停止原服务。其默认数据库是本机保留的合成数据，与下列每次新建临时数据库的命令不同；选择其他端口时小程序不会自动改用该端口。详见网站 README。
+
 ```powershell
 . .\enter-community-env.ps1
 Set-Location .\community-web
