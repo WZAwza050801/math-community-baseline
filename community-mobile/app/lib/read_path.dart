@@ -507,10 +507,15 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   final replyExcerpt = RestorableString('');
   final replyIntent = RestorableString(_newReplyIntent());
   final replyOwner = RestorableStringN(null);
+  final replyOrigin = RestorableStringN(null);
+  final savedReplyDrafts = RestorableString('[]');
   final replyOpen = RestorableBool(false);
   final replyPending = RestorableBool(false);
   final replySubmitted = RestorableBool(false);
   bool submittingReply = false;
+  bool replySyncScheduled = false;
+  bool replySyncError = false;
+  int replyOperation = 0;
   String replyMessage = '';
 
   @override
@@ -522,6 +527,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     registerForRestoration(replyExcerpt, 'excerpt');
     registerForRestoration(replyIntent, 'intent');
     registerForRestoration(replyOwner, 'owner');
+    registerForRestoration(replyOrigin, 'origin');
+    registerForRestoration(savedReplyDrafts, 'saved-replies');
     registerForRestoration(replyOpen, 'open');
     registerForRestoration(replyPending, 'pending');
     registerForRestoration(replySubmitted, 'submitted');
@@ -535,19 +542,172 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     replyExcerpt.dispose();
     replyIntent.dispose();
     replyOwner.dispose();
+    replyOrigin.dispose();
+    savedReplyDrafts.dispose();
     replyOpen.dispose();
     replyPending.dispose();
     replySubmitted.dispose();
     super.dispose();
   }
 
+  CommunityApi? get replyApi => widget.api ?? CommunityScope.of(context).api;
+
+  List<Map<String, dynamic>>? readReplyDrafts() {
+    try {
+      final data = jsonDecode(savedReplyDrafts.value);
+      if (data is! List || data.any((item) => item is! Map<String, dynamic>)) return null;
+      final records = data.cast<Map<String, dynamic>>();
+      for (final record in records) {
+        if (record['owner'] is! String ||
+            (record['origin'] != null && record['origin'] is! String) ||
+            record['body'] is! String || record['excerpt'] is! String ||
+            record['intent'] is! String || record['pending'] is! bool ||
+            record['submitted'] is! bool) {
+          return null;
+        }
+      }
+      return records;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool syncReplyDraft(CommunityApi? api) {
+    final owner = api?.token == null ? null : _accountKey(api?.user);
+    final origin = owner == null ? null : api!.origin;
+    if (owner == replyOwner.value && origin == replyOrigin.value) return true;
+    final records = readReplyDrafts();
+    if (records == null) return false;
+    if (replyOpen.value && replyOwner.value == null) return false;
+    if (replyOpen.value && replyOwner.value != null) {
+      if (records.any((record) => record['owner'] == replyOwner.value && record['origin'] == replyOrigin.value)) {
+        return false;
+      }
+      records.add({
+        'owner': replyOwner.value, 'origin': replyOrigin.value,
+        'body': replyBody.value.text, 'excerpt': replyExcerpt.value,
+        'intent': replyIntent.value, 'pending': replyPending.value,
+        'submitted': replySubmitted.value,
+      });
+    }
+    final index = owner == null ? -1 : records.indexWhere(
+      (record) => record['owner'] == owner && record['origin'] == origin,
+    );
+    final record = index < 0 ? null : records.removeAt(index);
+    replyOperation++;
+    submittingReply = false;
+    replyBody.value.text = record?['body'] as String? ?? '';
+    replyExcerpt.value = record?['excerpt'] as String? ?? '';
+    replyIntent.value = record?['intent'] as String? ?? _newReplyIntent();
+    replyOwner.value = owner;
+    replyOrigin.value = origin;
+    replyOpen.value = record != null;
+    replyPending.value = record?['pending'] == true;
+    replySubmitted.value = record?['submitted'] == true;
+    savedReplyDrafts.value = jsonEncode(records);
+    replyMessage = '';
+    return true;
+  }
+
+  void scheduleReplySync() {
+    if (replySyncScheduled || replySyncError) return;
+    replySyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      replySyncScheduled = false;
+      if (!mounted) return;
+      setState(() {
+        replySyncError = !syncReplyDraft(replyApi);
+        if (replySyncError) replyMessage = '本机回复草稿记录无法读取，原记录已保留。';
+      });
+    });
+  }
+
+  Future<void> restoreLegacyReply() async {
+    final api = replyApi;
+    final owner = _accountKey(api?.user);
+    final token = api?.token;
+    final snapshot = savedReplyDrafts.value;
+    if (api == null || owner == null || token == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('恢复旧版回复？'),
+        content: const Text('旧版未记录服务地址。请确认当前账号和服务就是原来的归属。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('确认恢复')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || !identical(replyApi, api) ||
+        api.token != token || _accountKey(api.user) != owner || savedReplyDrafts.value != snapshot) {
+      return;
+    }
+    final records = readReplyDrafts();
+    if (records == null) return;
+    final index = records.indexWhere((record) => record['owner'] == owner && record['origin'] == null);
+    if (index < 0) return;
+    if (replyOpen.value || records.any((record) => record['owner'] == owner && record['origin'] == api.origin)) {
+      setState(() => replyMessage = '当前已有回复草稿，请先处理当前草稿。');
+      return;
+    }
+    setState(() {
+      records[index] = {...records[index], 'origin': api.origin};
+      savedReplyDrafts.value = jsonEncode(records);
+      replyOwner.value = null;
+      replyOrigin.value = null;
+      replySyncError = !syncReplyDraft(api);
+      replyMessage = replySyncError ? '本机回复草稿记录无法读取，原记录已保留。' : '旧版回复已恢复。';
+    });
+  }
+
+  Future<void> discardSavedReplies() async {
+    final api = replyApi;
+    final token = api?.token;
+    final owner = _accountKey(api?.user);
+    final snapshot = savedReplyDrafts.value;
+    final activeIntent = replyIntent.value;
+    final activeBody = replyBody.value.text;
+    final operation = replyOperation;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('清除本机待恢复回复？'),
+        content: const Text('所有待恢复的回复草稿都会被清除，清除后无法恢复。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('确认清除')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || !identical(replyApi, api) ||
+        api?.token != token || _accountKey(api?.user) != owner ||
+        savedReplyDrafts.value != snapshot || replyIntent.value != activeIntent ||
+        replyBody.value.text != activeBody || replyOperation != operation) {
+      return;
+    }
+    setState(() {
+      savedReplyDrafts.value = '[]';
+      replySyncError = !syncReplyDraft(api);
+      replyMessage = replySyncError ? '本机回复草稿记录无法读取，原记录已保留。' : '本机待恢复回复已清除。';
+    });
+  }
+
   void startReply(Map<String, dynamic> target) {
-    final api = widget.api ?? CommunityScope.of(context).api;
+    final api = replyApi;
     final owner = _accountKey(api?.user);
     if (api?.token == null || owner == null) {
       setState(() => replyMessage = '请先登录。');
       return;
     }
+    if (!syncReplyDraft(api)) {
+      setState(() {
+        replySyncError = true;
+        replyMessage = '本机回复草稿记录无法读取，原记录已保留。';
+      });
+      return;
+    }
+    replySyncError = false;
     if (replyPending.value) {
       setState(() => replyMessage = '请先确认上一次回复的结果。');
       return;
@@ -562,6 +722,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       replyExcerpt.value = source.length > 80 ? source.substring(0, 80) : source;
       replyIntent.value = _newReplyIntent();
       replyOwner.value = owner;
+      replyOrigin.value = api!.origin;
       replyOpen.value = true;
       replySubmitted.value = false;
       replyMessage = '';
@@ -569,9 +730,9 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   }
 
   Future<void> submitReply() async {
-    final api = widget.api ?? CommunityScope.of(context).api;
+    final api = replyApi;
     if (submittingReply || replySubmitted.value) return;
-    if (api?.token == null || _accountKey(api?.user) != replyOwner.value) {
+    if (api?.token == null || _accountKey(api?.user) != replyOwner.value || api?.origin != replyOrigin.value) {
       setState(() => replyMessage = '请使用原账号登录后继续。');
       return;
     }
@@ -582,6 +743,14 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     }
     final requestToken = api!.token;
     final requestOwner = replyOwner.value;
+    final requestOrigin = replyOrigin.value;
+    final requestIntent = replyIntent.value;
+    final requestExcerpt = replyExcerpt.value;
+    final operation = ++replyOperation;
+    bool current() => mounted && identical(replyApi, api) && replyOperation == operation &&
+        api.token == requestToken && _accountKey(api.user) == requestOwner &&
+        replyOwner.value == requestOwner && replyOrigin.value == requestOrigin &&
+        replyIntent.value == requestIntent;
     final recovering = replyPending.value;
     var checkingStatus = recovering;
     setState(() {
@@ -592,13 +761,9 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     try {
       Map<String, dynamic>? result;
       if (recovering) {
-        final status = await api.submissionStatus(kind: 'reply', intentId: replyIntent.value);
+        final status = await api.submissionStatus(kind: 'reply', intentId: requestIntent);
         checkingStatus = false;
-        if (!mounted) return;
-        if (api.token != requestToken || _accountKey(api.user) != requestOwner) {
-          setState(() => replyMessage = '登录状态已变化，请使用原账号确认回复结果。');
-          return;
-        }
+        if (!current()) return;
         if (status['found'] == true) {
           result = status;
         } else if (status['found'] != false) {
@@ -608,15 +773,11 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       result ??= await api.quoteFloor(
         topicId: widget.topicId,
         postNumber: widget.postNumber,
-        excerpt: replyExcerpt.value,
+        excerpt: requestExcerpt,
         sourceMarkdown: text,
-        intentId: replyIntent.value,
+        intentId: requestIntent,
       );
-      if (!mounted) return;
-      if (api.token != requestToken || _accountKey(api.user) != requestOwner) {
-        setState(() => replyMessage = '登录状态已变化，请使用原账号确认回复结果。');
-        return;
-      }
+      if (!current()) return;
       setState(() {
         replyPending.value = false;
         replySubmitted.value = true;
@@ -625,7 +786,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
             : '回复已发布：第 ${result['postNumber']} 楼。';
       });
     } on ApiException catch (error) {
-      if (!mounted) return;
+      if (!current()) return;
       setState(() {
         if (!checkingStatus && error.status >= 400 && error.status < 500 && error.status != 409) {
           replyPending.value = false;
@@ -633,9 +794,19 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         replyMessage = error.message;
       });
     } catch (_) {
-      if (mounted) setState(() => replyMessage = '回复结果尚未确认，请保持内容不变后重试。');
+      if (current()) setState(() => replyMessage = '回复结果尚未确认，请保持内容不变后重试。');
     } finally {
-      if (mounted) setState(() => submittingReply = false);
+      if (mounted && replyOperation == operation) setState(() => submittingReply = false);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant DiscussionPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.api, widget.api)) {
+      requestEpoch++;
+      replySyncError = false;
+      reload();
     }
   }
 
@@ -714,6 +885,14 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
 
   @override
   Widget build(BuildContext context) {
+    final api = replyApi;
+    final owner = api?.token == null ? null : _accountKey(api?.user);
+    final origin = owner == null ? null : api!.origin;
+    final replyMatches = owner != null && owner == replyOwner.value && origin == replyOrigin.value;
+    if (owner != replyOwner.value || origin != replyOrigin.value) scheduleReplySync();
+    final hasLegacyReply = owner != null && (readReplyDrafts()?.any(
+      (record) => record['owner'] == owner && record['origin'] == null,
+    ) ?? false);
     final data = discussion;
     if (data == null) {
       return Scaffold(
@@ -763,9 +942,21 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
               title: Text('对第 ${widget.postNumber} 楼提出质疑'),
               onTap: () => startReply(target),
             ),
-          if (!replyOpen.value && replyMessage.isNotEmpty)
+          if ((!replyOpen.value || !replyMatches) && replyMessage.isNotEmpty)
             ListTile(title: Text(replyMessage)),
-          if (replyOpen.value && _accountKey(widget.api?.user) == replyOwner.value && widget.api?.token != null) ...[
+          if (replySyncError)
+            ListTile(
+              key: const Key('discard-saved-replies'),
+              title: const Text('清除本机待恢复回复'),
+              onTap: discardSavedReplies,
+            ),
+          if (hasLegacyReply)
+            ListTile(
+              key: const Key('restore-legacy-reply'),
+              title: const Text('恢复旧版待确认回复'),
+              onTap: restoreLegacyReply,
+            ),
+          if (replyOpen.value && replyMatches) ...[
             ListTile(title: Text('引用第 ${widget.postNumber} 楼'), subtitle: Text(replyExcerpt.value)),
             TextField(
               key: const Key('quote-body'),

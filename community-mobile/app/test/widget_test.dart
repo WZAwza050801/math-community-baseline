@@ -1838,6 +1838,182 @@ void main() {
     expect(writes[1]['sourceMarkdown'], '只属于用户 A 的草稿');
   });
 
+  testWidgets('reply drafts are separated by account and server origin', (tester) async {
+    Future<Map<String, dynamic>> send(String method, String path, Map<String, dynamic>? json, String? token) async {
+      if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+      if (path == '/api/v1/discussions/102/replies') throw ApiException(503, '结果未知');
+      return {};
+    }
+    final a = CommunityApi(origin: 'http://a.example', send: send)
+      ..token = 'a'..user = {'forumUserId': 'same'};
+    final b = CommunityApi(origin: 'http://b.example', send: send)
+      ..token = 'b'..user = {'forumUserId': 'same'};
+    Widget page(CommunityApi api) => MaterialApp(
+      restorationScopeId: 'root',
+      home: DiscussionPage(bundle: bundle, topicId: 102, postNumber: 3, api: api),
+    );
+    await tester.pumpWidget(page(a));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('quote-floor')));
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('quote-body')), '服务 A 的回复');
+    await tester.ensureVisible(find.byKey(const Key('submit-quote')));
+    await tester.tap(find.byKey(const Key('submit-quote')));
+    await tester.pumpAndSettle();
+    final beforeRestore = tester.state(find.byType(DiscussionPage)) as dynamic;
+    final intent = beforeRestore.replyIntent.value;
+    expect(beforeRestore.replyPending.value, isTrue);
+    await tester.pumpWidget(page(b));
+    await tester.pumpAndSettle();
+    expect(find.text('服务 A 的回复'), findsNothing);
+    expect(find.byKey(const Key('quote-body')), findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('quote-floor')));
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('quote-body')), '服务 B 的草稿');
+    await tester.pumpAndSettle();
+    await tester.restartAndRestore();
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(DiscussionPage)) as dynamic;
+    expect(state.replyBody.value.text, '服务 B 的草稿');
+    await tester.pumpWidget(page(a));
+    await tester.pumpAndSettle();
+    expect(state.replyBody.value.text, '服务 A 的回复');
+    expect(state.replyIntent.value, intent);
+    expect(state.replyPending.value, isTrue);
+    await tester.pumpWidget(page(b));
+    await tester.pumpAndSettle();
+    expect(state.replyBody.value.text, '服务 B 的草稿');
+  });
+
+  testWidgets('late reply failure cannot unlock a different account submission', (tester) async {
+    final old = Completer<Map<String, dynamic>>();
+    final current = Completer<Map<String, dynamic>>();
+    var writes = 0;
+    final api = CommunityApi(origin: 'http://a.example', send: (method, path, json, token) {
+      if (path == '/api/v1/discussions/102?postNumber=3') return Future.value(bundle.discussion(102)!);
+      if (path == '/api/v1/discussions/102/replies') return (++writes == 1 ? old : current).future;
+      return Future.value({});
+    })..token = 'a'..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(MaterialApp(restorationScopeId: 'root',
+      home: DiscussionPage(bundle: bundle, topicId: 102, postNumber: 3, api: api)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('quote-floor')));
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('quote-body')), '用户 A');
+    await tester.ensureVisible(find.byKey(const Key('submit-quote')));
+    await tester.tap(find.byKey(const Key('submit-quote')));
+    await tester.pump();
+    final state = tester.state(find.byType(DiscussionPage)) as dynamic;
+    final aIntent = state.replyIntent.value;
+    api.token = 'b';
+    api.user = {'forumUserId': 'b'};
+    tester.element(find.byType(DiscussionPage)).markNeedsBuild();
+    await tester.pumpAndSettle();
+    final discussionScroll = find.descendant(
+      of: find.byType(DiscussionPage),
+      matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down),
+    ).first;
+    await tester.drag(discussionScroll, const Offset(0, 1000));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('quote-floor')));
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('quote-body')), '用户 B');
+    await tester.ensureVisible(find.byKey(const Key('submit-quote')));
+    await tester.tap(find.byKey(const Key('submit-quote')));
+    await tester.pump();
+    expect(writes, 2);
+    old.completeError(ApiException(400, '旧请求失败'));
+    await tester.pump();
+    expect(state.submittingReply, isTrue);
+    expect(state.replyPending.value, isTrue);
+    expect(state.replyBody.value.text, '用户 B');
+    current.complete({'state': 'pending', 'postNumber': 9});
+    await tester.pumpAndSettle();
+    api.token = 'a';
+    api.user = {'forumUserId': 'a'};
+    tester.element(find.byType(DiscussionPage)).markNeedsBuild();
+    await tester.pumpAndSettle();
+    expect(state.replyBody.value.text, '用户 A');
+    expect(state.replyPending.value, isTrue);
+    expect(state.replyIntent.value, aIntent);
+  });
+
+  testWidgets('legacy reply needs explicit confirmation before recovery', (tester) async {
+    final api = CommunityApi(origin: 'http://a.example', send: (method, path, json, token) async {
+      if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+      return {};
+    })..token = 'a'..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(MaterialApp(restorationScopeId: 'root',
+      home: DiscussionPage(bundle: bundle, topicId: 102, postNumber: 3, api: api)));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(DiscussionPage)) as dynamic;
+    state.replyOwner.value = 'a';
+    state.replyOrigin.value = null;
+    state.replyBody.value.text = '旧版待确认内容';
+    state.replyIntent.value = 'legacy-intent';
+    state.replyPending.value = true;
+    state.replyOpen.value = true;
+    tester.element(find.byType(DiscussionPage)).markNeedsBuild();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('quote-body')), findsNothing);
+    await tester.ensureVisible(find.text('恢复旧版待确认回复'));
+    await tester.tap(find.text('恢复旧版待确认回复'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('quote-body')), findsNothing);
+    await tester.tap(find.text('恢复旧版待确认回复'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认恢复'));
+    await tester.pumpAndSettle();
+    expect(state.replyBody.value.text, '旧版待确认内容');
+    expect(state.replyIntent.value, 'legacy-intent');
+    expect(state.replyPending.value, isTrue);
+    expect(state.replyOrigin.value, 'http://a.example');
+  });
+
+  testWidgets('damaged saved replies remain untouched until explicit deletion', (tester) async {
+    final api = CommunityApi(origin: 'http://a.example', send: (method, path, json, token) async {
+      if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+      return {};
+    })..token = 'a'..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(MaterialApp(restorationScopeId: 'root',
+      home: DiscussionPage(bundle: bundle, topicId: 102, postNumber: 3, api: api)));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(DiscussionPage)) as dynamic;
+    state.savedReplyDrafts.value = '{broken';
+    api.token = 'b';
+    api.user = {'forumUserId': 'b'};
+    tester.element(find.byType(DiscussionPage)).markNeedsBuild();
+    await tester.pumpAndSettle();
+    expect(state.savedReplyDrafts.value, '{broken');
+    await tester.ensureVisible(find.byKey(const Key('discard-saved-replies')));
+    await tester.tap(find.byKey(const Key('discard-saved-replies')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(state.savedReplyDrafts.value, '{broken');
+    await tester.tap(find.byKey(const Key('discard-saved-replies')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认清除'));
+    await tester.pumpAndSettle();
+    expect(state.savedReplyDrafts.value, '[]');
+    final discussionScroll = find.descendant(
+      of: find.byType(DiscussionPage),
+      matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down),
+    ).first;
+    await tester.drag(discussionScroll, const Offset(0, 1000));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('quote-floor')));
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('quote-body')), findsOneWidget);
+  });
+
   testWidgets('uncertain report retries the same content and intent', (tester) async {
     final reports = <Map<String, dynamic>>[];
     final api = CommunityApi(
