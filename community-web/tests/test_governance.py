@@ -843,6 +843,66 @@ def test_w23_w26_report_appeal_and_privacy(client):
     assert public.json()["publicTrustLevel"] == "观察"
 
 
+@pytest.mark.parametrize('action,independent', [('withdraw', False), ('withdraw', True), ('remove_source', False)])
+def test_news_source_loss_notifies_archive_editors_only_when_overall_changes(client, action, independent):
+    verifier = login(client, 'r@campus.example')
+    editor = login(client, 'e@campus.example')
+    base = {'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall', 'statementRef': 'Q-A',
+            'sourceTitle': '合成报道', 'sourceHref': '/news/news-demo-01', 'verificationStatus': 'accepted'}
+    def add(**fields):
+        response = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={**base, **fields})
+        assert response.status_code == 200, response.text
+        return response.json()['eventId']
+    basis = add(eventType='independent_review', intentId='news-source-evidence')
+    add(eventType='overall_verification', affectsOverall=True, basisEventIds=[basis], intentId='news-source-decision')
+    if independent:
+        other = add(eventType='formal_verification', sourceHref='/sources/source-01', intentId='news-source-alternate')
+        add(eventType='overall_verification', affectsOverall=True, basisEventIds=[other], intentId='news-alternate-decision')
+    assert client.get('/api/v1/problems/Q-A').json()['overallStatus'] == 'verified'
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        version = conn.execute("SELECT version FROM news WHERE id = 'news-demo-01'").fetchone()[0]
+    if action == 'withdraw':
+        url = '/api/v1/staff/news/news-demo-01/withdraw'
+        data = {'expectedVersion': version}
+    else:
+        url = '/api/v1/staff/news/news-demo-01'
+        data = {'expectedVersion': version, 'title': '修改报道', 'summary': '摘要', 'body': '正文', 'sourceName': ''}
+    response = client.post(url, headers=editor, json=data)
+    assert response.status_code == 200, response.text
+    assert client.get('/api/v1/problems/Q-A').json()['overallStatus'] == ('verified' if independent else 'pending_verification')
+    notices = lambda: [item for item in client.get('/api/v1/me/notifications', headers=verifier).json()['items']
+                       if 'Q-A 的总体核验依据' in item['body']]
+    assert len(notices()) == (0 if independent else 1)
+    assert client.post(url, headers=editor, json=data).status_code == 409
+    assert len(notices()) == (0 if independent else 1)
+
+
+def test_news_source_withdrawal_rolls_back_if_archive_notification_fails(client, monkeypatch):
+    import site_app.writes as writes
+
+    verifier = login(client, 'r@campus.example')
+    editor = login(client, 'e@campus.example')
+    base = {'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall', 'statementRef': 'Q-A',
+            'sourceTitle': '合成报道', 'sourceHref': '/news/news-demo-01', 'verificationStatus': 'accepted'}
+    evidence = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={
+        **base, 'eventType': 'independent_review', 'intentId': 'news-rollback-evidence'}).json()['eventId']
+    decision = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={
+        **base, 'eventType': 'overall_verification', 'affectsOverall': True,
+        'basisEventIds': [evidence], 'intentId': 'news-rollback-decision'})
+    assert decision.status_code == 200 and decision.json()['overallStatus'] == 'verified'
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        version = conn.execute("SELECT version FROM news WHERE id = 'news-demo-01'").fetchone()[0]
+    def fail_notification(*args):
+        raise RuntimeError('notification unavailable')
+    monkeypatch.setattr(writes, '_notify_archive_change', fail_notification)
+    with pytest.raises(RuntimeError, match='notification unavailable'):
+        client.post('/api/v1/staff/news/news-demo-01/withdraw', headers=editor, json={'expectedVersion': version})
+    assert client.get('/api/v1/problems/Q-A').json()['overallStatus'] == 'verified'
+    assert client.get('/news/news-demo-01').status_code == 200
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        assert conn.execute("SELECT version FROM news WHERE id = 'news-demo-01'").fetchone()[0] == version
+
+
 def test_w27_news_editor(client):
     editor = login(client, "e@campus.example")
     created = client.post(

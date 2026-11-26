@@ -1727,6 +1727,10 @@ def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
         raise ApiError(404, "not_found", "没有这篇稿件。")
     if int(payload.get("expectedVersion", -1)) != current["version"]:
         raise ApiError(409, "version_conflict", "稿件已有新版本，请刷新后核对。")
+    loses_source = current["state"] == "published" and (
+        not payload.get("sourceName", current["source_name"]) or not payload.get("sourceUrl", current["source_url"])
+    )
+    previously_verified = _verified_archive_problems(conn) if loses_source else set()
     changed = conn.execute(
         """
         UPDATE news
@@ -1747,6 +1751,7 @@ def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
     ).rowcount
     if changed != 1:
         raise ApiError(409, "version_conflict", "稿件已有新版本，请刷新后核对。")
+    _notify_changed_archive_problems(conn, previously_verified)
     return {"newsId": news_id, "state": current["state"], "version": current["version"] + 1}
 
 
@@ -1758,6 +1763,7 @@ def _publish_news(conn, news_id: str, payload: dict, *, withdraw: bool) -> dict:
         raise ApiError(409, "version_conflict", "稿件已有新版本，请刷新后核对。")
     if not withdraw and (not current["source_name"] or not current["source_url"]):
         raise ApiError(422, "invalid_field", "没有来源的稿件不能发布。", {"sourceName": "请填写来源。"})
+    previously_verified = _verified_archive_problems(conn) if withdraw and current["state"] == "published" else set()
     state = "withdrawn" if withdraw else "published"
     stamp = current["published_at"] or _activity_stamp(conn)
     changed = conn.execute(
@@ -1766,6 +1772,7 @@ def _publish_news(conn, news_id: str, payload: dict, *, withdraw: bool) -> dict:
     ).rowcount
     if changed != 1:
         raise ApiError(409, "version_conflict", "稿件已有新版本，请刷新后核对。")
+    _notify_changed_archive_problems(conn, previously_verified)
     reindex(conn)
     return {"newsId": news_id, "state": state, "version": current["version"] + 1}
 
@@ -2151,6 +2158,18 @@ def _notify_archive_change(conn, uid: str) -> None:
     for recipient in conn.execute("SELECT forum_user_id, roles FROM users WHERE closed = 0"):
         if "archive_editor" in set(json.loads(recipient["roles"])):
             _notify(conn, recipient["forum_user_id"], f"问题 {uid} 的总体核验依据发生变化，请核对档案。", None, None)
+
+
+def _verified_archive_problems(conn) -> set[str]:
+    rows = conn.execute("""SELECT DISTINCT e.problem_uid FROM events e JOIN problems p ON p.problem_uid = e.problem_uid
+        WHERE e.is_public = 1 AND e.event_type = 'overall_verification' AND e.verification_status = 'accepted'""")
+    return {row["problem_uid"] for row in rows if derived_overall(conn, row["problem_uid"]) == "verified"}
+
+
+def _notify_changed_archive_problems(conn, previously_verified: set[str]) -> None:
+    for uid in previously_verified:
+        if derived_overall(conn, uid) != "verified":
+            _notify_archive_change(conn, uid)
 
 
 def _issue_token(conn, user_id: str, purpose: str) -> None:
