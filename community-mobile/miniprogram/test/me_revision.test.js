@@ -4,12 +4,13 @@ const test = require("node:test");
 test("revision preserves the returned body and refuses to open when it is missing", () => {
   let definition;
   let stored = {
-    token: "session-a",
+    token: "session-a", server: "http://127.0.0.1:8000",
     user: { forumUserId: "user-a", handle: "lin-an", emailVerified: true },
     generation: 1,
     drafts: {}
   };
   let openedUrl = "";
+  global.getApp = () => ({ globalData: { apiBase: "http://127.0.0.1:8000" } });
   global.Page = (page) => { definition = page; };
   global.wx = {
     getStorageSync(key) {
@@ -26,6 +27,7 @@ test("revision preserves the returned body and refuses to open when it is missin
   delete require.cache[modulePath];
   require(modulePath);
   const page = Object.assign({}, definition, {
+    displayOwner: "http://127.0.0.1:8000\u0000user-a",
     data: {
       ...definition.data,
       topics: [{

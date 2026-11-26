@@ -31,6 +31,7 @@ Page({
     const session = loadSession();
     const draft = readDraft(session, mode) || {};
     this.draftOwner = session.user ? session.user.forumUserId : null;
+    this.draftServer = origin();
     this.composerEpoch = 0;
     this.previewSequence = 0;
     this.previewVisible = true;
@@ -100,16 +101,18 @@ Page({
   syncOwner() {
     const session = loadSession();
     const owner = session.user ? session.user.forumUserId : null;
-    if (owner === this.draftOwner) return true;
+    const server = origin();
+    if (owner === this.draftOwner && server === this.draftServer) return true;
     this.clearPreview();
     this.composerEpoch = (this.composerEpoch || 0) + 1;
     this.draftOwner = owner;
+    this.draftServer = server;
     this.intentId = newIntent(this.data.mode);
     this.submissionPending = false;
     this.setData({
       title: "", sourceMarkdown: "", excerpt: "", problemUid: "",
       submitting: false, submissionPending: false, ok: false,
-      message: "账号已变化，请重新打开要编辑的内容。"
+      message: "账号或服务已变化，请重新打开要编辑的内容。"
     });
     return false;
   },
@@ -149,10 +152,11 @@ Page({
     const owner = session.user.forumUserId;
     const generation = session.generation;
     const token = session.token;
+    const server = origin();
     const epoch = this.composerEpoch;
     const stillCurrent = () => {
       const current = loadSession();
-      return this.composerEpoch === epoch && current.token === token &&
+      return this.composerEpoch === epoch && origin() === server && current.token === token &&
         current.generation === generation && current.user && current.user.forumUserId === owner;
     };
     const stopIfChanged = () => {

@@ -6,6 +6,7 @@
     <view wx:if="{{hasSuspendedDrafts}}" class="row" bindtap="discardSuspendedDrafts">清除本机待恢复草稿</view>
   </view>
   <block wx:else>
+    <view wx:if="{{hasLegacyDrafts}}" class="row" bindtap="restoreLegacyDrafts">恢复旧版待确认草稿</view>
     <view wx:if="{{hasSuspendedDrafts}}" class="row" bindtap="discardSuspendedDrafts">清除本机待恢复草稿</view>
     <view class="meta">{{handle}} · {{emailVerified ? '邮箱已验证' : '邮箱未验证'}}</view>
     <view class="meta">公开身份：{{publicView}}</view>
@@ -77,7 +78,7 @@
     <view class="meta">支持联系 support@campus.example。演示环境不会向外发送邮件。</view>
     <view class="row" bindtap="logout">退出这一台设备</view>
   </block>
-  <view class="panel">
+  <view wx:if="{{signedIn}}" class="panel">
     <view class="hot-title">注销社区账号</view>
     <view class="meta">这将注销整个社区账号。网页、小程序和 App 上的登录会一起失效。已公开的帖子和楼层仍保留。这不是只退出这一台设备，也不是只解除微信绑定。</view>
     <input value="{{closureEmail}}" bindinput="editClosureEmail" placeholder="邮箱" />

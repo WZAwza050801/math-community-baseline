@@ -43,7 +43,7 @@ async function login(email, secret = password) {
     json: { email, password: secret }
   });
   assert.equal(result.status, 200, JSON.stringify(result.body));
-  return loginSession(createSession(), result.body);
+  return loginSession(createSession(), result.body, origin);
 }
 
 function as(session, pathName, options = {}) {
@@ -135,6 +135,7 @@ test("logout response loss and revoked session recovery use the isolated server"
   require(modulePath);
   const page = Object.assign({}, definition, {
     data: { ...definition.data, signedIn: true },
+    displayOwner: `${origin}\u0000${session.user.forumUserId}`,
     setData(next) { Object.assign(this.data, next); }
   });
   await page.logout();
@@ -159,6 +160,71 @@ test("logout response loss and revoked session recovery use the isolated server"
   const recovered = loginSession(stored, fresh.body, origin);
   assert.equal(recovered.drafts.proof.title, "待恢复草稿");
 });
+
+test("two isolated servers with the same account id do not exchange tokens or drafts", async () => {
+  const port = await freePort();
+  const secondOrigin = `http://127.0.0.1:${port}`;
+  const secondDb = path.join(os.tmpdir(), `community-l70-${process.pid}-${port}.sqlite`);
+  const second = spawn("uv", ["run", "uvicorn", "site_app.main:app", "--host", "127.0.0.1", "--port", String(port)], {
+    cwd: webRoot,
+    env: { ...process.env, SITE_ENV: "test", DEMO_FIXTURES: "1", COMMUNITY_DB: secondDb,
+      SESSION_SECRET: "synthetic-l70-only", PUBLIC_ORIGIN: secondOrigin }
+  });
+  second.stderr.resume();
+  try {
+    let ready = false;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if ((await callApi(fetch, secondOrigin, { path: "/health/live" })).ok) { ready = true; break; }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    assert.equal(ready, true);
+    let stored = await login("lin.an@campus.example");
+    stored.drafts = { proof: { title: "仅第一站草稿" } };
+    let activeOrigin = secondOrigin;
+    const sentHeaders = [];
+    global.getApp = () => ({ globalData: { apiBase: activeOrigin } });
+    global.wx = {
+      getStorageSync: () => JSON.stringify(stored),
+      setStorageSync: (_, value) => { stored = JSON.parse(value); },
+      request(options) {
+        sentHeaders.push(options.header);
+        fetch(options.url, {
+          method: options.method, headers: options.header,
+          body: options.data ? JSON.stringify(options.data) : undefined
+        }).then(async (response) => options.success({ statusCode: response.status, data: await response.json() }))
+          .catch(() => options.fail({ errMsg: "network unavailable" }));
+      }
+    };
+    const { loadSession, saveSession, request } = require("../utils/net");
+    const denied = await request("/api/v1/me");
+    assert.equal(denied.status, 401);
+    assert.equal(sentHeaders[0].Authorization, undefined);
+    const secondLogin = await callApi(fetch, secondOrigin, { method: "POST", path: "/api/v1/auth/login",
+      json: { email: "lin.an@campus.example", password } });
+    assert.equal(secondLogin.ok, true);
+    const newSession = loginSession(loadSession(), secondLogin.body, secondOrigin);
+    assert.equal(newSession.user.forumUserId, "user-a");
+    assert.equal(newSession.drafts.proof, undefined);
+    saveSession(newSession);
+    activeOrigin = origin;
+    const firstLogin = await callApi(fetch, origin, { method: "POST", path: "/api/v1/auth/login",
+      json: { email: "lin.an@campus.example", password } });
+    const recovered = loginSession(loadSession(), firstLogin.body, origin);
+    assert.equal(recovered.drafts.proof.title, "仅第一站草稿");
+  } finally {
+    if (second.pid) {
+      try { execFileSync("taskkill", ["/pid", String(second.pid), "/T", "/F"], { stdio: "ignore" }); }
+      catch (_) { /* Child has already exited. */ }
+    }
+    for (const suffix of ["", "-wal", "-shm"]) {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        try { fs.rmSync(secondDb + suffix, { force: true }); break; }
+        catch (_) { await new Promise((resolve) => setTimeout(resolve, 100)); }
+      }
+    }
+  }
+});
+
 
 test("report page recovers a lost response against the isolated site", async () => {
   const session = await login("lin.an@campus.example");

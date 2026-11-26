@@ -1,4 +1,4 @@
-const { callApi, createSession } = require("./client");
+const { callApi, createSession, expireSession } = require("./client");
 
 function origin() {
   const app = getApp();
@@ -28,7 +28,13 @@ function loadSession() {
   const raw = wx.getStorageSync("community.session");
   if (!raw) return createSession();
   try {
-    return JSON.parse(raw);
+    const session = JSON.parse(raw);
+    if (session && session.token && (!session.server || session.server !== origin())) {
+      const cleared = expireSession(session, session.server || null);
+      saveSession(cleared);
+      return cleared;
+    }
+    return session;
   } catch (error) {
     return createSession();
   }

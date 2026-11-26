@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 test('lost report response survives reopening and is checked without resubmission', async () => {
   let definition;
-  let session = { token: 'token-a', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
+  let session = { token: 'token-a', server: 'http://local', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
   const storage = new Map();
   const calls = [];
   global.getApp = () => ({ globalData: { apiBase: 'http://local' } });
@@ -41,7 +41,7 @@ test('lost report response survives reopening and is checked without resubmissio
   assert.equal(calls[1].method, 'GET');
   assert.match(reopened.data.message, /rep-1/);
   assert.equal(reopened.data.ok, true);
-  session = { token: 'token-b', user: { forumUserId: 'b' }, generation: 2, drafts: {} };
+  session = { token: 'token-b', server: 'http://local', user: { forumUserId: 'b' }, generation: 2, drafts: {} };
   const other = page();
   other.onLoad({ topicId: '102', postNumber: '2' });
   assert.equal(other.data.note, '');
@@ -51,7 +51,7 @@ test('unconfirmed report is retried with identical content only after a negative
   let definition;
   const storage = new Map();
   const calls = [];
-  const session = { token: 'token-a', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
+  const session = { token: 'token-a', server: 'http://local', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
   global.getApp = () => ({ globalData: { apiBase: 'http://local' } });
   global.Page = (value) => { definition = value; };
   global.wx = {
@@ -83,7 +83,7 @@ test('unconfirmed report is retried with identical content only after a negative
 
 test('storage failure prevents sending and an account switch cannot apply the old response', async () => {
   let definition;
-  let session = { token: 'token-a', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
+  let session = { token: 'token-a', server: 'http://local', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
   let failStorage = true;
   let finish;
   let requests = 0;
@@ -109,7 +109,7 @@ test('storage failure prevents sending and an account switch cannot apply the ol
   const first = page.submit();
   await page.submit();
   assert.equal(requests, 1);
-  session = { token: 'token-b', user: { forumUserId: 'b' }, generation: 2, drafts: {} };
+  session = { token: 'token-b', server: 'http://local', user: { forumUserId: 'b' }, generation: 2, drafts: {} };
   finish({ statusCode: 200, data: { reportId: 'rep-a' } });
   await first;
   assert.equal(page.data.note, '');
@@ -121,7 +121,7 @@ test('a late receipt cannot erase a newer pending report on the same floor', asy
   let definition;
   const storage = new Map();
   const pending = [];
-  const session = { token: 'token-a', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
+  const session = { token: 'token-a', server: 'http://local', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
   global.getApp = () => ({ globalData: { apiBase: 'http://local' } });
   global.Page = (value) => { definition = value; };
   global.wx = {
@@ -161,7 +161,7 @@ test('a late receipt cannot erase a newer pending report on the same floor', asy
 
 test('corrupt report blocks sending until the user explicitly clears the same local record', async () => {
   let definition;
-  const session = { token: 'token-a', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
+  const session = { token: 'token-a', server: 'http://local', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
   const storage = new Map();
   let confirm;
   let requests = 0;
@@ -198,7 +198,7 @@ test('corrupt report blocks sending until the user explicitly clears the same lo
 
 test('a confirmation cannot discard another account or a newer report', () => {
   let definition;
-  let session = { token: 'token-a', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
+  let session = { token: 'token-a', server: 'http://local', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
   const storage = new Map();
   let confirm;
   global.getApp = () => ({ globalData: { apiBase: 'http://local' } });
@@ -223,7 +223,7 @@ test('a confirmation cannot discard another account or a newer report', () => {
   confirm({ confirm: true });
   assert.equal(storage.get(key).intentId, 'new');
   page.discard();
-  session = { token: 'token-b', user: { forumUserId: 'b' }, generation: 2, drafts: {} };
+  session = { token: 'token-b', server: 'http://local', user: { forumUserId: 'b' }, generation: 2, drafts: {} };
   confirm({ confirm: true });
   assert.equal(storage.get(key).intentId, 'new');
 });
@@ -231,7 +231,7 @@ test('a confirmation cannot discard another account or a newer report', () => {
 test('a rejected recovery can be explicitly discarded without another post', async () => {
   let definition;
   const storage = new Map();
-  const session = { token: 'token-a', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
+  const session = { token: 'token-a', server: 'http://local', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
   let confirm;
   let posts = 0;
   global.getApp = () => ({ globalData: { apiBase: 'http://local' } });
@@ -268,12 +268,12 @@ test('a late receipt cannot cross a change of server', async () => {
   let server = 'http://one';
   let finish;
   const storage = new Map();
-  const session = { token: 'token-a', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
+  let session = { token: 'token-a', server: 'http://one', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
   global.getApp = () => ({ globalData: { apiBase: server } });
   global.Page = (value) => { definition = value; };
   global.wx = {
     getStorageSync(key) { return key === 'community.session' ? JSON.stringify(session) : storage.get(key); },
-    setStorageSync(key, value) { storage.set(key, value); },
+    setStorageSync(key, value) { if (key === 'community.session') session = JSON.parse(value); else storage.set(key, value); },
     removeStorageSync(key) { storage.delete(key); },
     request(options) { finish = options.success; }
   };
@@ -296,7 +296,7 @@ test('a late receipt cannot cross a change of server', async () => {
 test('an empty stored value is damaged, while a missing key is a fresh form', async () => {
   let definition;
   const storage = new Map();
-  const session = { token: 'token-a', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
+  const session = { token: 'token-a', server: 'http://local', user: { forumUserId: 'a' }, generation: 1, drafts: {} };
   let requests = 0;
   global.getApp = () => ({ globalData: { apiBase: 'http://local' } });
   global.Page = (value) => { definition = value; };

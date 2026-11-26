@@ -6,13 +6,17 @@ function sameSession(a, b) {
     (a.user && a.user.forumUserId) === (b.user && b.user.forumUserId);
 }
 
+function ownerKey(server, session) {
+  return session.user ? `${server}\u0000${session.user.forumUserId}` : null;
+}
+
 function emptyPrivate() {
   return {
     signedIn: false, handle: "", emailVerified: false, topics: [], replies: [],
     entries: [], notifications: [], trust: "", netPoints: "", nickname: "",
     bio: "", researchAreas: "", campusBadgeVisible: false, campusEligible: false,
     decisionId: "", reason: "", blockHandle: "", closureEmail: "",
-    closurePassword: "", confirmation: "", publicView: "", message: "", hasSuspendedDrafts: false
+    closurePassword: "", confirmation: "", publicView: "", message: "", hasSuspendedDrafts: false, hasLegacyDrafts: false
   };
 }
 
@@ -40,7 +44,8 @@ Page({
     confirmation: "",
     message: "",
     publicView: "",
-    hasSuspendedDrafts: false
+    hasSuspendedDrafts: false,
+    hasLegacyDrafts: false
   },
   onShow() {
     this.refresh();
@@ -49,7 +54,7 @@ Page({
     const session = loadSession();
     const server = origin();
     const epoch = this.refreshEpoch = (this.refreshEpoch || 0) + 1;
-    const owner = session.user ? session.user.forumUserId : null;
+    const owner = ownerKey(server, session);
     if (this.displayOwner !== owner) {
       this.displayOwner = owner;
       this.setData(emptyPrivate());
@@ -104,11 +109,64 @@ Page({
       campusEligible: Boolean(self.campusEligible),
       publicView: visible ? `${visible.nickname} · ${visible.publicTrustLevel}` : "",
       hasSuspendedDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.length),
+      hasLegacyDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.some((item) =>
+        item && item.owner === session.user.forumUserId && item.server === null)),
       message: posts.ok ? "" : ((posts.error && posts.error.message) || "账号信息暂时不能读取。")
     });
   },
   login() {
     wx.navigateTo({ url: "/pages/auth/index" });
+  },
+  privateContext() {
+    const session = loadSession();
+    const server = origin();
+    if (session.user && session.token && this.displayOwner === ownerKey(server, session)) return { session, server };
+    this.refreshEpoch = (this.refreshEpoch || 0) + 1;
+    this.displayOwner = null;
+    this.setData({ ...emptyPrivate(),
+      hasSuspendedDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.length),
+      message: "账号或服务已变化，请重新进入我的页面。" });
+    return null;
+  },
+  privateCurrent(context) {
+    return origin() === context.server && sameSession(context.session, loadSession()) &&
+      this.displayOwner === ownerKey(context.server, context.session);
+  },
+  restoreLegacyDrafts() {
+    const session = loadSession();
+    const server = origin();
+    const owner = session.user && session.user.forumUserId;
+    const records = session.suspendedDrafts || [];
+    const legacy = records.find((item) => item && item.owner === owner && item.server === null);
+    if (!owner || !legacy) return;
+    const original = JSON.stringify(legacy);
+    wx.showModal({
+      title: "恢复旧版草稿？",
+      content: "旧版未记录服务地址。请确认当前账号和服务就是草稿原来的归属，再恢复。",
+      success: (answer) => {
+        if (!answer.confirm) return;
+        const current = loadSession();
+        if (!sameSession(session, current) || origin() !== server) return;
+        const items = current.suspendedDrafts || [];
+        const match = items.find((item) => item && item.owner === owner && item.server === null && JSON.stringify(item) === original);
+        if (!match) return;
+        const drafts = current.drafts || {};
+        if (Object.keys(match.drafts || {}).some((key) => {
+          if (!Object.prototype.hasOwnProperty.call(drafts, key)) return false;
+          const currentDraft = drafts[key];
+          return !currentDraft || typeof currentDraft !== "object" || Object.keys(currentDraft).length > 0;
+        })) {
+          this.setData({ message: "当前已有同类草稿，请先处理当前草稿，再恢复旧版草稿。" });
+          return;
+        }
+        const remaining = items.filter((item) => item !== match);
+        const next = { ...current, drafts: { ...drafts, ...match.drafts } };
+        if (remaining.length) next.suspendedDrafts = remaining;
+        else delete next.suspendedDrafts;
+        saveSession(next);
+        this.setData({ hasLegacyDrafts: false, hasSuspendedDrafts: Boolean(remaining.length), message: "旧版草稿已恢复。" });
+      }
+    });
   },
   discardSuspendedDrafts() {
     const session = loadSession();
@@ -129,8 +187,9 @@ Page({
     });
   },
   async logout() {
-    const session = loadSession();
-    const server = origin();
+    const context = this.privateContext();
+    if (!context) return;
+    const { session, server } = context;
     const result = await request("/api/v1/auth/logout", { method: "POST" });
     if (!sameSession(session, loadSession()) || origin() !== server) return;
     if (!result.ok || !result.body || result.body.ok !== true) {
@@ -157,21 +216,29 @@ Page({
     this.setData({ confirmation: event.detail.value });
   },
   async blockUser() {
+    const context = this.privateContext();
+    if (!context) return;
     const handle = this.data.blockHandle.trim();
     const result = await request(`/api/v1/me/blocks/${handle}`, { method: "PUT" });
+    if (!this.privateCurrent(context)) return;
     this.setData({
       message: result.ok ? `已屏蔽 ${handle}。个人流不再显示这个人的主题。` : ((result.error && result.error.message) || "没有屏蔽。")
     });
   },
   async unblockUser() {
+    const context = this.privateContext();
+    if (!context) return;
     const handle = this.data.blockHandle.trim();
     const result = await request(`/api/v1/me/blocks/${handle}`, { method: "DELETE" });
+    if (!this.privateCurrent(context)) return;
     this.setData({
       message: result.ok ? `已解除屏蔽 ${handle}。` : ((result.error && result.error.message) || "没有解除。")
     });
   },
   async closeAccount() {
-    const session = loadSession();
+    const context = this.privateContext();
+    if (!context) return;
+    const { session } = context;
     const result = await request("/api/v1/account/closure", {
       method: "POST",
       json: closureBody({
@@ -181,7 +248,7 @@ Page({
         intentId: `mp-close-${session.user ? session.user.forumUserId : "guest"}`
       })
     });
-    if (!sameSession(session, loadSession())) return;
+    if (!this.privateCurrent(context)) return;
     if (!result.ok) {
       this.setData({ message: (result.error && result.error.message) || "没有注销。" });
       return;
@@ -203,6 +270,7 @@ Page({
     wx.navigateTo({ url: "/pages/news/submit" });
   },
   revise(event) {
+    if (!this.privateContext()) return;
     const topic = event.currentTarget.dataset;
     const topicId = Number(topic.id);
     const returned = this.data.topics.find((item) => Number(item.topicId) === topicId);
@@ -240,6 +308,8 @@ Page({
     this.setData({ campusBadgeVisible: Boolean(event.detail.value.length) });
   },
   async saveProfile() {
+    const context = this.privateContext();
+    if (!context) return;
     const areas = this.data.researchAreas.split(/[、,，]/).map((item) => item.trim()).filter(Boolean);
     const result = await request("/api/v1/me", {
       method: "PUT",
@@ -250,16 +320,20 @@ Page({
         campusBadgeVisible: this.data.campusBadgeVisible
       }
     });
+    if (!this.privateCurrent(context)) return;
     this.setData({
       message: result.ok ? "公开资料已更新。" : ((result.error && result.error.message) || "资料没有保存。")
     });
     if (result.ok) this.refresh();
   },
   async openNotice(event) {
+    const context = this.privateContext();
+    if (!context) return;
     const id = event.currentTarget.dataset.id;
     const topicId = event.currentTarget.dataset.topic;
     const postNumber = event.currentTarget.dataset.post;
     await request(`/api/v1/me/notifications/${id}/read`, { method: "POST" });
+    if (!this.privateCurrent(context)) return;
     if (topicId && postNumber) {
       wx.navigateTo({ url: `/pages/discussion/detail?topicId=${topicId}&postNumber=${postNumber}` });
       return;
@@ -267,6 +341,7 @@ Page({
     this.refresh();
   },
   openReply(event) {
+    if (!this.privateContext()) return;
     const topicId = Number(event.currentTarget.dataset.topic);
     const postNumber = Number(event.currentTarget.dataset.post);
     if (!Number.isInteger(topicId) || topicId < 1 || !Number.isInteger(postNumber) || postNumber < 1) {
@@ -285,10 +360,13 @@ Page({
     this.setData({ decisionId: event.currentTarget.dataset.id });
   },
   async appeal() {
+    const context = this.privateContext();
+    if (!context) return;
     const result = await request("/api/v1/me/appeals", {
       method: "POST",
       json: appealBody({ decisionId: this.data.decisionId, reason: this.data.reason })
     });
+    if (!this.privateCurrent(context)) return;
     this.setData({
       message: result.ok
         ? `申诉 ${result.body.appealId} 已交给另一位站务。`

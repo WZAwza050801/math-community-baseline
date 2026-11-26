@@ -3,7 +3,7 @@ const test = require("node:test");
 
 function mount(respond) {
   let definition;
-  let stored = { token: "session-a", generation: 1, user: { forumUserId: "a", handle: "alice", emailVerified: true }, drafts: {} };
+  let stored = { token: "session-a", server: "http://127.0.0.1:8000", generation: 1, user: { forumUserId: "a", handle: "alice", emailVerified: true }, drafts: {} };
   const requests = [];
   global.Page = (page) => { definition = page; };
   global.getApp = () => ({ globalData: { apiBase: "http://127.0.0.1:8000" } });
@@ -29,13 +29,14 @@ function mount(respond) {
   require(path);
   const page = Object.assign({}, definition, {
     data: { ...definition.data },
+    displayOwner: "http://127.0.0.1:8000\u0000a",
     setData(next) { Object.assign(this.data, next); }
   });
   return { page, requests, get stored() { return stored; }, set stored(value) { stored = value; } };
 }
 
 function sessionB() {
-  return { token: "session-b", generation: 2, user: { forumUserId: "b", handle: "bob", emailVerified: true }, drafts: { proof: { title: "B draft" } } };
+  return { token: "session-b", server: "http://127.0.0.1:8000", generation: 2, user: { forumUserId: "b", handle: "bob", emailVerified: true }, drafts: { proof: { title: "B draft" } } };
 }
 
 test("a delayed private response cannot replace the newer account page", async () => {

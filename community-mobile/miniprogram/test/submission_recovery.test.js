@@ -4,7 +4,7 @@ const test = require("node:test");
 function mountComposer({ mode = "proof", draft, respond }) {
   let definition;
   let stored = {
-    token: "session-a",
+    token: "session-a", server: "http://127.0.0.1:8000",
     user: { forumUserId: "user-a", handle: "lin-an", emailVerified: true },
     generation: 1,
     drafts: { [mode]: draft }
@@ -48,7 +48,7 @@ test("switching accounts during status lookup never replays or stores the old dr
   mounted.definition.onLoad.call(mounted.page, { mode: "proof" });
   const submitting = mounted.definition.submit.call(mounted.page);
   assert.equal(mounted.requests.length, 1);
-  mounted.stored = { token: "session-b", user: { forumUserId: "user-b", emailVerified: true }, generation: 2, drafts: { proof: { title: "B draft" } } };
+  mounted.stored = { token: "session-b", server: "http://127.0.0.1:8000", user: { forumUserId: "user-b", emailVerified: true }, generation: 2, drafts: { proof: { title: "B draft" } } };
   finishStatus({ status: 200, body: { found: false } });
   await submitting;
   assert.equal(mounted.requests.length, 1);
@@ -66,7 +66,7 @@ test("switching accounts while a submission is in flight preserves the new accou
   mounted.definition.onLoad.call(mounted.page, { mode: "proof" });
   const submitting = mounted.definition.submit.call(mounted.page);
   assert.equal(mounted.requests[0].header.Authorization, "Bearer session-a");
-  mounted.stored = { token: "session-b", user: { forumUserId: "user-b", emailVerified: true }, generation: 2, drafts: { proof: { title: "B draft" } } };
+  mounted.stored = { token: "session-b", server: "http://127.0.0.1:8000", user: { forumUserId: "user-b", emailVerified: true }, generation: 2, drafts: { proof: { title: "B draft" } } };
   mounted.definition.onShow.call(mounted.page);
   finishPost({ status: 200, body: { topicId: 117, state: "pending" } });
   await submitting;

@@ -33,7 +33,7 @@ test("a delayed login cannot replace a newer account or server", async () => {
   for (const change of ["account", "server", "hidden", "edit"]) {
     const m = mount();
     const pending = m.page.submit();
-    if (change === "account") m.stored = { token: "token-b", user: { forumUserId: "b" }, generation: 2, drafts: {} };
+    if (change === "account") m.stored = { token: "token-b", server: "http://127.0.0.1:8000", user: { forumUserId: "b" }, generation: 2, drafts: {} };
     else if (change === "server") m.server = "http://127.0.0.1:8001";
     else if (change === "hidden") m.page.onHide();
     else m.page.edit({ currentTarget: { dataset: { field: "email" } }, detail: { value: "b@example.test" } });

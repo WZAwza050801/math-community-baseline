@@ -3,7 +3,7 @@ const test = require("node:test");
 
 function mount() {
   let definition;
-  let stored = { token: "a", generation: 1, user: { forumUserId: "a" }, drafts: {} };
+  let stored = { token: "a", server: "http://127.0.0.1:8000", generation: 1, user: { forumUserId: "a" }, drafts: {} };
   const requests = [];
   global.Page = (page) => { definition = page; };
   global.getApp = () => ({ globalData: { apiBase: "http://127.0.0.1:8000" } });
@@ -56,7 +56,7 @@ test("account change and malformed responses never show an old preview", async (
   const mounted = mount();
   edit(mounted.page, "草稿");
   const pending = mounted.page.preview();
-  mounted.setSession({ token: "b", generation: 2, user: { forumUserId: "b" }, drafts: {} });
+  mounted.setSession({ token: "b", server: "http://127.0.0.1:8000", generation: 2, user: { forumUserId: "b" }, drafts: {} });
   mounted.page.onShow();
   mounted.requests[0].success({ statusCode: 200, data: response });
   await pending;
