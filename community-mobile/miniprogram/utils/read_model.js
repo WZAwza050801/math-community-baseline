@@ -1,4 +1,5 @@
 /** 把网站公开 JSON 收成小程序页面状态。不依赖 wx。 */
+const { renderFormula, renderInlineText } = require('./math_render');
 
 function homeView(payload, message, forced) {
   if (forced === "loading") {
@@ -38,13 +39,14 @@ function discussionView(payload, message) {
       longFormula: false
     };
   }
+  const mathBudget = { remaining: 300000 };
   const posts = (payload.posts || []).map((post) => {
     const source = String(post.sourceMarkdown || "");
     return {
       ...post,
       excerpt: source.slice(0, 40),
       longFormula: /pmatrix|\\begin\{/.test(source),
-      contentBlocks: contentBlocks(source)
+      contentBlocks: contentBlocks(source, mathBudget)
     };
   });
   const problemUids = Array.isArray(payload.problemUids)
@@ -62,12 +64,13 @@ function discussionView(payload, message) {
   };
 }
 
-function contentBlocks(source) {
+function contentBlocks(source, mathBudget) {
   const text = String(source);
   const blocks = [];
   const pattern = /```[\s\S]*?```|`(?:(?!\n\s*\n)[^`])+`|\$\$[\s\S]*?\$\$/g;
   let cursor = 0;
-  for (const match of text.matchAll(pattern)) {
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
     const token = match[0];
     if (token.startsWith("`") && !token.startsWith("```")) continue;
     if (match.index > cursor) blocks.push({ type: "text", text: text.slice(cursor, match.index) });
@@ -77,7 +80,11 @@ function contentBlocks(source) {
     cursor = match.index + token.length;
   }
   if (cursor < text.length) blocks.push({ type: "text", text: text.slice(cursor) });
-  return blocks;
+  return blocks.map((block) => ({
+    ...block,
+    nodes: block.type === 'formula' ? renderFormula(block.text, true, mathBudget)
+      : block.type === 'text' ? renderInlineText(block.text, mathBudget) : null
+  }));
 }
 
 function sourceView(payload, message) {

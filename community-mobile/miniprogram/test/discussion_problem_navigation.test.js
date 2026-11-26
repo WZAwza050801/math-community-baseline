@@ -36,6 +36,20 @@ test('discussion opens its associated problem while preserving the visited floor
   assert.equal(navigation.length, 1);
 });
 
+test('copy source uses the current visible floor and stops after the page hides', async () => {
+  const { page } = mount('../pages/discussion/detail', demo.discussion102);
+  const copied = [];
+  global.wx.setClipboardData = ({ data }) => copied.push(data);
+  await page.onLoad({ topicId: '102', postNumber: '3' });
+  const target = page.data.posts.find((post) => post.postNumber === 3);
+  page.copyFloorSource({ currentTarget: { dataset: { number: 3 } } });
+  assert.deepEqual(copied, [target.sourceMarkdown]);
+  page.copyFloorSource({ currentTarget: { dataset: { number: 999 } } });
+  page.onHide();
+  page.copyFloorSource({ currentTarget: { dataset: { number: 3 } } });
+  assert.equal(copied.length, 1);
+});
+
 test('problem and its evidence keep the visited floor rather than the first linked floor', async () => {
   const { page, navigation } = mount('../pages/problems/detail', demo.problemQA);
   await page.onLoad({ uid: 'Q-A', topicId: '102', postNumber: '4' });

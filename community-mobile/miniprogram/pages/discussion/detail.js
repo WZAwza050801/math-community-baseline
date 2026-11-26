@@ -86,6 +86,13 @@ Page({
       url: `/pages/composer/index?mode=question&topicId=${this.topicId}&postNumber=${number}&excerpt=${excerpt}`
     });
   },
+  copyFloorSource(event) {
+    if (!this.readVisible || this.data.readLoading) return;
+    const number = positiveId(event.currentTarget.dataset.number);
+    const post = (this.data.posts || []).find((item) => Number(item.postNumber) === number);
+    if (!post || typeof post.sourceMarkdown !== 'string') return;
+    wx.setClipboardData({ data: post.sourceMarkdown });
+  },
   report(event) {
     wx.navigateTo({
       url: `/pages/report/index?topicId=${this.topicId}&postNumber=${event.currentTarget.dataset.number}`
