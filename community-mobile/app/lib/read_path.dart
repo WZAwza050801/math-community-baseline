@@ -1174,6 +1174,12 @@ String _submissionStateLabel(Object? state) => switch (state) {
   _ => state?.toString() ?? '状态未知',
 };
 
+String _replyPreview(Map<String, dynamic> reply) {
+  final source = reply['sourceMarkdown'] as String? ?? '';
+  final compact = source.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return compact.length > 120 ? '${compact.substring(0, 120)}…' : compact;
+}
+
 String? _accountKey(Map<String, dynamic>? user) {
   final forumUserId = user?['forumUserId'];
   return forumUserId?.toString();
@@ -1217,6 +1223,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   bool campusBadgeVisible = false;
   bool loadingMyPosts = false;
   List<Map<String, dynamic>> myTopics = const [];
+  List<Map<String, dynamic>> myReplies = const [];
   List<Map<String, dynamic>> notifications = const [];
   List<Map<String, dynamic>> reputationEntries = const [];
   int? netPoints;
@@ -1323,6 +1330,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
           clearProofDraft();
           clearRevisionDraft();
           myTopics = const [];
+          myReplies = const [];
         }
         proofOwner.value = accountKey;
         revisionOwner.value = accountKey;
@@ -1393,8 +1401,11 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       if (!mounted) return;
       final topics = ((result['topics'] as List?) ?? const [])
           .cast<Map<String, dynamic>>();
+      final replies = ((result['replies'] as List?) ?? const [])
+          .cast<Map<String, dynamic>>();
       setState(() {
         myTopics = topics;
+        myReplies = replies;
         loadingMyPosts = false;
         if (showMessage) {
           message = topics.isEmpty ? '还没有发布主题。' : '本人发布 ${topics.length} 条';
@@ -1624,6 +1635,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         proofOwner.value = null;
         revisionOwner.value = null;
         myTopics = const [];
+        myReplies = const [];
         message = '已退出这一台设备，社区账号还在。';
       });
     } on ApiException catch (error) {
@@ -1671,6 +1683,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         proofOwner.value = null;
         revisionOwner.value = null;
         myTopics = const [];
+        myReplies = const [];
         message = '注销回执 ${result['closureId']}。网页、小程序和 App 的登录都已失效。';
       });
     } on ApiException catch (error) {
@@ -1782,7 +1795,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             title: Text(loadingMyPosts ? '正在读取我的发布…' : '刷新我的发布'),
             onTap: loadingMyPosts ? null : () => loadMyPosts(),
           ),
-          if (myTopics.isEmpty)
+          if (myTopics.isEmpty && !loadingMyPosts)
             const ListTile(
               key: Key('my-posts-empty'),
               title: Text('还没有发布主题。'),
@@ -1807,6 +1820,39 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
                   onTap: () => openRevision(topic),
                 ),
             ],
+          if (myReplies.isEmpty && !loadingMyPosts)
+            const ListTile(
+              key: Key('my-replies-empty'),
+              title: Text('还没有回复。'),
+            )
+          else
+            for (final reply in myReplies)
+              ListTile(
+                key: Key('my-reply-${reply['topicId']}-${reply['postNumber']}'),
+                title: Text(
+                  '${reply['topicTitle']} · 第 ${reply['postNumber']} 楼',
+                ),
+                subtitle: Text(
+                  '${_submissionStateLabel(reply['state'])} · ${_replyPreview(reply)}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () {
+                  final topicId = reply['topicId'] as int?;
+                  final postNumber = reply['postNumber'] as int?;
+                  if (topicId == null || postNumber == null) {
+                    setState(() => message = '这条回复暂时无法定位，请刷新本人发布列表。');
+                    return;
+                  }
+                  openDiscussion(
+                    context,
+                    CommunityScope.of(context).bundle,
+                    topicId,
+                    postNumber,
+                    api: widget.api,
+                  );
+                },
+              ),
         ],
         if (canUseRevisionDraft && revisionTopicId.value >= 0) ...[
           if (revisionResultPending.value)

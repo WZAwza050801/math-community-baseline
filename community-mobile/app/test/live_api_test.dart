@@ -74,6 +74,14 @@ void main() {
       final posts = (floor['posts'] as List).cast<Map<String, dynamic>>();
       final reply = posts.firstWhere((post) => post['postNumber'] == quote['postNumber']);
       expect((reply['quoteRef'] as Map<String, dynamic>)['postNumber'], 3);
+      final myPosts = await _within(questioner.getMyPosts());
+      final listedReply = (myPosts['replies'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((item) => item['postNumber'] == quote['postNumber']);
+      expect(listedReply['topicId'], 102);
+      expect(listedReply['topicTitle'], isNotEmpty);
+      expect(listedReply['state'], 'published');
+      expect(listedReply['sourceMarkdown'], '这一步是否还需要紧性假设？');
       final inbox = await _within(webAuthor.getMine('/api/v1/me/notifications'));
       final notice = (inbox['items'] as List)
           .cast<Map<String, dynamic>>()

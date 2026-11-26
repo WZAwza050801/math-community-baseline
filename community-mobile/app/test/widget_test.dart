@@ -350,6 +350,90 @@ void main() {
     expect(accountState.myTopics.single['state'], 'pending');
   });
 
+  testWidgets('shows my replies and opens the same floor', (tester) async {
+    final paths = <String>[];
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        paths.add(path);
+        if (path == '/api/v1/home') {
+          return {
+            'news': bundle.news,
+            'topTopics': bundle.topTopics,
+            'topicsState': 'ok',
+          };
+        }
+        if (path == '/api/v1/auth/login') {
+          return {
+            'token': 'session-a',
+            'user': {
+              'forumUserId': 'user-a',
+              'handle': 'lin-an',
+              'nickname': '林安',
+            },
+          };
+        }
+        if (path == '/api/v1/me/notifications') return {'items': <Object>[]};
+        if (path == '/api/v1/me/posts') {
+          return {
+            'topics': <Object>[],
+            'replies': [
+              {
+                'topicId': 102,
+                'postNumber': 3,
+                'topicTitle': '隔离讨论标题',
+                'state': 'published',
+                'sourceMarkdown': '我在第三楼回应，并补充紧性假设。',
+              },
+            ],
+          };
+        }
+        if (path == '/api/v1/discussions/102?postNumber=3') {
+          return {
+            'topic': {'id': 102, 'title': '隔离讨论标题'},
+            'posts': [
+              {
+                'postNumber': 3,
+                'state': 'published',
+                'likeCount': 0,
+                'sourceMarkdown': '我在第三楼回应，并补充紧性假设。',
+              },
+            ],
+            'targetState': 'visible',
+            'problemUids': <String>[],
+          };
+        }
+        throw ApiException(404, '没有这个测试对象。');
+      },
+    );
+
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('login-button')));
+    await tester.pumpAndSettle();
+    final accountScroll = find.descendant(
+      of: find.byType(AccountTab),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('my-reply-102-3')),
+      300,
+      scrollable: accountScroll,
+    );
+    expect(find.textContaining('隔离讨论标题 · 第 3 楼'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('my-reply-102-3')));
+    await tester.pumpAndSettle();
+
+    expect(paths, contains('/api/v1/discussions/102?postNumber=3'));
+    expect(find.byKey(const Key('post-3')), findsOneWidget);
+    expect(find.text('我在第三楼回应，并补充紧性假设。'), findsOneWidget);
+  });
+
   testWidgets('withdrawn discussion does not show fixture content', (
     tester,
   ) async {

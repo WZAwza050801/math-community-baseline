@@ -1739,8 +1739,10 @@ def _my_posts(conn, user) -> dict:
     ).fetchall()
     replies = conn.execute(
         """
-        SELECT topic_id, post_number, state, source_markdown FROM posts
-        WHERE author_id = ? AND post_number > 1 ORDER BY id
+        SELECT p.topic_id, p.post_number, p.state, p.source_markdown,
+               t.title AS topic_title
+        FROM posts p JOIN topics t ON t.id = p.topic_id
+        WHERE p.author_id = ? AND p.post_number > 1 ORDER BY p.id
         """,
         (user["forum_user_id"],),
     ).fetchall()
@@ -1758,7 +1760,16 @@ def _my_posts(conn, user) -> dict:
             }
             for row in topics
         ],
-        "replies": [dict(row) for row in replies],
+        "replies": [
+            {
+                "topicId": row["topic_id"],
+                "postNumber": row["post_number"],
+                "state": row["state"],
+                "sourceMarkdown": row["source_markdown"],
+                "topicTitle": row["topic_title"],
+            }
+            for row in replies
+        ],
     }
 
 

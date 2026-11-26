@@ -39,6 +39,15 @@
       </view>
     </view>
     <view class="panel">
+      <view class="hot-title">我的回复</view>
+      <view wx:if="{{!replies.length}}" class="empty">还没有回复。</view>
+      <view class="row" wx:for="{{replies}}" wx:key="index" data-topic="{{item.topicId}}" data-post="{{item.postNumber}}" bindtap="openReply">
+        <view>{{item.topicTitle}} · 第{{item.postNumber}}楼</view>
+        <view class="meta">{{item.state === 'pending' ? '待审核' : item.state === 'published' ? '已发布' : item.state}}</view>
+        <view class="meta">{{item.preview}}</view>
+      </view>
+    </view>
+    <view class="panel">
       <view class="hot-title">风评明细</view>
       <view wx:if="{{!entries.length}}" class="empty">还没有处理记录。</view>
       <view class="row" wx:for="{{entries}}" wx:key="decisionId" data-id="{{item.decisionId}}" bindtap="useDecision">

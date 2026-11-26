@@ -315,6 +315,41 @@ def test_w38_my_posts_returns_only_the_authors_returned_draft_body(client):
     assert "这是只给作者修订的正文。" not in other_posts.text
 
 
+def test_w39_my_replies_use_shared_ids_and_remain_private(client):
+    author = login(client, "lin.an@campus.example")
+    created = client.post(
+        "/api/v1/discussions/102/replies",
+        headers=author,
+        json={
+            "sourceMarkdown": "本人回复保留公式 $$x^2+y^2$$。",
+            "intentId": "my-reply-01",
+        },
+    )
+    assert created.status_code == 200, created.text
+    post_number = created.json()["postNumber"]
+
+    mine = client.get("/api/v1/me/posts", headers=author)
+    assert mine.headers["cache-control"] == "private, no-store"
+    reply = next(
+        item for item in mine.json()["replies"]
+        if item["topicId"] == 102 and item["postNumber"] == post_number
+    )
+    assert reply["topicId"] == 102
+    assert reply["postNumber"] == post_number
+    assert reply["state"] == created.json()["state"]
+    assert reply["sourceMarkdown"] == "本人回复保留公式 $$x^2+y^2$$。"
+    assert reply["topicTitle"]
+    assert "topic_id" not in reply
+
+    other = login(client, "qiao.bei@outside.example")
+    hidden = client.get("/api/v1/me/posts", headers=other)
+    assert all(
+        item["postNumber"] != post_number or item["topicId"] != 102
+        for item in hidden.json()["replies"]
+    )
+    assert "本人回复保留公式 $$x^2+y^2$$。" not in hidden.text
+
+
 def test_w20_quote_and_like(client):
     author = login(client, "qiao.bei@outside.example")
     body = {

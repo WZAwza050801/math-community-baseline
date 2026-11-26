@@ -7,6 +7,7 @@ Page({
     handle: "",
     emailVerified: false,
     topics: [],
+    replies: [],
     entries: [],
     notifications: [],
     trust: "",
@@ -31,7 +32,7 @@ Page({
   async refresh() {
     const session = loadSession();
     if (!session.user) {
-      this.setData({ signedIn: false, topics: [], entries: [], message: "" });
+      this.setData({ signedIn: false, topics: [], replies: [], entries: [], message: "" });
       return;
     }
     const posts = await request("/api/v1/me/posts");
@@ -46,6 +47,10 @@ Page({
       handle: session.user.handle,
       emailVerified: Boolean(session.user.emailVerified),
       topics: posts.ok ? posts.body.topics : [],
+      replies: posts.ok ? (posts.body.replies || []).map((item) => ({
+        ...item,
+        preview: String(item.sourceMarkdown || "").replace(/\s+/g, " ").slice(0, 120)
+      })) : [],
       entries: reputation.ok ? reputation.body.entries || [] : [],
       notifications: notifications.ok ? notifications.body.items || [] : [],
       trust: reputation.ok ? reputation.body.publicTrustLevel : "",
@@ -66,7 +71,7 @@ Page({
     const session = loadSession();
     await request("/api/v1/auth/logout", { method: "POST" });
     saveSession(logoutSession(session));
-    this.setData({ signedIn: false, message: "已退出这一台设备，社区账号还在。" });
+    this.setData({ signedIn: false, topics: [], replies: [], entries: [], notifications: [], message: "已退出这一台设备，社区账号还在。" });
   },
   editBlock(event) {
     this.setData({ blockHandle: event.detail.value });
@@ -112,6 +117,10 @@ Page({
     saveSession(logoutSession(session));
     this.setData({
       signedIn: false,
+      topics: [],
+      replies: [],
+      entries: [],
+      notifications: [],
       message: `注销回执 ${result.body.closureId}。网页、小程序和 App 的登录都已失效。`
     });
   },
@@ -184,6 +193,15 @@ Page({
       return;
     }
     this.refresh();
+  },
+  openReply(event) {
+    const topicId = Number(event.currentTarget.dataset.topic);
+    const postNumber = Number(event.currentTarget.dataset.post);
+    if (!Number.isInteger(topicId) || topicId < 1 || !Number.isInteger(postNumber) || postNumber < 1) {
+      this.setData({ message: "这条回复暂时无法定位，请刷新本人发布列表。" });
+      return;
+    }
+    wx.navigateTo({ url: `/pages/discussion/detail?topicId=${topicId}&postNumber=${postNumber}` });
   },
   editReason(event) {
     this.setData({ reason: event.detail.value });
