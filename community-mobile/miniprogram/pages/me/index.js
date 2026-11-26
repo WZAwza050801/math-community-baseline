@@ -1,6 +1,21 @@
 const { appealBody, closureBody, logoutSession, publicUserView, rememberDraft } = require("../../utils/client");
 const { loadSession, saveSession, request } = require("../../utils/net");
 
+function sameSession(a, b) {
+  return a.token === b.token && a.generation === b.generation &&
+    (a.user && a.user.forumUserId) === (b.user && b.user.forumUserId);
+}
+
+function emptyPrivate() {
+  return {
+    signedIn: false, handle: "", emailVerified: false, topics: [], replies: [],
+    entries: [], notifications: [], trust: "", netPoints: "", nickname: "",
+    bio: "", researchAreas: "", campusBadgeVisible: false, campusEligible: false,
+    decisionId: "", reason: "", blockHandle: "", closureEmail: "",
+    closurePassword: "", confirmation: "", publicView: "", message: ""
+  };
+}
+
 Page({
   data: {
     signedIn: false,
@@ -31,15 +46,27 @@ Page({
   },
   async refresh() {
     const session = loadSession();
+    const epoch = this.refreshEpoch = (this.refreshEpoch || 0) + 1;
+    const owner = session.user ? session.user.forumUserId : null;
+    if (this.displayOwner !== owner) {
+      this.displayOwner = owner;
+      this.setData(emptyPrivate());
+    }
     if (!session.user) {
-      this.setData({ signedIn: false, topics: [], replies: [], entries: [], message: "" });
+      this.setData(emptyPrivate());
       return;
     }
+    const current = () => this.refreshEpoch === epoch && sameSession(session, loadSession());
     const posts = await request("/api/v1/me/posts");
+    if (!current()) return;
     const reputation = await request("/api/v1/me/reputation");
+    if (!current()) return;
     const notifications = await request("/api/v1/me/notifications");
+    if (!current()) return;
     const me = await request("/api/v1/me");
+    if (!current()) return;
     const profile = await request(`/api/v1/users/${session.user.handle}`);
+    if (!current()) return;
     const visible = profile.ok ? publicUserView(profile.body) : null;
     const self = me.ok ? me.body : {};
     this.setData({
@@ -70,8 +97,11 @@ Page({
   async logout() {
     const session = loadSession();
     await request("/api/v1/auth/logout", { method: "POST" });
+    if (!sameSession(session, loadSession())) return;
     saveSession(logoutSession(session));
-    this.setData({ signedIn: false, topics: [], replies: [], entries: [], notifications: [], message: "已退出这一台设备，社区账号还在。" });
+    this.refreshEpoch = (this.refreshEpoch || 0) + 1;
+    this.displayOwner = null;
+    this.setData({ ...emptyPrivate(), message: "已退出这一台设备，社区账号还在。" });
   },
   editBlock(event) {
     this.setData({ blockHandle: event.detail.value });
@@ -110,17 +140,16 @@ Page({
         intentId: `mp-close-${session.user ? session.user.forumUserId : "guest"}`
       })
     });
+    if (!sameSession(session, loadSession())) return;
     if (!result.ok) {
       this.setData({ message: (result.error && result.error.message) || "没有注销。" });
       return;
     }
     saveSession(logoutSession(session));
+    this.refreshEpoch = (this.refreshEpoch || 0) + 1;
+    this.displayOwner = null;
     this.setData({
-      signedIn: false,
-      topics: [],
-      replies: [],
-      entries: [],
-      notifications: [],
+      ...emptyPrivate(),
       message: `注销回执 ${result.body.closureId}。网页、小程序和 App 的登录都已失效。`
     });
   },
