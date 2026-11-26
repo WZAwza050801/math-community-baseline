@@ -56,3 +56,6 @@ uv run python -m site_app.archive.importer rollback batch-a
 ## 还没接上的部分
 
 Discourse、真实邮件、微信 AppID、Mac / Xcode、实体设备验收和商店发布都还没有。Windows 共用 Flutter 3.50.1 位于 `C:\DevToolchain\Flutter`，配套 Dart 为 3.14.0；Android SDK 位于 `%LOCALAPPDATA%\Android\Sdk`。最新 Android 35 模拟器 APK 在 `../community-mobile/app/build/app/outputs/flutter-apk/app-debug.apk`，使用 `10.0.2.2:8000` 作为 API origin；构建产物不纳入本地 Git 快照。Mac 步骤见 `../community-mobile/app/MAC_HANDOFF.md`，验收状态见 `../community-mobile/ACCEPTANCE.md`。
+## 讨论公式的本地显示
+
+网页讨论页使用内置 KaTeX 0.19.1 显示服务端识别出的 `\(行内公式\)` 和 `$$块级公式$$`，无需访问 CDN。可以按“查看源码”展开原文；无法排版或 JavaScript 不可用时保留源码。代码和金额按字面显示。排版器关闭可信输入命令并限制展开与尺寸；第三方许可证见 `site_app/static/vendor/katex/LICENSE`。编辑预览、论坛同引擎验证和小程序/Flutter 实际数学排版仍待实现或实测。

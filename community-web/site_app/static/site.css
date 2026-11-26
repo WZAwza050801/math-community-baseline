@@ -211,6 +211,8 @@ form.stack button, button {
 }
 .formula-inline { display: inline-block; vertical-align: middle; margin: 0; padding: 0 0.2rem; }
 .formula-src, .code-block { font-family: Consolas, "Cascadia Mono", monospace; white-space: nowrap; }
+.formula-source-toggle { font-size: 0.75rem; margin: 0 0.35rem; padding: 0.12rem 0.35rem; }
+.formula-error { color: var(--stop); font-size: 0.8rem; margin-left: 0.5rem; }
 .code-block { display: block; max-width: 100%; overflow-x: auto; white-space: pre; background: #f7f8fa; padding: 0.6rem; }
 .state.error, .state.withdrawn { color: var(--stop); }
 .state.empty { color: var(--muted); }

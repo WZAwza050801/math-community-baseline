@@ -1,5 +1,10 @@
 {% extends "base.html" %}
 {% block title %}{{ item.topic.title }} · 数学社区{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+<script defer src="/static/vendor/katex/katex.min.js"></script>
+<script defer src="/static/math-render.js"></script>
+{% endblock %}
 {% block body %}
 <div class="wrap reading">
   <p class="crumb">
