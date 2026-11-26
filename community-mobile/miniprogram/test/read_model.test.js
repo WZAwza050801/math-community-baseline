@@ -170,3 +170,40 @@ test("problem page reads all server pages from the isolated synthetic site", asy
   const original = await callApi(fetch, origin, { path: '/api/v1/problems/Q-A' });
   assert.equal(original.body.overallStatus, 'pending_verification');
 });
+
+test("returning to a withdrawn floor rechecks the isolated live site", async () => {
+  let definition;
+  const scrolls = [];
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.getCurrentPages = () => [{}, {}];
+  global.Page = (page) => { definition = page; };
+  global.wx = {
+    getStorageSync() { return ''; },
+    pageScrollTo(options) { scrolls.push(options); },
+    async request(options) {
+      try {
+        const response = await fetch(options.url, { method: options.method, headers: options.header });
+        options.success({ statusCode: response.status, data: await response.json() });
+      } catch (error) { options.fail(error); }
+    }
+  };
+  const modulePath = require.resolve('../pages/discussion/detail');
+  delete require.cache[modulePath];
+  require(modulePath);
+  const page = Object.assign({}, definition, { data: { ...definition.data }, setData(value, done) { Object.assign(this.data, value); if (done) done(); } });
+  const initial = page.onLoad({ topicId: '102', postNumber: '3' });
+  page.onShow();
+  await initial;
+  assert.equal(page.data.targetState, 'visible');
+  assert.equal(scrolls[0].selector, '#post-3');
+  page.onHide();
+  const withdraw = 'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute("UPDATE posts SET state = ? WHERE topic_id = ? AND post_number = ?", ("withdrawn",102,3)); db.commit(); db.close()';
+  execFileSync('uv', ['run', '--locked', 'python', '-c', withdraw, dbPath], { cwd: webRoot });
+  const returned = page.onShow();
+  assert.deepEqual(page.data.posts, []);
+  await returned;
+  assert.equal(page.data.targetState, 'withdrawn');
+  assert.equal(page.data.posts.some((post) => post.postNumber === 3), false);
+  assert.equal(page.onShareAppMessage().title, '数学社区讨论');
+  assert.equal(scrolls.length, 1);
+});

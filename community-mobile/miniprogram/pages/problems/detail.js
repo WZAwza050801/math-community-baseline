@@ -2,6 +2,7 @@ const { request } = require("../../utils/net");
 const { shareCard } = require("../../utils/client");
 const { problemView } = require("../../utils/read_model");
 const { demo } = require("../../utils/logic");
+const { readLifecycle } = require("../../utils/read_lifecycle");
 
 function fixtureMode() {
   const app = getApp();
@@ -10,8 +11,13 @@ function fixtureMode() {
 
 Page({
   data: { item: null, message: "", sourceId: "", floorTopic: null, floorPost: null, showNewsFallback: false },
+  ...readLifecycle(
+    { item: null, message: "正在核查问题…", sourceId: "", floorTopic: null, floorPost: null },
+    problemView(null, "数据来源已变化，请重试。")
+  ),
   onLoad(query) {
-    this.uid = query.uid || "Q-A";
+    this.initRead();
+    this.uid = typeof query.uid === "string" ? query.uid.trim() : "";
     this.setData({ showNewsFallback: getCurrentPages().length === 1 });
     return this.reload();
   },
@@ -27,12 +33,18 @@ Page({
     wx.switchTab({ url: "/pages/news/index" });
   },
   async reload() {
-    if (fixtureMode()) {
-      this.setData(problemView(this.uid === "Q-A" ? demo.problemQA : null));
+    const ticket = this.beginRead();
+    if (!this.uid) {
+      this.setData({ ...problemView(null, "问题链接不完整，请从列表重新打开。"), readLoading: false });
       return;
     }
-    const result = await request(`/api/v1/problems/${this.uid}`);
-    this.setData(problemView(result.ok ? result.body : null, result.error && result.error.message));
+    if (fixtureMode()) {
+      this.setData({ ...problemView(this.uid === "Q-A" ? demo.problemQA : null), readLoading: false });
+      return;
+    }
+    const result = await request(`/api/v1/problems/${encodeURIComponent(this.uid)}`);
+    if (!this.acceptRead(ticket)) return;
+    this.setData({ ...problemView(result.ok ? result.body : null, result.error && result.error.message), readLoading: false });
   },
   openSource() {
     if (!this.data.sourceId) return;

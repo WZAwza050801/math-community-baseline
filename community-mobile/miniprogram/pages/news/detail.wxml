@@ -1,6 +1,6 @@
 <view class="wrap">
   <view wx:if="{{showNewsFallback}}" class="row" bindtap="goNews">去新闻首页</view>
-  <view wx:if="{{missing}}" class="state">{{message}}</view>
+  <view wx:if="{{missing}}" class="state">{{message}}<button wx:if="{{!readLoading}}" size="mini" bindtap="reload">重试</button></view>
   <block wx:else>
     <view class="title">{{item.title}}</view>
     <view>{{item.summary}}</view>

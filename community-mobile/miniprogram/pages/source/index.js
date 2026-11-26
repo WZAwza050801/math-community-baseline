@@ -1,6 +1,7 @@
 const { demo } = require("../../utils/logic");
 const { request } = require("../../utils/net");
 const { sourceView } = require("../../utils/read_model");
+const { readLifecycle } = require("../../utils/read_lifecycle");
 
 function fixtureMode() {
   const app = getApp();
@@ -9,26 +10,36 @@ function fixtureMode() {
 
 Page({
   data: { source: null, state: "loading", message: "" },
+  ...readLifecycle(
+    { source: null, state: "loading", message: "" },
+    sourceView(null, "数据来源已变化，请重试。")
+  ),
   onLoad(query) {
-    this.id = query.id || "source-01";
+    this.initRead();
+    this.id = typeof query.id === "string" ? query.id.trim() : "";
     this.returnTopicId = Number(query.topicId) || null;
     this.returnPostNumber = Number(query.postNumber) || null;
     this.setData({ returnPostNumber: this.returnPostNumber });
     return this.reload();
   },
   async reload() {
+    const ticket = this.beginRead();
+    if (!this.id) {
+      this.setData({ ...sourceView(null, "来源链接不完整，请从问题重新打开。"), readLoading: false });
+      return;
+    }
     if (fixtureMode()) {
       const source = (demo.problemQA.sources || []).find((item) => item.id === this.id);
-      this.setData(sourceView(source ? {
+      this.setData({ ...sourceView(source ? {
         ...source,
         note: "这是可分发的合成来源，不是正式文献。",
         problemUid: "Q-A"
-      } : null));
+      } : null), readLoading: false });
       return;
     }
-    this.setData({ source: null, state: "loading", message: "" });
     const result = await request(`/api/v1/sources/${encodeURIComponent(this.id)}`);
-    this.setData(sourceView(result.ok ? result.body : null, result.error && result.error.message));
+    if (!this.acceptRead(ticket)) return;
+    this.setData({ ...sourceView(result.ok ? result.body : null, result.error && result.error.message), readLoading: false });
   },
   back() {
     const pages = getCurrentPages();

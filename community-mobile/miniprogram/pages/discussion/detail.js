@@ -2,17 +2,29 @@ const { demo, findFloor } = require("../../utils/logic");
 const { shareCard } = require("../../utils/client");
 const { loadSession, request } = require("../../utils/net");
 const { discussionView } = require("../../utils/read_model");
+const { readLifecycle } = require("../../utils/read_lifecycle");
 
 function fixtureMode() {
   const app = getApp();
   return Boolean(app && app.globalData && app.globalData.useFixture);
 }
 
+function positiveId(value) {
+  if (!/^\d+$/.test(String(value || ""))) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
 Page({
   data: { ...discussionView(null), showNewsFallback: false },
+  ...readLifecycle(
+    (page) => ({ title: "", posts: [], targetState: "loading", targetPostNumber: page.postNumber, problemUid: "", message: "", notice: "" }),
+    { ...discussionView(null, "数据来源已变化，请重试。"), notice: "" }
+  ),
   onLoad(query) {
-    this.topicId = Number(query.topicId) || 102;
-    this.postNumber = Number(query.postNumber) || 3;
+    this.initRead();
+    this.topicId = positiveId(query.topicId);
+    this.postNumber = positiveId(query.postNumber);
     this.setData({ showNewsFallback: getCurrentPages().length === 1 });
     return this.reload();
   },
@@ -30,20 +42,35 @@ Page({
     wx.switchTab({ url: "/pages/news/index" });
   },
   async reload() {
+    const ticket = this.beginRead();
     const topicId = this.topicId;
     const postNumber = this.postNumber;
+    if (!topicId || !postNumber) {
+      this.setData({ ...discussionView(null, "讨论链接不完整，请从首页重新打开。"), readLoading: false });
+      return;
+    }
     if (fixtureMode()) {
       if (topicId !== 102) {
-        this.setData({ title: "", posts: [], targetState: "missing", targetPostNumber: postNumber, message: "这个讨论已经撤下或不存在。" });
+        this.setData({ title: "", posts: [], targetState: "missing", targetPostNumber: postNumber, message: "这个讨论已经撤下或不存在。", readLoading: false });
         return;
       }
       const floor = findFloor(topicId, postNumber);
       const view = discussionView({ ...demo.discussion102, targetPostNumber: postNumber, targetState: floor ? "visible" : "missing" });
-      this.setData(view);
+      this.showDiscussion(view, ticket);
       return;
     }
     const result = await request(`/api/v1/discussions/${topicId}?postNumber=${postNumber}`);
-    this.setData(discussionView(result.ok ? result.body : null, result.error && result.error.message));
+    if (!this.acceptRead(ticket)) return;
+    this.showDiscussion(discussionView(result.ok ? result.body : null, result.error && result.error.message), ticket);
+  },
+  showDiscussion(view, ticket) {
+    this.setData({ ...view, readLoading: false }, () => {
+      if (this.acceptRead(ticket) && view.targetState === "visible" &&
+          view.posts.some((post) => Number(post.postNumber) === this.postNumber) &&
+          typeof wx.pageScrollTo === "function") {
+        wx.pageScrollTo({ selector: `#post-${this.postNumber}`, duration: 0 });
+      }
+    });
   },
   question(event) {
     const number = event.currentTarget.dataset.number;
@@ -59,6 +86,7 @@ Page({
   },
   async likeFloor(event) {
     const postNumber = Number(event.currentTarget.dataset.number);
+    const epoch = this.readEpoch;
     if (!loadSession().user) {
       wx.navigateTo({ url: "/pages/auth/index" });
       return;
@@ -67,6 +95,7 @@ Page({
       method: "POST",
       json: { desired: true }
     });
+    if (!this.readVisible || epoch !== this.readEpoch) return;
     if (!result.ok) {
       this.setData({ notice: (result.error && result.error.message) || "没有赞同。" });
       return;
@@ -83,11 +112,13 @@ Page({
   },
   async blockAuthor(event) {
     const handle = event.currentTarget.dataset.handle;
+    const epoch = this.readEpoch;
     if (!loadSession().user) {
       wx.navigateTo({ url: "/pages/auth/index" });
       return;
     }
     const result = await request(`/api/v1/me/blocks/${handle}`, { method: "PUT" });
+    if (!this.readVisible || epoch !== this.readEpoch) return;
     this.setData({
       notice: result.ok
         ? `已屏蔽 ${handle}。公开讨论仍可阅读，对方风评没有变化。`
