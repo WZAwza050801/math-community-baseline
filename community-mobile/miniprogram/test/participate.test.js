@@ -25,6 +25,53 @@ const password = "fixture-password";
 let child;
 let origin;
 
+test("account sections load independently against the isolated site", async () => {
+  const session = await login("lin.an@campus.example");
+  let definition;
+  let releasePosts;
+  let notificationDone;
+  const notificationResponse = new Promise((resolve) => { notificationDone = resolve; });
+  global.Page = (page) => { definition = page; };
+  global.getApp = () => ({ globalData: { apiBase: origin } });
+  global.wx = {
+    getStorageSync: () => JSON.stringify(session),
+    setStorageSync: (_, value) => Object.assign(session, JSON.parse(value)),
+    request(options) {
+      const send = () => fetch(options.url, { method: options.method, headers: options.header })
+        .then(async (response) => {
+          options.success({ statusCode: response.status, data: await response.json() });
+          if (options.url.endsWith('/me/notifications')) notificationDone();
+        }).catch(() => options.fail({ errMsg: 'network unavailable' }));
+      if (options.url.endsWith('/me/posts')) releasePosts = send;
+      else send();
+    }
+  };
+  const modulePath = require.resolve("../pages/me/index");
+  delete require.cache[modulePath];
+  require(modulePath);
+  const page = Object.assign({}, definition, {
+    data: { ...definition.data }, displayOwner: `${origin}\u0000${session.user.forumUserId}`,
+    setData(next) { Object.assign(this.data, next); }
+  });
+  const pending = page.refresh();
+  let timeout;
+  try {
+    await Promise.race([notificationResponse, new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('notification response timed out')), 5000);
+    })]);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(page.data.postsState, 'loading');
+    assert.equal(page.data.notificationsState, 'ready');
+  } finally {
+    clearTimeout(timeout);
+    releasePosts();
+    await pending;
+  }
+  assert.equal(page.data.postsState, 'ready');
+  assert.equal(page.data.handle, session.user.handle);
+  assert.equal(page.data.profileState, 'ready');
+});
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer();

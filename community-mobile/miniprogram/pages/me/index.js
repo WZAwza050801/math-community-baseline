@@ -105,48 +105,60 @@ Page({
           : "登录已失效，请重新登录。" });
       return false;
     };
-    const posts = await request("/api/v1/me/posts");
-    if (!accept(posts)) return;
-    const reputation = await request("/api/v1/me/reputation");
-    if (!accept(reputation)) return;
-    const notifications = await request("/api/v1/me/notifications");
-    if (!accept(notifications)) return;
-    const me = await request("/api/v1/me");
-    if (!accept(me)) return;
-    const profile = await request(`/api/v1/users/${session.user.handle}`);
-    if (!current()) return;
-    const visible = profile.ok ? publicUserView(profile.body) : null;
-    const self = me.ok ? me.body : {};
     this.setData({
-      signedIn: true,
-      handle: session.user.handle,
-      emailVerified: Boolean(session.user.emailVerified),
-      topics: posts.ok ? posts.body.topics : [],
-      replies: posts.ok ? (posts.body.replies || []).map((item) => ({
-        ...item,
-        preview: String(item.sourceMarkdown || "").replace(/\s+/g, " ").slice(0, 120)
-      })) : [],
-      entries: reputation.ok ? reputation.body.entries || [] : [],
-      notifications: notifications.ok ? notifications.body.items || [] : [],
-      trust: reputation.ok ? reputation.body.publicTrustLevel : "",
-      netPoints: reputation.ok ? String(reputation.body.netPoints) : "",
-      ...(me.ok ? {
+      hasSuspendedDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.length),
+      hasLegacyDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.some((item) =>
+        item && item.owner === session.user.forumUserId && item.server === null))
+    });
+    let self = null;
+    let visible = null;
+    const applyProfile = () => {
+      if (!current() || !self) return;
+      this.setData({
         ...(!(this.profileEdits || {}).nickname ? { nickname: self.nickname || (visible ? visible.nickname : "") } : {}),
         ...(!(this.profileEdits || {}).bio ? { bio: self.bio || "" } : {}),
         ...(!(this.profileEdits || {}).researchAreas ? { researchAreas: (self.researchAreas || []).join("、") } : {}),
         ...(!(this.profileEdits || {}).campusBadgeVisible ? { campusBadgeVisible: Boolean(self.campusBadgeVisible) } : {}),
         campusEligible: Boolean(self.campusEligible)
-      } : {}),
-      publicView: visible ? `${visible.nickname} · ${visible.publicTrustLevel}` : "暂时无法读取",
-      postsState: posts.ok ? "ready" : "error",
-      reputationState: reputation.ok ? "ready" : "error",
-      notificationsState: notifications.ok ? "ready" : "error",
-      profileState: me.ok ? "ready" : "error",
-      hasSuspendedDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.length),
-      hasLegacyDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.some((item) =>
-        item && item.owner === session.user.forumUserId && item.server === null)),
-      message: posts.ok ? "" : ((posts.error && posts.error.message) || "账号信息暂时不能读取。")
-    });
+      });
+    };
+    await Promise.all([
+      request("/api/v1/me/posts").then((posts) => {
+        if (!accept(posts)) return;
+        this.setData({
+          topics: posts.ok ? posts.body.topics : [],
+          replies: posts.ok ? (posts.body.replies || []).map((item) => ({
+            ...item, preview: String(item.sourceMarkdown || "").replace(/\s+/g, " ").slice(0, 120)
+          })) : [],
+          postsState: posts.ok ? "ready" : "error",
+          message: posts.ok ? "" : ((posts.error && posts.error.message) || "账号信息暂时不能读取。")
+        });
+      }),
+      request("/api/v1/me/reputation").then((reputation) => {
+        if (!accept(reputation)) return;
+        this.setData({ entries: reputation.ok ? reputation.body.entries || [] : [],
+          trust: reputation.ok ? reputation.body.publicTrustLevel : "",
+          netPoints: reputation.ok ? String(reputation.body.netPoints) : "",
+          reputationState: reputation.ok ? "ready" : "error" });
+      }),
+      request("/api/v1/me/notifications").then((notifications) => {
+        if (!accept(notifications)) return;
+        this.setData({ notifications: notifications.ok ? notifications.body.items || [] : [],
+          notificationsState: notifications.ok ? "ready" : "error" });
+      }),
+      request("/api/v1/me").then((me) => {
+        if (!accept(me)) return;
+        self = me.ok ? me.body : null;
+        this.setData({ profileState: me.ok ? "ready" : "error" });
+        applyProfile();
+      }),
+      request(`/api/v1/users/${session.user.handle}`).then((profile) => {
+        if (!current()) return;
+        visible = profile.ok ? publicUserView(profile.body) : null;
+        this.setData({ publicView: visible ? `${visible.nickname} · ${visible.publicTrustLevel}` : "暂时无法读取" });
+        applyProfile();
+      })
+    ]);
   },
   login() {
     wx.navigateTo({ url: "/pages/auth/index" });

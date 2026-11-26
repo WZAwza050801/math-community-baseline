@@ -39,10 +39,16 @@ function sessionB() {
   return { token: "session-b", server: "http://127.0.0.1:8000", generation: 2, user: { forumUserId: "b", handle: "bob", emailVerified: true }, drafts: { proof: { title: "B draft" } } };
 }
 
+function otherResponses(url) {
+  if (url.endsWith("/me/reputation")) return { entries: [], netPoints: 0, publicTrustLevel: "normal" };
+  if (url.endsWith("/me/notifications")) return { items: [] };
+  return { nickname: "Alice", researchAreas: [], publicTrustLevel: "normal" };
+}
+
 test("a delayed private response cannot replace the newer account page", async () => {
   let finishA;
   const mounted = mount((options) => {
-    if (options.header.Authorization === "Bearer session-a") {
+    if (options.header.Authorization === "Bearer session-a" && options.url.endsWith("/me/posts")) {
       return new Promise((resolve) => { finishA = resolve; });
     }
     if (options.url.endsWith("/me/posts")) return { topics: [{ title: "B topic" }], replies: [] };
@@ -52,6 +58,7 @@ test("a delayed private response cannot replace the newer account page", async (
     return { nickname: "Bob", publicTrustLevel: "normal" };
   });
   const first = mounted.page.refresh();
+  const sentBeforeSwitch = mounted.requests.length;
   mounted.stored = sessionB();
   const second = mounted.page.refresh();
   await second;
@@ -63,7 +70,7 @@ test("a delayed private response cannot replace the newer account page", async (
   assert.equal(mounted.page.data.entries[0].reviewReason, "B review");
   assert.equal(mounted.page.data.entries[0].restrictionActive, true);
   assert.equal(mounted.page.data.entries[0].expiresAt, "2099-01-01T00:00:00Z");
-  assert.equal(mounted.requests.filter((r) => r.header.Authorization === "Bearer session-a").length, 1);
+  assert.equal(mounted.requests.slice(sentBeforeSwitch).filter((r) => r.header.Authorization === "Bearer session-a").length, 0);
 });
 
 test("logout failure keeps the session and draft so an uncertain result can be retried", async () => {
@@ -161,7 +168,8 @@ test("server-revoked session clears stale private data without affecting a new a
 
 test("a stale 401 cannot clear a newly signed-in account", async () => {
   let finish;
-  const mounted = mount(() => new Promise((resolve) => { finish = resolve; }));
+  const mounted = mount((options) => options.url.endsWith("/me/posts")
+    ? new Promise((resolve) => { finish = resolve; }) : otherResponses(options.url));
   const refresh = mounted.page.refresh();
   mounted.stored = sessionB();
   finish({ __status: 401 });
@@ -172,7 +180,8 @@ test("a stale 401 cannot clear a newly signed-in account", async () => {
 
 test("401 preserves the latest draft written while refresh was in flight", async () => {
   let finish;
-  const mounted = mount(() => new Promise((resolve) => { finish = resolve; }));
+  const mounted = mount((options) => options.url.endsWith("/me/posts")
+    ? new Promise((resolve) => { finish = resolve; }) : otherResponses(options.url));
   mounted.stored.drafts = { proof: { title: "旧草稿" } };
   const pending = mounted.page.refresh();
   mounted.stored.drafts.proof.title = "刚刚修改的草稿";
