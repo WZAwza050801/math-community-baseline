@@ -749,7 +749,9 @@ def install(app: FastAPI) -> None:
             topics = _my_posts(conn, user)["topics"]
         for topic in topics:
             topic["label"] = _topic_label(topic["state"], topic["visibility"])
-        return _html(request, "posts.html", {"topics": topics, "intent": _new_intent(), "message": message})
+        response = _html(request, "posts.html", {"topics": topics, "intent": _new_intent(), "message": message})
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.get("/account/reputation")
     def reputation_page(request: Request):
@@ -863,7 +865,14 @@ def install(app: FastAPI) -> None:
                 user = _require_user(conn, request)
                 _run(conn, lambda: _revise(conn, user, topic_id, payload))
         except ApiError as exc:
-            return RedirectResponse(f"/account/posts?message={exc.message}", status_code=303)
+            response = _html(
+                request,
+                "revision_error.html",
+                {"message": exc.message, "body": str(payload.get("sourceMarkdown", ""))},
+                status=exc.status,
+            )
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
         return RedirectResponse("/account/posts?message=修订已重新提交", status_code=303)
 
     @app.get("/staff/topics")

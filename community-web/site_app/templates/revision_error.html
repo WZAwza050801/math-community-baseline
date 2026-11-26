@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}修订未提交 · 数学社区{% endblock %}
+{% block body %}
+<article class="reading">
+  <h1>修订未提交</h1>
+  <p>{{ message }}</p>
+  <p>请复制下面的修订内容，再返回我的发表页面刷新状态。</p>
+  <label>未提交的内容 <textarea rows="12" readonly>{{ body }}</textarea></label>
+  <p><a href="/account/posts">返回我的发表</a></p>
+</article>
+{% endblock %}

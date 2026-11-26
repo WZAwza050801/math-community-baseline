@@ -26,6 +26,61 @@ def test_hidden_post_is_not_called_public(client):
     assert "HIDDEN-TITLE-113" not in hidden.text
 
 
+def test_returned_draft_prefills_and_conflict_preserves_edits(client):
+    author = client.post(
+        "/api/v1/auth/login",
+        json={"email": "lin.an@campus.example", "password": "fixture-password"},
+    ).json()["token"]
+    created = client.post(
+        "/api/v1/discussions",
+        headers={"Authorization": f"Bearer {author}"},
+        json={
+            "communityId": "number-theory",
+            "title": "网页退回稿",
+            "sourceMarkdown": "原稿 $$x^2$$ 和 <假设>。",
+            "intentId": "html-returned-topic-01",
+        },
+    )
+    assert created.status_code == 200
+    topic_id = created.json()["topicId"]
+    staff = client.post(
+        "/api/v1/auth/login",
+        json={"email": "s1@campus.example", "password": "fixture-password"},
+    ).json()["token"]
+    decision = client.post(
+        f"/api/v1/staff/topics/{topic_id}/decision",
+        headers={"Authorization": f"Bearer {staff}"},
+        json={"action": "return", "reason": "请补充假设。", "expectedVersion": 1, "intentId": "html-return-01"},
+    )
+    assert decision.status_code == 200
+    client.post("/login", data={"email": "lin.an@campus.example", "password": "fixture-password"})
+    page = client.get("/account/posts")
+    assert page.headers["cache-control"] == "private, no-store"
+    assert "原稿 $$x^2$$ 和 &lt;假设&gt;。" in page.text
+    client.post("/logout", follow_redirects=False)
+    client.post("/login", data={"email": "qiao.bei@outside.example", "password": "fixture-password"})
+    assert "原稿 $$x^2$$" not in client.get("/account/posts").text
+    client.post("/logout", follow_redirects=False)
+    client.post("/login", data={"email": "lin.an@campus.example", "password": "fixture-password"})
+
+    conflict = client.post(
+        f"/discussions/{topic_id}/revisions",
+        data={"sourceMarkdown": "修订内容 <保留>", "expectedVersion": "1", "intentId": "html-conflict-01"},
+    )
+    assert conflict.status_code == 409
+    assert conflict.headers["cache-control"] == "private, no-store"
+    assert "修订内容 &lt;保留&gt;" in conflict.text
+    assert "返回我的发表" in conflict.text
+
+    saved = client.post(
+        f"/discussions/{topic_id}/revisions",
+        data={"sourceMarkdown": "修订内容 <保留>", "expectedVersion": "2", "intentId": "html-revision-01"},
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303
+    assert "待审" in client.get("/account/posts").text
+
+
 def test_html_login_compose_and_quote(client):
     login = client.post(
         "/login",
