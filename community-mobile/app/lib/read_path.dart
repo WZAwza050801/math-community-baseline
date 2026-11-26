@@ -850,17 +850,18 @@ class _FloorBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pattern = RegExp(r'(\$\$.*?\$\$|```.*?```)', dotAll: true);
+    final pattern = RegExp(r'(```.*?```|`(?:(?!\n\s*\n)[^`])+`|\$\$.*?\$\$)', dotAll: true);
     final matches = pattern.allMatches(text).toList();
     if (matches.isEmpty) return Text(text);
     final blocks = <Widget>[];
     var cursor = 0;
     var formulaIndex = 0;
     for (final match in matches) {
+      final token = match.group(0)!;
+      if (token.startsWith('`') && !token.startsWith('```')) continue;
       if (match.start > cursor) {
         blocks.add(Text(text.substring(cursor, match.start)));
       }
-      final token = match.group(0)!;
       if (token.startsWith(r'$$')) {
         blocks.add(
           Container(
@@ -879,7 +880,7 @@ class _FloorBody extends StatelessWidget {
             ),
           ),
         );
-      } else {
+      } else if (token.startsWith('```')) {
         blocks.add(
           Container(
             padding: const EdgeInsets.all(8),

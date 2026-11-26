@@ -53,6 +53,15 @@ test("long formula stays on the floor and a missing floor is not the title", () 
   assert.equal(searchView(null, "", "").state, "empty");
 });
 
+test("formula markers in inline and fenced code stay literal", () => {
+  const source = "代码 `$$x^2$$` 是例子，金额 $100。\n\n$$y^2$$\n\n```tex\n$$z^2$$\n```";
+  const result = discussionView({ posts: [{ postNumber: 3, sourceMarkdown: source }] });
+  const blocks = result.posts[0].contentBlocks;
+  assert.deepEqual(blocks.filter((block) => block.type === "formula").map((block) => block.text), ["y^2"]);
+  assert.ok(blocks.some((block) => block.type === "text" && block.text.includes("代码 `$$x^2$$` 是例子")));
+  assert.ok(blocks.some((block) => block.type === "code" && block.text.includes("$$z^2$$")));
+});
+
 test("withdrawn discussion and source errors have explicit states", () => {
   const withdrawn = discussionView({ topic: null, posts: [], targetState: "withdrawn", targetPostNumber: 3 });
   assert.equal(withdrawn.targetState, "withdrawn");

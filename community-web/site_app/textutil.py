@@ -8,7 +8,7 @@ import re
 import unicodedata
 
 _FENCE = re.compile(r"```[a-zA-Z0-9]*\n(.*?)```", re.S)
-_DISPLAY = re.compile(r"\$\$(.+?)\$\$", re.S)
+_DISPLAY_OR_CODE = re.compile(r"`(?:(?!\n\s*\n)[^`])+`|\$\$(.+?)\$\$", re.S)
 _INLINE = re.compile(r"\\\((.+?)\\\)|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)")
 
 
@@ -37,7 +37,9 @@ def parse_blocks(source: str) -> list[dict]:
 def _prose(source: str) -> list[dict]:
     blocks: list[dict] = []
     cursor = 0
-    for match in _DISPLAY.finditer(source):
+    for match in _DISPLAY_OR_CODE.finditer(source):
+        if match.group(1) is None:
+            continue
         if match.start() > cursor:
             blocks.extend(_paragraphs(source[cursor:match.start()]))
         blocks.append({"type": "formula", "display": True, "text": match.group(1).strip()})

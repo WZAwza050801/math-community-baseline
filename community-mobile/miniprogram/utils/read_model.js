@@ -63,17 +63,21 @@ function discussionView(payload, message) {
 }
 
 function contentBlocks(source) {
-  return String(source).split(/(\$\$[\s\S]*?\$\$|```[\s\S]*?```)/g)
-    .filter(Boolean)
-    .map((text) => {
-      if (text.startsWith("$$") && text.endsWith("$$")) {
-        return { type: "formula", text: text.slice(2, -2) };
-      }
-      if (text.startsWith("```") && text.endsWith("```")) {
-        return { type: "code", text: text.slice(3, -3) };
-      }
-      return { type: "text", text };
-    });
+  const text = String(source);
+  const blocks = [];
+  const pattern = /```[\s\S]*?```|`(?:(?!\n\s*\n)[^`])+`|\$\$[\s\S]*?\$\$/g;
+  let cursor = 0;
+  for (const match of text.matchAll(pattern)) {
+    const token = match[0];
+    if (token.startsWith("`") && !token.startsWith("```")) continue;
+    if (match.index > cursor) blocks.push({ type: "text", text: text.slice(cursor, match.index) });
+    blocks.push(token.startsWith("$$")
+      ? { type: "formula", text: token.slice(2, -2) }
+      : { type: "code", text: token.slice(3, -3) });
+    cursor = match.index + token.length;
+  }
+  if (cursor < text.length) blocks.push({ type: "text", text: text.slice(cursor) });
+  return blocks;
 }
 
 function sourceView(payload, message) {

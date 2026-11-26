@@ -1845,6 +1845,23 @@ void main() {
     },
   );
 
+  testWidgets('inline code formula delimiters remain literal', (tester) async {
+    final discussion = bundle.raw['discussion102'] as Map<String, dynamic>;
+    final posts = discussion['posts'] as List;
+    final post = posts.cast<Map<String, dynamic>>().firstWhere((item) => item['postNumber'] == 3);
+    post['sourceMarkdown'] = '代码 `\$\$x^2\$\$` 是例子。\n\n\$\$y^2\$\$\n\n```tex\n\$\$z^2\$\$\n```';
+    await tester.pumpWidget(CommunityApp(bundle: bundle));
+    await tester.tap(find.byKey(const Key('news-news-demo-01')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-floor')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('代码 `\$\$x^2\$\$` 是例子'), findsOneWidget);
+    expect(find.text('y^2'), findsOneWidget);
+    expect(find.byKey(const Key('formula-block-0')), findsOneWidget);
+    expect(find.byKey(const Key('formula-block-1')), findsNothing);
+    expect(find.textContaining('\$\$z^2\$\$'), findsOneWidget);
+  });
+
   testWidgets('news reaches floor 3, the problem, the source, and back', (
     WidgetTester tester,
   ) async {
