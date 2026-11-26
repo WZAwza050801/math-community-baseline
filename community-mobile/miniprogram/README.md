@@ -29,6 +29,8 @@ uv run --locked uvicorn site_app.main:app --host 127.0.0.1 --port 8000
 
 L53 已为 Codex 配置 WaterTian `wechat-devtools-mcp` 0.9.22，握手、只读状态与项目页面列表通过；本机会话工具列表可能需重新载入才能直接发现它。该工具默认的打开动作可能重启微信开发者工具，因此不要在其他项目运行时执行。当前尚未完成本项目的 IDE 完整编译、模拟器运行日志或自动截图；`wechat_file` 对缺少独立 `.wxss` 的页面标为不完整，本项目采用全局 `app.wxss`，不能仅凭这一标记认定缺陷。详细状态见 `../WINDOWS_WORKLOG_L53.md`。
 
+本机所装 WaterTian 0.9.22 的 `wechat_build(action=compile)` 实际通过开发者工具 CLI 的 `preview` 命令触发，并尝试采集调试日志及重连自动化；它不是独立的离线编译器。使用前应确认目标项目及 IDE 状态，尤其不要影响其他已打开项目。L78 的命令行模板和样式检查不产生完整 IDE 工程编译、模拟器交互或真机回执。
+
 ## 测试
 
 使用 Node.js 22。Windows 可在工作区根目录执行 `. .\enter-community-env.ps1`，将当前 PowerShell 会话切换到项目采用的 C 盘共享工具。
@@ -37,6 +39,14 @@ L53 已为 Codex 配置 WaterTian `wechat-devtools-mcp` 0.9.22，握手、只读
 
 ```shell
 node --test
+```
+
+Windows 项目根目录可运行以下检查，使用微信开发者工具自带的 `wcc.exe`、`wcsc.exe` 分别检查 WXML 和 WXSS，并检查业务 JavaScript 语法；第二条命令用临时工程验证损坏的模板、样式、脚本以及缺失样式引用会失败。已在 PowerShell 7 和 Windows PowerShell 5.1 验证。
+
+```powershell
+. .\enter-community-env.ps1
+.\community-mobile\scripts\wechat-local-check.ps1
+.\community-mobile\scripts\test-wechat-local-check.ps1
 ```
 
 测试使用 Node.js 22。测试覆盖共享 ID、撤下/错误状态、公式块、来源返回，以及 `app.json` 路由文件、JSON 配置和 JavaScript 语法检查；这些静态检查不等同于微信开发者工具编译。`participate.test.js`、`read_model.test.js` 会自己拉起隔离网站进程并使用临时 SQLite。可选地设置 `COMMUNITY_LIVE=1` 与 `COMMUNITY_ORIGIN=http://127.0.0.1:8000`，与正在运行的网站核对实时对象。
