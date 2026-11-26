@@ -129,15 +129,21 @@ Page({
       this.setData({ message: "这份退回稿已不在本人发布列表中，请刷新后重试。" });
       return;
     }
+    const sourceMarkdown = returned.sourceMarkdown;
+    const expectedVersion = Number(returned.version);
+    if (typeof sourceMarkdown !== "string" || !Number.isInteger(expectedVersion) || expectedVersion < 1) {
+      this.setData({ message: "这份退回稿的正文或版本暂时无法读取，请刷新本人发布列表后重试。" });
+      return;
+    }
     const session = rememberDraft(loadSession(), "revise", {
       topicId,
-      expectedVersion: Number(topic.version),
-      sourceMarkdown: returned.sourceMarkdown || "",
+      expectedVersion,
+      sourceMarkdown,
       submissionPending: false
     });
     saveSession(session);
     wx.navigateTo({
-      url: `/pages/composer/index?mode=revise&topicId=${topicId}&expectedVersion=${Number(topic.version)}`
+      url: `/pages/composer/index?mode=revise&topicId=${topicId}&expectedVersion=${expectedVersion}`
     });
   },
   editNickname(event) {
