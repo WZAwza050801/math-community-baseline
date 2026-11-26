@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 import re
+import json
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from urllib.parse import urlencode
@@ -29,7 +30,7 @@ from site_app.read_api import (
     search,
     source_detail,
 )
-from site_app.textutil import render_blocks
+from site_app.textutil import parse_blocks, render_blocks
 from site_app.writes import install
 
 ROOT = Path(__file__).resolve().parent
@@ -67,6 +68,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/health/live")
     def health():
         return {"status": "live"}
+
+    @app.post("/api/v1/content/preview")
+    async def content_preview(request: Request):
+        headers = {"Cache-Control": "private, no-store"}
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 400000:
+                return JSONResponse({"message": "正文过长，无法预览。"}, status_code=422, headers=headers)
+        try:
+            payload = json.loads(raw)
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            return JSONResponse({"message": "预览请求无效。"}, status_code=400, headers=headers)
+        source = payload.get("sourceMarkdown") if isinstance(payload, dict) else None
+        if not isinstance(source, str) or len(source) > 50000:
+            return JSONResponse({"message": "正文无效或过长，无法预览。"}, status_code=422, headers=headers)
+        try:
+            source.encode("utf-8")
+        except UnicodeEncodeError:
+            return JSONResponse({"message": "正文包含无效字符，无法预览。"}, status_code=422, headers=headers)
+        return JSONResponse({"html": render_blocks(parse_blocks(source))}, headers=headers)
 
     @app.get("/api/v1/home")
     def api_home(request: Request):

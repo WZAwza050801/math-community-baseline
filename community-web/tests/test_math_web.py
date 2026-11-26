@@ -56,3 +56,68 @@ def test_multiline_inline_code_and_separate_paragraph_formulas():
     assert wrapped_code == [{'type': 'paragraph', 'inlines': [{'type': 'code', 'text': 'code $$x$$'}]}]
     separate = parse_blocks('未闭合 `code\n\n$$y$$\n\n尾部 ` 字符')
     assert any(block['type'] == 'formula' and block['text'] == 'y' for block in separate)
+
+
+def test_preview_matches_published_reply_without_exposing_or_storing_draft(client):
+    import sqlite3
+
+    source = '私有预览内容 <img src=x onerror=alert(1)>，金额 $100。 `$$x$$`\n\n$$y^2$$'
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        before = conn.execute('SELECT COUNT(*) FROM posts').fetchone()[0]
+    preview = client.post('/api/v1/content/preview', json={'sourceMarkdown': source})
+    assert preview.status_code == 200
+    assert preview.headers['cache-control'] == 'private, no-store'
+    assert '&lt;img' in preview.json()['html'] and '<img' not in preview.json()['html']
+    assert '<code>$$x$$</code>' in preview.json()['html'] and '$100' in preview.json()['html']
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        assert conn.execute('SELECT COUNT(*) FROM posts').fetchone()[0] == before
+    assert source not in client.get('/api/v1/home').text
+    login = client.post('/api/v1/auth/login', json={'email': 'lin.an@campus.example', 'password': 'fixture-password'}).json()
+    reply = client.post('/api/v1/discussions/102/replies', headers={'Authorization': 'Bearer ' + login['token']},
+                        json={'sourceMarkdown': source, 'intentId': 'preview-parity-reply'})
+    assert reply.status_code == 200, reply.text
+    number = reply.json()['postNumber']
+    detail = client.get('/api/v1/discussions/102', params={'postNumber': number}).json()
+    published = next(post for post in detail['posts'] if post['postNumber'] == number)
+    assert render_blocks(published['blocks']) == preview.json()['html']
+
+
+@pytest.mark.parametrize('payload', [{}, {'sourceMarkdown': None}, {'sourceMarkdown': 5}, {'sourceMarkdown': 'x' * 50001}])
+def test_preview_rejects_invalid_or_oversized_input_without_echo(client, payload):
+    response = client.post('/api/v1/content/preview', json=payload)
+    assert response.status_code == 422
+    assert response.headers['cache-control'] == 'private, no-store'
+    assert 'x' * 100 not in response.text
+
+
+def test_preview_rejects_unpaired_surrogate_without_server_error(client):
+    response = client.post('/api/v1/content/preview', content=b'{"sourceMarkdown":"\\ud800"}',
+                           headers={'Content-Type': 'application/json'})
+    assert response.status_code == 422 and response.headers['cache-control'] == 'private, no-store'
+
+
+def test_preview_rejects_excessively_nested_json_without_echo(client):
+    response = client.post('/api/v1/content/preview', content=('[' * 2000 + ']' * 2000).encode(),
+                           headers={'Content-Type': 'application/json'})
+    assert response.status_code in (400, 422) and response.headers['cache-control'] == 'private, no-store'
+
+
+def test_composition_and_reply_pages_offer_non_submitting_preview(client):
+    assert client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'}, follow_redirects=False).status_code == 303
+    for url in ('/communities/number-theory/compose', '/discussions/102/reply?postNumber=3', '/account/posts'):
+        response = client.get(url)
+        assert response.status_code == 200
+        assert '/static/content-preview.js' in response.text
+    for url in ('/communities/number-theory/compose', '/discussions/102/reply?postNumber=3'):
+        assert 'data-content-preview' in client.get(url).text
+
+
+def test_returned_revision_form_has_its_own_preview(client):
+    import sqlite3
+
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute("UPDATE topics SET state = 'needs_revision' WHERE id = 102 AND author_id = 'user-a'")
+    assert client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'}, follow_redirects=False).status_code == 303
+    page = client.get('/account/posts')
+    assert page.status_code == 200
+    assert 'name="sourceMarkdown"' in page.text and 'data-content-preview' in page.text

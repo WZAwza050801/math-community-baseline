@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}引用回复 · 数学社区{% endblock %}
+{% block head %}{% include "math_assets.html" %}{% endblock %}
 {% block body %}
 <article class="reading">
   <h1>引用第 {{ postNumber }} 楼</h1>
@@ -10,6 +11,7 @@
     <input type="hidden" name="postNumber" value="{{ postNumber }}">
     <label>引用片段 <textarea name="excerpt">{{ excerpt }}</textarea></label>
     <label>你的回复 <textarea name="sourceMarkdown" required>{{ body | default('') }}</textarea></label>
+    {% include "content_preview.html" %}
     <button type="submit">发表引用</button>
   </form>
   <form class="stack" method="post" action="/discussions/{{ topicId }}/report">

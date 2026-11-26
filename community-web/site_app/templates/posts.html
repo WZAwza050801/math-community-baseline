@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}我的发表 · 数学社区{% endblock %}
+{% block head %}{% include "math_assets.html" %}{% endblock %}
 {% block body %}
 <article class="reading">
   <p class="crumb"><a href="/account">我的</a></p>
@@ -13,6 +14,7 @@
         <input type="hidden" name="expectedVersion" value="{{ topic.version }}">
         <input type="hidden" name="intentId" value="{{ intent }}-{{ topic.topicId }}">
         <label>修订正文 <textarea name="sourceMarkdown" required>{{ topic.sourceMarkdown or '' }}</textarea></label>
+        {% include "content_preview.html" %}
         <button type="submit">重新提交</button>
       </form>
       {% elif topic.publiclyListed %}

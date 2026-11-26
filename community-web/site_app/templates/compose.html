@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}发表证明 · 数学社区{% endblock %}
+{% block head %}{% include "math_assets.html" %}{% endblock %}
 {% block body %}
 <article class="reading">
   <h1>在{{ community.name }}发表证明</h1>
@@ -10,6 +11,7 @@
     <label>标题 <input name="title" required value="{{ title }}"></label>
     <label>关联问题编号 <input name="problemUid" value="{{ problemUid }}"></label>
     <label>正文 <textarea name="sourceMarkdown" required>{{ body }}</textarea></label>
+    {% include "content_preview.html" %}
     <button type="submit">提交证明</button>
   </form>
 </article>
