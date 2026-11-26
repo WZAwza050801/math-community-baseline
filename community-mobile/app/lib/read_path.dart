@@ -507,6 +507,7 @@ class DiscussionPage extends StatefulWidget {
 }
 
 class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, RouteAware, WidgetsBindingObserver {
+  CommunityApi? sessionApi;
   Map<String, dynamic>? discussion;
   String? error;
   bool loading = false;
@@ -556,6 +557,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
 
   @override
   void dispose() {
+    sessionApi?.sessionInvalidations.removeListener(onSessionInvalidated);
     _communityRouteObserver.unsubscribe(this);
     WidgetsBinding.instance.removeObserver(this);
     replyBody.value.removeListener(onReplyBodyChanged);
@@ -572,6 +574,17 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   }
 
   CommunityApi? get replyApi => widget.api ?? CommunityScope.of(context).api;
+
+  void onSessionInvalidated() {
+    if (mounted) setState(() => replyMessage = '登录已失效，请重新登录后恢复回复草稿。');
+  }
+
+  void bindSession(CommunityApi? api) {
+    if (identical(sessionApi, api)) return;
+    sessionApi?.sessionInvalidations.removeListener(onSessionInvalidated);
+    sessionApi = api;
+    sessionApi?.sessionInvalidations.addListener(onSessionInvalidated);
+  }
 
   String replyStorageKey(CommunityApi api, String owner) =>
       jsonEncode([api.origin, owner, widget.topicId, widget.postNumber]);
@@ -827,7 +840,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     replyPending.value = record?['pending'] == true;
     replySubmitted.value = record?['submitted'] == true;
     savedReplyDrafts.value = jsonEncode(records);
-    replyMessage = '';
+    replyMessage = owner == null && api != null ? '登录已失效，请重新登录后恢复回复草稿。' : '';
     return true;
   }
 
@@ -1063,6 +1076,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   void didUpdateWidget(covariant DiscussionPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.api, widget.api)) {
+      bindSession(replyApi);
       requestEpoch++;
       replySyncError = false;
       reload();
@@ -1082,6 +1096,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    bindSession(replyApi);
     final route = ModalRoute.of(context);
     if (route != observedRoute) {
       _communityRouteObserver.unsubscribe(this);
@@ -2635,6 +2650,37 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
 
   String? get currentAccountKey => _accountKey(widget.api?.user);
 
+  @override
+  void initState() {
+    super.initState();
+    widget.api?.sessionInvalidations.addListener(onSessionInvalidated);
+  }
+
+  void onSessionInvalidated() {
+    if (!mounted) return;
+    setState(() {
+      final saved = saveCurrentDrafts();
+      proofOperation++;
+      revisionOperation++;
+      publishingProof = false;
+      publishingRevision = false;
+      clearPrivateData();
+      nickname.clear();
+      bio.clear();
+      researchAreas.clear();
+      campusBadgeVisible = false;
+      if (saved) {
+        clearProofDraft();
+        clearRevisionDraft();
+        proofOwner.value = null;
+        revisionOwner.value = null;
+        proofOrigin.value = null;
+        revisionOrigin.value = null;
+      }
+      message = saved ? '登录已失效，请重新登录以恢复草稿。' : '登录已失效，本机草稿暂时无法整理，原内容已保留。';
+    });
+  }
+
   _AccountDiskSlot accountSlot(String kind) => kind == 'proof' ? accountProofDisk : accountRevisionDisk;
 
   String accountDiskKey(CommunityApi api, String owner, String kind) => jsonEncode([api.origin, owner, kind]);
@@ -3114,6 +3160,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   void didUpdateWidget(covariant AccountTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.api, widget.api)) {
+      oldWidget.api?.sessionInvalidations.removeListener(onSessionInvalidated);
+      widget.api?.sessionInvalidations.addListener(onSessionInvalidated);
       loginOperation++;
       proofOperation++;
       revisionOperation++;
@@ -3132,6 +3180,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
 
   @override
   void dispose() {
+    widget.api?.sessionInvalidations.removeListener(onSessionInvalidated);
     email.dispose();
     password.dispose();
     nickname.dispose();

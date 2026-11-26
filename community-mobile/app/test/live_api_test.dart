@@ -357,16 +357,28 @@ void main() {
       final deviceB = CommunityApi(origin: origin);
       await _within(deviceA.login(email, password));
       await _within(deviceB.login(email, password));
+      final previousUser = deviceA.user;
+      final validB = deviceB.token;
+      await expectLater(
+        _within(deviceB.closeAccount(email: email, password: 'wrong-password',
+          confirmation: '注销社区账号', intentId: 'app-close-wrong-password')),
+        throwsA(isA<ApiException>().having((error) => error.status, 'status', 401)),
+      );
+      expect(deviceB.token, validB);
+      expect((await _within(deviceB.getMine('/api/v1/me')))['handle'], 'app-close');
       final stale = deviceA.token;
       final loggedOut = await _within(deviceA.logout());
       expect(loggedOut['accountClosed'], false);
       deviceA.token = stale;
+      deviceA.user = previousUser;
       try {
         await _within(deviceA.getMine('/api/v1/me'));
         fail('退出的设备不应再读到账号');
       } on ApiException catch (error) {
         expect(error.status, 401);
       }
+      expect(deviceA.token, isNull);
+      expect(deviceA.user, isNull);
       final stillThere = await _within(deviceB.getMine('/api/v1/me'));
       expect(stillThere['handle'], 'app-close');
       final secondToken = deviceB.token;

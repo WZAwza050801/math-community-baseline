@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:community_app/report_store.dart';
 import 'package:community_app/reply_draft_store.dart';
 import 'package:community_app/account_draft_store.dart';
@@ -16,18 +17,36 @@ class CommunityApi {
   CommunityApi({required this.origin, ApiSend? send, ReportStore? reportStore, this.replyDraftStore, this.accountDraftStore,
       Duration requestTimeout = const Duration(seconds: 12)})
       : reportStore = reportStore ?? ReportStore(),
-        _send = send ?? ((method, path, json, token) => _httpSend(origin, method, path, json, token, requestTimeout));
+        _transport = send ?? ((method, path, json, token) => _httpSend(origin, method, path, json, token, requestTimeout));
 
   final String origin;
   final ReportStore reportStore;
   final ReplyDraftStore? replyDraftStore;
   final AccountDraftStore? accountDraftStore;
-  final ApiSend _send;
+  final ApiSend _transport;
+  final ValueNotifier<int> sessionInvalidations = ValueNotifier<int>(0);
   String? token;
   Map<String, dynamic>? user;
   int _authOperation = 0;
   int _closureEpoch = 0;
   final Set<String> _closedAccounts = {};
+
+  Future<Map<String, dynamic>> _send(String method, String path, Map<String, dynamic>? json, String? sentToken) async {
+    final operation = _authOperation;
+    try {
+      return await _transport(method, path, json, sentToken);
+    } on ApiException catch (error) {
+      // Account closure also returns 401 for a wrong password, even with a valid session.
+      if (error.status == 401 && sentToken != null && token == sentToken &&
+          operation == _authOperation && path != '/api/v1/account/closure') {
+        token = null;
+        user = null;
+        _authOperation++;
+        sessionInvalidations.value++;
+      }
+      rethrow;
+    }
+  }
 
   bool accountClosedLocally(String? owner) => owner != null && _closedAccounts.contains(owner);
 
