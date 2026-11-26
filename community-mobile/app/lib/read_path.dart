@@ -2441,6 +2441,12 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   bool campusBadgeVisible = false;
   bool loadingMyPosts = false;
   bool openingNotification = false;
+  bool savingProfile = false;
+  bool changingBlock = false;
+  bool submittingAppeal = false;
+  int privateOperationEpoch = 0;
+  int notificationOperation = 0;
+  int loginOperation = 0;
   int myPostsRequestId = 0;
   int notificationsRequestId = 0;
   int reputationRequestId = 0;
@@ -2941,11 +2947,21 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     revisionResultPending.value = false;
   }
 
-  void clearPrivateData() {
+  void invalidatePrivateOperations() {
+    privateOperationEpoch++;
+    notificationOperation++;
     myPostsRequestId++;
     notificationsRequestId++;
     reputationRequestId++;
+    openingNotification = false;
+    savingProfile = false;
+    changingBlock = false;
+    submittingAppeal = false;
     loadingMyPosts = false;
+  }
+
+  void clearPrivateData() {
+    invalidatePrivateOperations();
     myTopics = const [];
     myReplies = const [];
     notifications = const [];
@@ -2957,10 +2973,16 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     blockHandle.clear();
   }
 
+  bool currentPrivateSession(CommunityApi api, String? token, String? owner, int epoch) =>
+      mounted && identical(widget.api, api) && token != null && owner != null &&
+      api.token == token && _accountKey(api.user) == owner &&
+      !api.accountClosedLocally(owner) && privateOperationEpoch == epoch;
+
   @override
   void didUpdateWidget(covariant AccountTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.api, widget.api)) {
+      loginOperation++;
       proofOperation++;
       revisionOperation++;
       publishingProof = false;
@@ -3010,9 +3032,12 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     final api = widget.api;
     if (api == null) return;
     if (!await canLeaveAccount() || !mounted || !identical(widget.api, api)) return;
+    final previousOwner = _accountKey(api.user);
+    final previousToken = api.token;
+    final operation = ++loginOperation;
     try {
       final result = await api.login(email.text.trim(), password.text);
-      if (!mounted || api.token != result['token']) return;
+      if (!mounted || !identical(widget.api, api) || loginOperation != operation || api.token != result['token']) return;
       final user = result['user'] as Map<String, dynamic>;
       final accountKey = _accountKey(user);
       if (accountKey == null) {
@@ -3029,6 +3054,11 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         '、',
       );
       setState(() {
+        if (previousOwner != accountKey) {
+          clearPrivateData();
+        } else {
+          invalidatePrivateOperations();
+        }
         if ((proofOwner.value != null && (proofOwner.value != accountKey || proofOrigin.value != api.origin)) ||
             (revisionOwner.value != null && (revisionOwner.value != accountKey || revisionOrigin.value != api.origin))) {
           if (!saveCurrentDrafts() || !loadAccountDrafts(accountKey, api.origin)) {
@@ -3057,19 +3087,28 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             : '${user['handle']} ${user['forumUserId']}';
       });
       await loadNotifications();
-      if (!mounted || api.token != result['token']) return;
+      if (!mounted || !identical(widget.api, api) || loginOperation != operation || api.token != result['token']) return;
       await loadMyPosts(showMessage: false);
     } on ApiException catch (error) {
-      if (mounted) setState(() => message = error.message);
+      if (mounted && identical(widget.api, api) && loginOperation == operation &&
+          api.token == previousToken && _accountKey(api.user) == previousOwner) {
+        setState(() => message = error.message);
+      }
     }
   }
 
   Future<void> saveProfile() async {
+    if (savingProfile) return;
     final api = widget.api;
-    if (api == null || api.token == null) {
+    final token = api?.token;
+    final owner = _accountKey(api?.user);
+    if (api == null || token == null || owner == null) {
       setState(() => message = '请先登录。');
       return;
     }
+    final epoch = privateOperationEpoch;
+    bool current() => currentPrivateSession(api, token, owner, epoch);
+    setState(() => savingProfile = true);
     try {
       final areas = researchAreas.text
           .split(RegExp(r'[、,，]'))
@@ -3082,9 +3121,11 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         researchAreas: areas,
         campusBadgeVisible: campusBadgeVisible,
       );
-      setState(() => message = '公开资料已更新。校内标识 ${result['campusBadge']}');
+      if (current()) setState(() => message = '公开资料已更新。校内标识 ${result['campusBadge']}');
     } on ApiException catch (error) {
-      setState(() => message = error.message);
+      if (current()) setState(() => message = error.message);
+    } finally {
+      if (mounted && privateOperationEpoch == epoch) setState(() => savingProfile = false);
     }
   }
 
@@ -3368,7 +3409,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     if (api == null || api.token == null || openingNotification) return;
     final token = api.token;
     final owner = _accountKey(api.user);
-    bool current() => mounted && api.token == token && _accountKey(api.user) == owner;
+    if (owner == null) return;
+    final epoch = privateOperationEpoch;
+    final operation = ++notificationOperation;
+    bool current() => notificationOperation == operation && currentPrivateSession(api, token, owner, epoch);
     setState(() => openingNotification = true);
     try {
       await api.markNotificationRead(item['id'] as String);
@@ -3386,7 +3430,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     } on ApiException catch (error) {
       if (current()) setState(() => message = error.message);
     } finally {
-      if (mounted) setState(() => openingNotification = false);
+      if (mounted && notificationOperation == operation) setState(() => openingNotification = false);
     }
   }
 
@@ -3532,23 +3576,33 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   }
 
   Future<void> blockHandleNow(bool enabled) async {
+    if (changingBlock) return;
     final api = widget.api;
     final handle = blockHandle.text.trim();
-    if (api == null || api.token == null) {
+    final token = api?.token;
+    final owner = _accountKey(api?.user);
+    if (api == null || token == null || owner == null) {
       setState(() => message = '请先登录。');
       return;
     }
+    final epoch = privateOperationEpoch;
+    bool current() => currentPrivateSession(api, token, owner, epoch);
+    setState(() => changingBlock = true);
     try {
       final result = enabled
           ? await api.blockUser(handle)
           : await api.unblockUser(handle);
-      setState(
-        () => message = enabled
-            ? '已屏蔽 ${result['handle']}。公开页仍可阅读。'
-            : '已解除屏蔽 ${result['handle']}。',
-      );
+      if (current()) {
+        setState(
+          () => message = enabled
+              ? '已屏蔽 ${result['handle']}。公开页仍可阅读。'
+              : '已解除屏蔽 ${result['handle']}。',
+        );
+      }
     } on ApiException catch (error) {
-      setState(() => message = error.message);
+      if (current()) setState(() => message = error.message);
+    } finally {
+      if (mounted && privateOperationEpoch == epoch) setState(() => changingBlock = false);
     }
   }
 
@@ -3668,20 +3722,29 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   }
 
   Future<void> submitAppeal() async {
+    if (submittingAppeal) return;
     final api = widget.api;
-    if (api == null || api.token == null) {
+    final token = api?.token;
+    final owner = _accountKey(api?.user);
+    if (api == null || token == null || owner == null) {
       setState(() => message = '请先登录。');
       return;
     }
+    final epoch = privateOperationEpoch;
+    bool current() => currentPrivateSession(api, token, owner, epoch);
+    setState(() => submittingAppeal = true);
     try {
       final result = await api.appeal(
         decisionId: appealDecisionId.text.trim(),
         reason: appealReason.text.trim(),
       );
+      if (!current()) return;
       setState(() => message = '申诉 ${result['appealId']} 已交给另一位站务。');
       await loadReputation();
     } on ApiException catch (error) {
-      setState(() => message = error.message);
+      if (current()) setState(() => message = error.message);
+    } finally {
+      if (mounted && privateOperationEpoch == epoch) setState(() => submittingAppeal = false);
     }
   }
 
@@ -3906,7 +3969,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         ListTile(
           key: const Key('save-profile'),
           title: const Text('保存公开资料'),
-          onTap: saveProfile,
+          onTap: savingProfile ? null : saveProfile,
         ),
         ListTile(
           key: const Key('load-notifications'),
@@ -3960,7 +4023,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         ListTile(
           key: const Key('submit-appeal'),
           title: const Text('提交申诉'),
-          onTap: submitAppeal,
+          onTap: submittingAppeal ? null : submitAppeal,
         ),
         TextField(
           key: const Key('block-handle'),
@@ -3970,12 +4033,12 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         ListTile(
           key: const Key('block-user'),
           title: const Text('屏蔽这位用户'),
-          onTap: () => blockHandleNow(true),
+          onTap: changingBlock ? null : () => blockHandleNow(true),
         ),
         ListTile(
           key: const Key('unblock-user'),
           title: const Text('解除屏蔽'),
-          onTap: () => blockHandleNow(false),
+          onTap: changingBlock ? null : () => blockHandleNow(false),
         ),
         const ListTile(
           title: Text('支持联系 support@campus.example。演示环境不会向外发送邮件。'),
@@ -4552,19 +4615,24 @@ class _ReportDialogState extends State<_ReportDialog> {
 
 Future<void> _blockAuthor(BuildContext context, String handle) async {
   final api = CommunityScope.of(context).api;
-  if (api == null || api.token == null) {
+  final token = api?.token;
+  final owner = _accountKey(api?.user);
+  if (api == null || token == null || owner == null) {
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('请先登录。')));
     return;
   }
+  bool current() => context.mounted &&
+      identical(context.getInheritedWidgetOfExactType<CommunityScope>()?.api, api) &&
+      api.token == token && _accountKey(api.user) == owner && !api.accountClosedLocally(owner);
   try {
     await api.blockUser(handle);
-    if (context.mounted) {
+    if (context.mounted && current()) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('已屏蔽 $handle。公开页仍可阅读。')));
     }
   } on ApiException catch (error) {
-    if (context.mounted) {
+    if (context.mounted && current()) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(error.message)));
     }

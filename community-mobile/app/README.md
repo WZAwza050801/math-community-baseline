@@ -22,6 +22,8 @@ flutter run -d windows
 
 这些数据均不包含登录令牌，也未额外加密。卸载、清除应用数据、设备损坏、更换设备或写入未完成时断电可能导致本机草稿丢失；本机记录不是备份。Android 模拟器已核验回复返回、证明切换栏目以及强制停止后的恢复；修订重投由自动化测试覆盖，Android 实体机与 iOS 需另行验收。
 
+资料、屏蔽、申诉和通知操作会检查当前账号与服务：换号或切换服务后，旧请求的迟到结果不会更新当前页面或触发旧通知跳转；同一操作进行中禁止重复发送。隔离竞态回归见 `test/private_operation_race_test.dart`，具体回执见 `../WINDOWS_WORKLOG_L79.md`。
+
 本机 Android SDK 已装在 `%LOCALAPPDATA%\Android\Sdk`（cmdline-tools + platform 35/36 + build-tools）。`flutter doctor` 的 Android toolchain 通过后可：
 
 ```shell
