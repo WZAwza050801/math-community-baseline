@@ -26,6 +26,8 @@ Page({
     const mode = query.mode === "question" || query.mode === "revise" ? query.mode : "proof";
     const session = loadSession();
     const draft = readDraft(session, mode) || {};
+    this.draftOwner = session.user ? session.user.forumUserId : null;
+    this.composerEpoch = 0;
     this.intentId = draft.intentId || newIntent(mode);
     this.submissionPending = Boolean(draft.submissionPending);
     this.setData({
@@ -52,7 +54,26 @@ Page({
       message: this.submissionPending ? "上次提交结果未确认。重试前会先查询。" : ""
     });
   },
+  onShow() {
+    this.syncOwner();
+  },
+  syncOwner() {
+    const session = loadSession();
+    const owner = session.user ? session.user.forumUserId : null;
+    if (owner === this.draftOwner) return true;
+    this.composerEpoch = (this.composerEpoch || 0) + 1;
+    this.draftOwner = owner;
+    this.intentId = newIntent(this.data.mode);
+    this.submissionPending = false;
+    this.setData({
+      title: "", sourceMarkdown: "", excerpt: "", problemUid: "",
+      submitting: false, submissionPending: false, ok: false,
+      message: "账号已变化，请重新打开要编辑的内容。"
+    });
+    return false;
+  },
   edit(event) {
+    if (!this.syncOwner()) return;
     const field = event.currentTarget.dataset.field;
     const value = event.detail.value;
     this.setData({ [field]: value });
@@ -72,6 +93,7 @@ Page({
   },
   async submit() {
     if (this.data.submitting) return;
+    if (!this.syncOwner()) return;
     const session = loadSession();
     if (!session.user) {
       const next = encodeURIComponent(`/pages/composer/index?mode=${this.data.mode}&communityId=${this.data.communityId}&topicId=${this.data.topicId}&postNumber=${this.data.postNumber}`);
@@ -82,6 +104,24 @@ Page({
       this.setData({ ok: false, message: "验证邮箱后才能发表。" });
       return;
     }
+    const owner = session.user.forumUserId;
+    const generation = session.generation;
+    const token = session.token;
+    const epoch = this.composerEpoch;
+    const stillCurrent = () => {
+      const current = loadSession();
+      return this.composerEpoch === epoch && current.token === token &&
+        current.generation === generation && current.user && current.user.forumUserId === owner;
+    };
+    const stopIfChanged = () => {
+      if (stillCurrent()) return false;
+      if (this.composerEpoch === epoch) {
+        if (this.syncOwner()) {
+          this.setData({ submitting: false, ok: false, message: "登录状态已变化，请重新确认上次提交结果。" });
+        }
+      }
+      return true;
+    };
     const submissionKind = this.data.mode === "proof"
       ? "topic"
       : this.data.mode === "question" ? "reply" : "revision";
@@ -110,6 +150,7 @@ Page({
         `/api/v1/me/submissions/${submissionKind}/${encodeURIComponent(this.intentId)}`,
         { method: "GET" }
       );
+      if (stopIfChanged()) return;
       if (!status.ok) {
         this.setData({
           submitting: false,
@@ -159,6 +200,7 @@ Page({
         })
       });
     }
+    if (stopIfChanged()) return;
     if (!result.ok) {
       const revisionConflict = this.data.mode === "revise"
         && recoveringUnknown

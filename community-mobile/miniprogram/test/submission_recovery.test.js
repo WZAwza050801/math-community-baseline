@@ -22,7 +22,11 @@ function mountComposer({ mode = "proof", draft, respond }) {
     request(options) {
       requests.push(options);
       const result = respond(options);
-      options.success({ statusCode: result.status, data: result.body });
+      if (result && typeof result.then === "function") {
+        result.then((value) => options.success({ statusCode: value.status, data: value.body }));
+      } else {
+        options.success({ statusCode: result.status, data: result.body });
+      }
     }
   };
   const modulePath = require.resolve("../pages/composer/index");
@@ -32,8 +36,44 @@ function mountComposer({ mode = "proof", draft, respond }) {
     data: { ...definition.data },
     setData(next) { Object.assign(this.data, next); }
   });
-  return { definition, page, requests, get stored() { return stored; } };
+  return { definition, page, requests, get stored() { return stored; }, set stored(value) { stored = value; } };
 }
+
+test("switching accounts during status lookup never replays or stores the old draft", async () => {
+  let finishStatus;
+  const mounted = mountComposer({
+    draft: { intentId: "proof-account-a", title: "A private title", sourceMarkdown: "A private body", submissionPending: true },
+    respond() { return new Promise((resolve) => { finishStatus = resolve; }); }
+  });
+  mounted.definition.onLoad.call(mounted.page, { mode: "proof" });
+  const submitting = mounted.definition.submit.call(mounted.page);
+  assert.equal(mounted.requests.length, 1);
+  mounted.stored = { token: "session-b", user: { forumUserId: "user-b", emailVerified: true }, generation: 2, drafts: { proof: { title: "B draft" } } };
+  finishStatus({ status: 200, body: { found: false } });
+  await submitting;
+  assert.equal(mounted.requests.length, 1);
+  assert.deepEqual(mounted.stored.drafts.proof, { title: "B draft" });
+  assert.equal(mounted.page.data.sourceMarkdown, "");
+  assert.equal(mounted.page.data.title, "");
+});
+
+test("switching accounts while a submission is in flight preserves the new account draft", async () => {
+  let finishPost;
+  const mounted = mountComposer({
+    draft: { intentId: "proof-in-flight", title: "A title", sourceMarkdown: "A body" },
+    respond() { return new Promise((resolve) => { finishPost = resolve; }); }
+  });
+  mounted.definition.onLoad.call(mounted.page, { mode: "proof" });
+  const submitting = mounted.definition.submit.call(mounted.page);
+  assert.equal(mounted.requests[0].header.Authorization, "Bearer session-a");
+  mounted.stored = { token: "session-b", user: { forumUserId: "user-b", emailVerified: true }, generation: 2, drafts: { proof: { title: "B draft" } } };
+  mounted.definition.onShow.call(mounted.page);
+  finishPost({ status: 200, body: { topicId: 117, state: "pending" } });
+  await submitting;
+  assert.deepEqual(mounted.stored.drafts.proof, { title: "B draft" });
+  assert.equal(mounted.page.data.ok, false);
+  assert.equal(mounted.page.data.sourceMarkdown, "");
+});
 
 test("pending proof recovers the server status without posting twice", async () => {
   const mounted = mountComposer({
