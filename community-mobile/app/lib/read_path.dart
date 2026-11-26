@@ -135,6 +135,7 @@ Route<void> _restoreCommunityRoute(BuildContext context, Object? arguments) {
       sourceId: args['sourceId'] as String,
       api: api,
     ),
+    'public-profile' => PublicProfilePage(handle: args['handle'] as String),
     'community' => CommunityPage(
       bundle: bundle,
       slug: args['slug'] as String,
@@ -1317,6 +1318,14 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
               title: Text(
                 '第 ${post['postNumber']} 楼 · 赞同 ${post['likeCount'] ?? 0}',
               ),
+              trailing: post['author'] is Map && _validPublicHandle((post['author'] as Map)['handle'])
+                  ? IconButton(
+                      key: Key('author-profile-${post['postNumber']}'),
+                      tooltip: '查看作者资料',
+                      icon: const Icon(Icons.person_outline),
+                      onPressed: () => _openPublicProfile(context, (post['author'] as Map)['handle'] as String),
+                    )
+                  : null,
               subtitle: _FloorBody(
                 text: (post['sourceMarkdown'] as String?) ?? '',
                 blocks: post['blocks'] is List ? post['blocks'] as List : null,
@@ -2038,6 +2047,129 @@ class _SourcePageState extends State<SourcePage> with RouteAware, WidgetsBinding
             ),
         ],
       ),
+    );
+  }
+}
+
+bool _validPublicHandle(Object? handle) =>
+    handle is String && RegExp(r'^[a-z0-9-]{3,32}$').hasMatch(handle);
+
+void _openPublicProfile(BuildContext context, String handle) {
+  if (!_validPublicHandle(handle)) return;
+  _pushRestorableRoute(context, {'type': 'public-profile', 'handle': handle});
+}
+
+class PublicProfilePage extends StatefulWidget {
+  const PublicProfilePage({super.key, required this.handle});
+  final String handle;
+
+  @override
+  State<PublicProfilePage> createState() => _PublicProfilePageState();
+}
+
+class _PublicProfilePageState extends State<PublicProfilePage>
+    with RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<PublicProfilePage> {
+  CommunityApi? currentApi;
+  bool bound = false;
+  bool loading = false;
+  String? error;
+  Map<String, dynamic>? profile;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final api = CommunityScope.of(context).api;
+    if (!bound || !identical(currentApi, api)) {
+      bound = true;
+      currentApi = api;
+      reload();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant PublicProfilePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.handle != widget.handle) reload();
+  }
+
+  @override
+  Future<void> reload() async {
+    final api = currentApi;
+    final epoch = ++_readEpoch;
+    setState(() {
+      profile = null;
+      loading = api != null && _validPublicHandle(widget.handle);
+      error = !_validPublicHandle(widget.handle)
+          ? '个人资料链接无效。'
+          : api == null ? '离线演示未提供个人资料，请连接网站后重试。' : null;
+    });
+    if (!loading || api == null) return;
+    try {
+      final raw = await api.getPublic('/api/v1/users/${Uri.encodeComponent(widget.handle)}');
+      if (!mounted || epoch != _readEpoch || !identical(currentApi, api)) return;
+      if (raw['handle'] != widget.handle || raw['nickname'] is! String || raw['contributions'] is! List) {
+        throw const FormatException('Invalid public profile');
+      }
+      final contributions = <Map<String, dynamic>>[];
+      for (final item in raw['contributions'] as List) {
+        if (item is! Map || item['topicId'] is! int || (item['topicId'] as int) <= 0 ||
+            (item['topicId'] as int) > 9007199254740991 || item['title'] is! String ||
+            (item['state'] != null && item['state'] != 'published') ||
+            (item['visibility'] != null && item['visibility'] != 'public')) {
+          continue;
+        }
+        contributions.add({'topicId': item['topicId'], 'title': item['title']});
+      }
+      setState(() {
+        profile = {
+          'nickname': raw['nickname'],
+          'bio': raw['bio'] is String ? raw['bio'] : '',
+          'researchAreas': raw['researchAreas'] is List ? (raw['researchAreas'] as List).whereType<String>().toList() : <String>[],
+          'campusBadge': raw['campusBadge'] == true,
+          'publicTrustLevel': raw['publicTrustLevel'] is String ? raw['publicTrustLevel'] : '暂不可用',
+          'contributions': contributions,
+        };
+        loading = false;
+      });
+    } on ApiException catch (exception) {
+      if (!mounted || epoch != _readEpoch || !identical(currentApi, api)) return;
+      setState(() { loading = false; error = exception.message; });
+    } catch (_) {
+      if (!mounted || epoch != _readEpoch || !identical(currentApi, api)) return;
+      setState(() { loading = false; error = '公开资料暂时无法读取，请稍后重试。'; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = profile;
+    if (data == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('公开资料')),
+        body: Center(child: loading ? const CircularProgressIndicator() : Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [Text(error ?? '没有这个公开资料。'), if (currentApi != null) TextButton(onPressed: reload, child: const Text('重试'))],
+        )),
+      );
+    }
+    final contributions = (data['contributions'] as List).cast<Map<String, dynamic>>();
+    final areas = (data['researchAreas'] as List).cast<String>();
+    return Scaffold(
+      appBar: AppBar(title: const Text('公开资料')),
+      body: ListView(children: [
+        ListTile(title: Text(data['nickname'] as String), subtitle: Text('@${widget.handle}${data['campusBadge'] == true ? ' · 校内标识' : ''}')),
+        ListTile(title: Text('公开信任等级：${data['publicTrustLevel']}')),
+        ListTile(title: const Text('简介'), subtitle: Text((data['bio'] as String).isEmpty ? '暂无简介。' : data['bio'] as String)),
+        if (areas.isNotEmpty) ListTile(title: Text('研究方向：${areas.join('、')}')),
+        const ListTile(title: Text('公开发表')),
+        if (contributions.isEmpty) const ListTile(title: Text('还没有公开主题。')),
+        for (final item in contributions)
+          ListTile(
+            key: Key('public-contribution-${item['topicId']}'),
+            title: Text(item['title'] as String),
+            onTap: () => _pushRestorableRoute(context, {'type': 'discussion', 'topicId': item['topicId'] as int, 'postNumber': 1}),
+          ),
+      ]),
     );
   }
 }
@@ -3945,6 +4077,12 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
               onTap: revisionReady ? discardRevisionDraft : null,
             ),
         ],
+        if (api?.token != null && owner != null && !api!.accountClosedLocally(owner) && _validPublicHandle(api.user?['handle']))
+          ListTile(
+            key: const Key('my-public-profile'),
+            title: const Text('查看我的公开资料'),
+            onTap: () => _openPublicProfile(context, api.user!['handle'] as String),
+          ),
         TextField(
           key: const Key('profile-nickname'),
           controller: nickname,
