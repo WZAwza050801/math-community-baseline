@@ -8,6 +8,23 @@ from fastapi.testclient import TestClient
 from site_app.main import create_app
 
 
+def test_archive_editor_form_requires_current_server_capability(client, monkeypatch):
+    import site_app.writes as writes
+
+    assert client.post('/login', data={'email': 'r@campus.example', 'password': 'fixture-password'}, follow_redirects=False).status_code == 303
+    assert 'name="basisEventIds"' in client.get('/staff/problems/Q-A').text
+    original = writes._html
+
+    def older_server(request, name, context, status=200):
+        context.pop('evidenceChainSupported', None)
+        return original(request, name, context, status=status)
+
+    monkeypatch.setattr(writes, '_html', older_server)
+    response = client.get('/staff/problems/Q-A')
+    assert '当前网站进程尚未加载最新的证据核验功能' in response.text
+    assert 'name="basisEventIds"' not in response.text
+
+
 def test_staff_can_set_posting_restriction_in_form_and_subject_sees_it(client):
     def login_as(email):
         client.post('/logout', follow_redirects=False)
@@ -449,6 +466,12 @@ def test_archive_editor_keeps_parent_pending_until_overall_evidence(client):
     assert "页面上的特例核验" in special.text
     parent = client.get("/problems/Q-A")
     assert "当前状态待核验" in parent.text
+    basis = client.post('/staff/problems/Q-A/events', data={
+        'eventType': 'formal_verification', 'occurredOn': '2026-11-24', 'datePrecision': 'day',
+        'scope': 'overall', 'statementRef': 'Q-A 原题', 'sourceTitle': '页面总体依据',
+        'sourceHref': '/sources/source-01', 'verificationStatus': 'accepted', 'intentId': 'html-event-basis'})
+    assert basis.status_code == 200
+    basis_id = re.search(r'(E\d+) Q-A 原题 页面总体依据', basis.text).group(1)
     overall = client.post(
         "/staff/problems/Q-A/events",
         data={
@@ -460,11 +483,15 @@ def test_archive_editor_keeps_parent_pending_until_overall_evidence(client):
             "sourceTitle": "页面总体核验",
             "sourceHref": "/sources/source-01",
             "affectsOverall": "1",
+            "verificationStatus": "accepted",
+            "basisEventIds": basis_id,
             "intentId": "html-event-overall-01",
         },
     )
     assert overall.status_code == 200, overall.text
-    assert "已有总体核验" in client.get("/problems/Q-A").text
+    verified_page = client.get("/problems/Q-A")
+    assert "已有总体核验" in verified_page.text
+    assert f'href="#event-{basis_id}"' in verified_page.text
     event_id = re.search(r"(E\d+) Q-A 原题 页面总体核验", overall.text)
     assert event_id, overall.text
     retracted = client.post(
@@ -491,10 +518,11 @@ def test_archive_event_validation_preserves_editors_input(client):
     response = client.post('/staff/problems/Q-A/events', data={
         'eventType': 'author_claim', 'occurredOn': '2026-02-30', 'datePrecision': 'day',
         'scope': 'overall', 'statementRef': '命题 <原稿>', 'sourceTitle': '来源 <草稿>',
-        'sourceHref': '/sources/source-01', 'intentId': 'event-invalid-preserved'})
+        'sourceHref': '/sources/source-01', 'verificationStatus': 'accepted', 'basisEventIds': '', 'intentId': 'event-invalid-preserved'})
     assert response.status_code == 422
     assert '2026-02-30' in response.text and '命题 &lt;原稿&gt;' in response.text
     assert '来源 &lt;草稿&gt;' in response.text and 'event-invalid-preserved' in response.text
+    assert 'value="accepted" selected' in response.text
     assert response.headers['cache-control'] == 'private, no-store'
 
 

@@ -29,6 +29,9 @@
     <li id="event-{{ event.id }}">
       <p>{{ event.id }} · {{ event.occurredOn }}（精度：{{ event.datePrecisionLabel }}）· {{ event.typeLabel }}</p>
       <p>范围：{{ event.scopeLabel }}；适用陈述：{{ event.statementRef }}；核验状态：{{ event.verificationStatusLabel }}</p>
+      {% if event.basisState == 'valid' %}<p>总体核验依据：{% for basis in event.basisEventIds %}<a href="#event-{{ basis }}">{{ basis }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</p>
+      {% elif event.basisState == 'unavailable' %}<p>总体核验依据目前不可用或已失效。</p>
+      {% elif event.basisState == 'not_recorded' %}<p>此总体核验记录未关联可追溯的依据。</p>{% endif %}
       {% set eventLink = event.pageSourceHref | default(event.safeSourceHref) %}
       <p>来源：{% if eventLink %}<a href="{{ eventLink }}">{{ event.sourceTitle }}</a>{% else %}{{ event.sourceTitle or "未提供来源" }}{% endif %}</p>
       {% if event.sourceHref and not event.safeSourceHref %}<p>来源地址（不可直接打开）：{{ event.sourceHref }}</p>{% endif %}

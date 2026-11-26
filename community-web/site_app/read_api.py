@@ -5,9 +5,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import sqlite3
 from datetime import datetime
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from site_app.errors import ApiError
 from site_app.ranking import top_ten
@@ -251,13 +252,17 @@ def problem_detail(conn: sqlite3.Connection, origin: str, uid: str) -> dict:
     ]
     event_ids = [canonical, *child_ids]
     marks = ",".join("?" for _ in event_ids)
-    events = [
-        _event_payload(item)
-        for item in conn.execute(
-            f"SELECT * FROM events WHERE problem_uid IN ({marks}) AND is_public = 1",
-            event_ids,
-        )
-    ]
+    event_rows = list(conn.execute(f"SELECT * FROM events WHERE problem_uid IN ({marks}) AND is_public = 1", event_ids))
+    rows_by_id = {item["id"]: item for item in event_rows}
+    superseded_ids = {item["supersedes_id"] for item in event_rows if item["supersedes_id"]}
+    events = []
+    for record in event_rows:
+        event = _event_payload(record)
+        if record["event_type"] == "overall_verification":
+            basis = _basis_ids(record["basis_event_ids"])
+            event["basisState"] = _basis_state(conn, record, rows_by_id, superseded_ids)
+            event["basisEventIds"] = [item for item in basis if item in rows_by_id and rows_by_id[item]["problem_uid"] == record["problem_uid"]]
+        events.append(event)
     events.sort(key=lambda item: (item["sortKey"], item["id"]))
     superseded_by: dict[str, list[str]] = {}
     for event in events:
@@ -372,13 +377,14 @@ def search(
 def derived_overall(conn: sqlite3.Connection, uid: str) -> str:
     rows = conn.execute(
         """
-        SELECT id, supersedes_id, event_type, scope, verification_status, affects_overall
+        SELECT id, problem_uid, supersedes_id, event_type, scope, verification_status, affects_overall, basis_event_ids, source_title, source_href
         FROM events
         WHERE problem_uid = ? AND is_public = 1
         """,
         (uid,),
     ).fetchall()
     superseded = {row["supersedes_id"] for row in rows if row["supersedes_id"]}
+    by_id = {row["id"]: row for row in rows}
     active = [
         row
         for row in rows
@@ -387,10 +393,93 @@ def derived_overall(conn: sqlite3.Connection, uid: str) -> str:
         and row["event_type"] == "overall_verification"
         and row["scope"] == "overall"
         and row["verification_status"] == "accepted"
+        and _basis_state(conn, row, by_id, superseded) == "valid"
     ]
     if not active:
         return "pending_verification"
     return "verified"
+
+
+def _basis_ids(value: str) -> list[str]:
+    try:
+        ids = json.loads(value)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(ids, list) or not all(isinstance(item, str) and item for item in ids):
+        return []
+    return ids
+
+
+def _basis_state(conn: sqlite3.Connection, decision, by_id: dict, superseded: set) -> str:
+    try:
+        ids = json.loads(decision["basis_event_ids"])
+    except (TypeError, ValueError):
+        return "unavailable"
+    if not isinstance(ids, list) or not all(isinstance(item, str) and item for item in ids) or len(ids) != len(set(ids)):
+        return "unavailable"
+    if not ids:
+        return "not_recorded"
+    for item in ids:
+        evidence = by_id.get(item)
+        if (evidence is None or evidence["problem_uid"] != decision["problem_uid"] or item in superseded
+                or evidence["scope"] != "overall" or evidence["verification_status"] != "accepted"
+                or evidence["event_type"] not in {"formal_verification", "independent_review", "paper_acceptance"}
+                or not _basis_source_available(conn, evidence)):
+            return "unavailable"
+    return "valid"
+
+
+def _basis_source_available(conn: sqlite3.Connection, evidence) -> bool:
+    if not str(evidence["source_title"] or "").strip():
+        return False
+    href = evidence["source_href"]
+    if not href:
+        return True
+    safe = _safe_source_href(href)
+    if not safe:
+        return False
+    parts = urlsplit(safe)
+    if parts.scheme or parts.netloc:
+        return True  # 外部来源的实时可达性需要单独核验。
+    if parts.path.startswith("/sources/"):
+        source_id = unquote(parts.path[len("/sources/"):])
+        return bool(source_id and "/" not in source_id and conn.execute(
+            "SELECT 1 FROM sources s LEFT JOIN problems p ON p.problem_uid = s.problem_uid "
+            "WHERE s.id = ? AND (s.problem_uid IS NULL OR p.problem_uid IS NOT NULL)", (source_id,)
+        ).fetchone())
+    if parts.path.startswith("/news/"):
+        slug = unquote(parts.path[len("/news/"):])
+        return bool(slug and "/" not in slug and conn.execute(
+            "SELECT 1 FROM news WHERE slug = ? AND state = 'published' AND source_name IS NOT NULL "
+            "AND source_name != '' AND source_url IS NOT NULL AND source_url != ''", (slug,)
+        ).fetchone())
+    if parts.path.startswith("/problems/"):
+        uid = unquote(parts.path[len("/problems/"):])
+        return bool(uid and "/" not in uid and conn.execute(
+            "SELECT 1 FROM problems WHERE problem_uid = ? UNION ALL "
+            "SELECT 1 FROM problem_aliases a JOIN problems p ON p.problem_uid = a.problem_uid WHERE a.alias = ?", (uid, uid)
+        ).fetchone())
+    if parts.path.startswith("/discussions/"):
+        match = re.fullmatch(r"/discussions/(\d+)", parts.path)
+        if not match or len(match.group(1)) > 15 or int(match.group(1)) < 1 or not _public_topic(conn, int(match.group(1))):
+            return False
+        fragment = re.fullmatch(r"post-(\d+)", parts.fragment) if parts.fragment else None
+        query = parse_qs(parts.query).get("postNumber", [])
+        if parts.fragment and fragment is None:
+            return False
+        if fragment and len(fragment.group(1)) > 15:
+            return False
+        if query and (len(query) != 1 or not query[0].isdigit() or len(query[0]) > 15):
+            return False
+        number = int(fragment.group(1)) if fragment else int(query[0]) if query else None
+        if number is not None and number < 1:
+            return False
+        if fragment and query and number != int(query[0]):
+            return False
+        if number is not None:
+            return bool(conn.execute("SELECT 1 FROM posts WHERE topic_id = ? AND post_number = ? AND state = 'published'", (int(match.group(1)), number)).fetchone())
+        return True
+    return False
 
 
 def _exact_id(conn: sqlite3.Connection, row: sqlite3.Row, normalized: str) -> bool:
@@ -669,7 +758,7 @@ def _problem_summary(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) ->
 def _event_payload(row: sqlite3.Row) -> dict:
     event_types = {
         "author_claim": "作者主张", "formal_verification": "形式化核验",
-        "overall_verification": "总体核验", "retraction": "撤回",
+        "overall_verification": "总体核验", "independent_review": "独立评审", "paper_acceptance": "论文接收", "retraction": "撤回",
     }
     scopes = {"overall": "原题总体", "special_case": "特例"}
     verification = {"submitted": "已提交，待核验", "accepted": "已接纳"}

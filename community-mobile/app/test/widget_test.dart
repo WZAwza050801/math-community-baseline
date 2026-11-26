@@ -191,6 +191,30 @@ void main() {
     }
   });
 
+  testWidgets('overall verification shows basis status from the server', (tester) async {
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+      if (path == '/api/v1/problems/Q-A') {
+        return {...bundle.problem, 'events': [
+          {'id': 'D1', 'type': 'overall_verification', 'scope': 'overall', 'verificationStatus': 'accepted',
+           'basisState': 'valid', 'basisEventIds': ['E5', 'E6']},
+          {'id': 'D2', 'type': 'overall_verification', 'scope': 'overall', 'verificationStatus': 'accepted',
+           'basisState': 'unavailable', 'basisEventIds': <String>[]},
+        ]};
+      }
+      return {};
+    });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openProblem(tester.element(find.text('数学社区')), bundle, api: api);
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(of: find.byType(ProblemPage), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('event-D1')), 200, scrollable: scroll);
+    expect(find.text('总体核验依据：E5、E6'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const Key('event-D2')), 200, scrollable: scroll);
+    expect(find.text('总体核验依据目前不可用或已失效。'), findsOneWidget);
+  });
+
   testWidgets('offline evidence opens the special-case fixture source', (tester) async {
     await tester.pumpWidget(CommunityApp(bundle: bundle));
     await tester.pumpAndSettle();

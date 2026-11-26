@@ -80,9 +80,15 @@ def test_archive_switch_retains_editor_events_and_retraction_overlay(client):
         apply_document(conn, first)
     login = client.post('/api/v1/auth/login', json={'email': 'r@campus.example', 'password': 'fixture-password'})
     headers = {'Authorization': 'Bearer ' + login.json()['token']}
+    basis = client.post('/api/v1/staff/problems/Q-A/events', headers=headers, json={
+        'eventType': 'formal_verification', 'verificationStatus': 'accepted', 'occurredOn': '2026-11-24',
+        'datePrecision': 'day', 'scope': 'overall', 'statementRef': 'Q-A 原题', 'sourceTitle': '站内依据',
+        'sourceHref': '/sources/source-01', 'intentId': 'overlay-basis-01'})
+    assert basis.status_code == 200
     payload = {'eventType': 'overall_verification', 'occurredOn': '2026-11-24', 'datePrecision': 'day',
                'scope': 'overall', 'statementRef': 'Q-A 原题', 'sourceTitle': '站内总体核验',
-               'sourceHref': '/sources/source-01', 'affectsOverall': True, 'intentId': 'overlay-event-01'}
+               'sourceHref': '/sources/source-01', 'affectsOverall': True, 'verificationStatus': 'accepted',
+               'basisEventIds': [basis.json()['eventId']], 'intentId': 'overlay-event-01'}
     created = client.post('/api/v1/staff/problems/Q-A/events', headers=headers, json=payload)
     assert created.status_code == 200, created.text
     event_id = created.json()['eventId']
@@ -255,6 +261,104 @@ def test_nonpublic_imported_event_stays_hidden_on_switch_and_rollback(client):
     with connect(db) as conn:
         rollback(conn, 'hidden-event-a')
     assert not any(event['id'] in {'E1', 'E7'} for event in client.get('/api/v1/problems/Q-A').json()['events'])
+
+
+def test_imported_basis_and_site_decision_survive_batch_projection(client):
+    db = Path(os.environ['COMMUNITY_DB'])
+    def batch(batch_id):
+        doc = _batch(batch_id, '带依据的批次')
+        basis = {**doc['problems'][0]['events'][0], 'id': 'E10', 'eventType': 'formal_verification',
+                 'scope': 'overall', 'verificationStatus': 'accepted', 'sourceTitle': '可追溯依据'}
+        doc['problems'][0]['events'].append(basis)
+        return doc
+    first = batch('basis-archive-a')
+    with connect(db) as conn:
+        apply_document(conn, first)
+    login = client.post('/api/v1/auth/login', json={'email': 'r@campus.example', 'password': 'fixture-password'})
+    result = client.post('/api/v1/staff/problems/Q-A/events', headers={'Authorization': 'Bearer ' + login.json()['token']}, json={
+        'eventType': 'overall_verification', 'verificationStatus': 'accepted', 'occurredOn': '2026',
+        'datePrecision': 'year', 'scope': 'overall', 'statementRef': 'Q-A', 'sourceTitle': '站内总体决定',
+        'basisEventIds': ['E10'], 'affectsOverall': True, 'intentId': 'archive-basis-decision'})
+    assert result.status_code == 200, result.text
+    with connect(db) as conn:
+        apply_document(conn, batch('basis-archive-b'))
+    assert client.get('/api/v1/problems/Q-A').json()['overallStatus'] == 'verified'
+    missing = batch('basis-archive-missing')
+    missing['problems'][0]['events'] = [event for event in missing['problems'][0]['events'] if event['id'] != 'E10']
+    with connect(db) as conn:
+        with pytest.raises(ImportError, match='引用的事件'):
+            apply_document(conn, missing)
+    assert client.get('/api/v1/problems/Q-A').json()['overallStatus'] == 'verified'
+    with connect(db) as conn:
+        conn.execute("UPDATE events SET is_public = 0 WHERE id = 'E10'")
+        conn.commit()
+        apply_document(conn, batch('basis-archive-hidden'))
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    decision = next(event for event in detail['events'] if event['id'] == result.json()['eventId'])
+    assert decision['basisState'] == 'unavailable' and decision['basisEventIds'] == []
+
+
+def test_imported_overall_basis_is_retained_and_site_retraction_survives_rollback(client):
+    db = Path(os.environ['COMMUNITY_DB'])
+    def batch(batch_id):
+        doc = _batch(batch_id, '批次总体核验')
+        basis = {**doc['problems'][0]['events'][0], 'id': 'E10', 'eventType': 'independent_review',
+                 'scope': 'overall', 'verificationStatus': 'accepted', 'sourceTitle': '独立评审'}
+        decision = {**basis, 'id': 'E11', 'eventType': 'overall_verification', 'affectsOverall': True,
+                    'basisEventIds': ['E10'], 'sourceTitle': '总体决定'}
+        doc['problems'][0]['events'] += [basis, decision]
+        return doc
+    with connect(db) as conn:
+        apply_document(conn, batch('basis-import-a'))
+        apply_document(conn, batch('basis-import-b'))
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'verified'
+    assert next(event for event in detail['events'] if event['id'] == 'E11')['basisEventIds'] == ['E10']
+    login = client.post('/api/v1/auth/login', json={'email': 'r@campus.example', 'password': 'fixture-password'})
+    result = client.post('/api/v1/staff/problems/Q-A/events', headers={'Authorization': 'Bearer ' + login.json()['token']}, json={
+        'eventType': 'retraction', 'verificationStatus': 'accepted', 'occurredOn': '2026', 'datePrecision': 'year',
+        'scope': 'overall', 'statementRef': 'Q-A', 'sourceTitle': '撤回评审', 'supersedesId': 'E10',
+        'intentId': 'archive-retract-basis'})
+    assert result.status_code == 200
+    with connect(db) as conn:
+        rollback(conn, 'basis-import-a')
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    assert next(event for event in detail['events'] if event['id'] == 'E11')['basisState'] == 'unavailable'
+    assert any(event['id'] == result.json()['eventId'] for event in detail['events'])
+
+
+def test_imported_retraction_cannot_be_erased_by_rolling_back_batch(client):
+    db = Path(os.environ['COMMUNITY_DB'])
+    first = _batch('imported-withdrawal-a', '总体依据')
+    base = first['problems'][0]['events'][0]
+    basis = {**base, 'id': 'E10', 'eventType': 'formal_verification', 'verificationStatus': 'accepted'}
+    decision = {**basis, 'id': 'E11', 'eventType': 'overall_verification', 'affectsOverall': True,
+                'basisEventIds': ['E10']}
+    first['problems'][0]['events'] += [basis, decision]
+    second = json.loads(json.dumps(first))
+    second['batchId'] = 'imported-withdrawal-b'
+    second['problems'][0]['events'].append({**base, 'id': 'E12', 'eventType': 'retraction',
+                                            'verificationStatus': 'accepted', 'supersedesId': 'E10'})
+    with connect(db) as conn:
+        apply_document(conn, first)
+        apply_document(conn, second)
+        notices = conn.execute("SELECT body FROM notifications WHERE body LIKE '%总体核验依据%' AND user_id = (SELECT forum_user_id FROM users WHERE handle = 'ruan-dang')").fetchall()
+        assert len(notices) == 1
+    assert client.get('/api/v1/problems/Q-A').json()['overallStatus'] == 'pending_verification'
+    changed = json.loads(json.dumps(second))
+    changed['batchId'] = 'imported-withdrawal-conflict'
+    changed['problems'][0]['events'][-1]['sourceTitle'] = '不应覆盖原撤回来源'
+    with connect(db) as conn:
+        with pytest.raises(ImportError, match='撤回事件不能改写'):
+            apply_document(conn, changed)
+    with connect(db) as conn:
+        rollback(conn, 'imported-withdrawal-a')
+        assert conn.execute("SELECT COUNT(*) FROM notifications WHERE body LIKE '%总体核验依据%' AND user_id = (SELECT forum_user_id FROM users WHERE handle = 'ruan-dang')").fetchone()[0] == 1
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    assert any(event['id'] == 'E12' for event in detail['events'])
 
 
 def test_w08_replay_failure_and_rollback(client, tmp_path):

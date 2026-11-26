@@ -1075,7 +1075,7 @@ Widget _evidenceTile(BuildContext context, Map<String, dynamic> event, Map<Strin
   final id = event['id']?.toString() ?? '';
   final type = _evidenceLabel(event['typeLabel'], event['type'], const {
     'author_claim': '作者主张', 'formal_verification': '形式化核验',
-    'overall_verification': '总体核验', 'retraction': '撤回',
+    'overall_verification': '总体核验', 'independent_review': '独立评审', 'paper_acceptance': '论文接收', 'retraction': '撤回',
   }, '其他事件');
   final scope = _evidenceLabel(event['scopeLabel'], event['scope'], const {
     'overall': '原题总体', 'special_case': '特例',
@@ -1090,12 +1090,17 @@ Widget _evidenceTile(BuildContext context, Map<String, dynamic> event, Map<Strin
   final href = event['sourceHref'];
   final route = _evidenceSourceRoute(href);
   final updates = (supersededBy[id] ?? []).toList()..sort();
+  final basis = (event['basisEventIds'] is List) ? (event['basisEventIds'] as List).whereType<String>().where((id) => id.isNotEmpty).toList() : <String>[];
+  final basisState = event['basisState'];
   return ListTile(
     key: Key('event-$id'),
     title: Text('$id · ${event['occurredOn'] ?? '日期未注明'}${event['datePrecision'] == 'year' ? '（只记年份）' : '（精度：$precision）'} · $type'),
     subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('范围：$scope；适用陈述：${event['statementRef'] ?? '未注明'}'),
       Text('核验状态：$verification'),
+      if (basisState == 'valid' && basis.isNotEmpty) Text('总体核验依据：${basis.join('、')}')
+      else if (basisState == 'unavailable' || (basisState == 'valid' && basis.isEmpty)) const Text('总体核验依据目前不可用或已失效。')
+      else if (basisState == 'not_recorded') const Text('此总体核验记录未关联可追溯的依据。'),
       if (route == null) Text('来源：${source == null || source.isEmpty ? '未提供来源' : source}')
       else TextButton(
         key: Key('event-source-$id'),

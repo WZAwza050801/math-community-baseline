@@ -1,3 +1,4 @@
+import json
 import threading
 import sqlite3
 
@@ -16,6 +17,156 @@ def login(client, email, password=PASSWORD):
     response = client.post("/api/v1/auth/login", json={"email": email, "password": password})
     assert response.status_code == 200, response.text
     return {"Authorization": "Bearer " + response.json()["token"]}
+
+
+def test_overall_decisions_require_current_same_problem_evidence(client):
+    verifier = login(client, 'r@campus.example')
+    base = {'occurredOn': '2026-11-24', 'datePrecision': 'day', 'scope': 'overall',
+            'statementRef': 'Q-A 原题', 'sourceTitle': '合成资料', 'sourceHref': '/sources/source-01'}
+    def add(**fields):
+        return client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={**base, **fields})
+    submitted = add(eventType='formal_verification', verificationStatus='submitted', intentId='basis-formal-pending')
+    assert submitted.status_code == 200
+    pending_id = submitted.json()['eventId']
+    claim = add(eventType='author_claim', verificationStatus='accepted', intentId='basis-accepted-claim')
+    assert claim.status_code == 200
+    decision = {'eventType': 'overall_verification', 'verificationStatus': 'accepted', 'affectsOverall': True}
+    for index, bases in enumerate(([], [pending_id], ['E1'], ['E2'], [claim.json()['eventId']], ['DOES-NOT-EXIST'], [pending_id, pending_id])):
+        denied = add(**decision, basisEventIds=bases, intentId=f'basis-invalid-{index:02d}')
+        assert denied.status_code == 422, denied.text
+    first = add(eventType='formal_verification', verificationStatus='accepted', intentId='basis-formal-accepted')
+    assert first.status_code == 200
+    first_id = first.json()['eventId']
+    first_decision = add(**decision, basisEventIds=[first_id], intentId='basis-first-decision')
+    assert first_decision.status_code == 200, first_decision.text
+    assert client.get('/api/v1/problems/Q-A').json()['overallStatus'] == 'verified'
+    second = add(eventType='independent_review', verificationStatus='accepted', intentId='basis-independent-review')
+    assert second.status_code == 200, second.text
+    second_id = second.json()['eventId']
+    second_decision = add(**decision, basisEventIds=[second_id], intentId='basis-second-decision')
+    assert second_decision.status_code == 200
+    detail = client.get('/api/v1/problems/Q-A').json()
+    decision_event = next(event for event in detail['events'] if event['id'] == first_decision.json()['eventId'])
+    assert decision_event['basisEventIds'] == [first_id] and decision_event['basisState'] == 'valid'
+    assert any(event['id'] == first_id and event['sourceHref'] == '/sources/source-01' for event in detail['events'])
+    for index, basis in enumerate((first_id, second_id)):
+        withdrawal = {'eventType': 'retraction', 'verificationStatus': 'accepted', 'supersedesId': basis,
+                      'intentId': f'basis-retraction-{index:02d}'}
+        retraction = add(**withdrawal)
+        assert retraction.status_code == 200, retraction.text
+        detail = client.get('/api/v1/problems/Q-A').json()
+        assert detail['overallStatus'] == ('verified' if index == 0 else 'pending_verification')
+        card = next(item for item in client.get('/api/v1/problems').json()['items'] if item['problemUid'] == 'Q-A')
+        assert card['overallStatus'] == detail['overallStatus']
+        notices = client.get('/api/v1/me/notifications', headers=verifier).json()['items']
+        matching = [item for item in notices if 'Q-A 的总体核验依据' in item['body']]
+        assert len(matching) == (1 if index == 1 else 0)
+        assert add(**withdrawal).json()['eventId'] == retraction.json()['eventId']
+        assert len([item for item in client.get('/api/v1/me/notifications', headers=verifier).json()['items']
+                    if 'Q-A 的总体核验依据' in item['body']]) == (1 if index == 1 else 0)
+    assert any(event['id'] == first_id for event in detail['events'])
+    assert any(event['supersedesId'] == first_id for event in detail['events'])
+
+
+def test_legacy_or_hidden_basis_cannot_make_problem_verified(client):
+    verifier = login(client, 'r@campus.example')
+    base = {'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall', 'statementRef': 'Q-A',
+            'sourceTitle': '合成来源', 'sourceHref': '/sources/source-01'}
+    evidence = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={
+        **base, 'eventType': 'formal_verification', 'verificationStatus': 'accepted', 'intentId': 'basis-hidden-evidence'})
+    assert evidence.status_code == 200
+    evidence_id = evidence.json()['eventId']
+    decision = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={
+        **base, 'eventType': 'overall_verification', 'verificationStatus': 'accepted', 'affectsOverall': True,
+        'basisEventIds': [evidence_id], 'intentId': 'basis-hidden-decision'})
+    assert decision.status_code == 200
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute('UPDATE events SET is_public = 0 WHERE id = ?', (evidence_id,))
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    entry = next(event for event in detail['events'] if event['id'] == decision.json()['eventId'])
+    assert entry['basisState'] == 'unavailable' and entry['basisEventIds'] == []
+    assert evidence_id not in json.dumps(entry, ensure_ascii=False)
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute('UPDATE events SET basis_event_ids = ? WHERE id = ?', ('damaged', decision.json()['eventId']))
+    damaged = client.get('/api/v1/problems/Q-A').json()
+    assert damaged['overallStatus'] == 'pending_verification'
+    assert next(event for event in damaged['events'] if event['id'] == decision.json()['eventId'])['basisState'] == 'unavailable'
+
+
+def test_all_evidence_of_one_overall_decision_must_remain_valid(client):
+    verifier = login(client, 'r@campus.example')
+    base = {'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall', 'statementRef': 'Q-A',
+            'sourceTitle': '合成来源', 'verificationStatus': 'accepted'}
+    def add(**fields):
+        return client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={**base, **fields})
+    first = add(eventType='formal_verification', intentId='multi-basis-first').json()['eventId']
+    second = add(eventType='paper_acceptance', intentId='multi-basis-second').json()['eventId']
+    decision = add(eventType='overall_verification', affectsOverall=True, basisEventIds=[first, second],
+                   intentId='multi-basis-decision')
+    assert decision.status_code == 200 and decision.json()['overallStatus'] == 'verified'
+    withdrawn = add(eventType='retraction', supersedesId=first, intentId='multi-basis-retraction')
+    assert withdrawn.status_code == 200
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    entry = next(event for event in detail['events'] if event['id'] == decision.json()['eventId'])
+    assert entry['basisState'] == 'unavailable' and entry['basisEventIds'] == [first, second]
+
+
+@pytest.mark.parametrize('source_href,remove', [('/sources/source-01', 'source'), ('/discussions/102#post-3', 'post')])
+def test_withdrawn_internal_evidence_source_invalidates_overall(client, source_href, remove):
+    verifier = login(client, 'r@campus.example')
+    base = {'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall', 'statementRef': 'Q-A',
+            'sourceTitle': '可撤下合成来源', 'sourceHref': source_href, 'verificationStatus': 'accepted'}
+    evidence = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={
+        **base, 'eventType': 'independent_review', 'intentId': f'source-basis-{remove}'})
+    assert evidence.status_code == 200
+    decision = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={
+        **base, 'eventType': 'overall_verification', 'affectsOverall': True, 'basisEventIds': [evidence.json()['eventId']],
+        'intentId': f'source-decision-{remove}'})
+    assert decision.status_code == 200 and decision.json()['overallStatus'] == 'verified'
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        if remove == 'source':
+            conn.execute("DELETE FROM sources WHERE id = 'source-01'")
+        else:
+            conn.execute("UPDATE posts SET state = 'withdrawn' WHERE topic_id = 102 AND post_number = 3")
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    entry = next(item for item in detail['events'] if item['id'] == decision.json()['eventId'])
+    assert entry['basisState'] == 'unavailable'
+
+
+def test_unsafe_or_missing_evidence_source_cannot_support_overall(client):
+    verifier = login(client, 'r@campus.example')
+    base = {'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall', 'statementRef': 'Q-A',
+            'sourceTitle': '不可信来源', 'verificationStatus': 'accepted'}
+    for index, href in enumerate(('javascript:alert(1)', '/sources/not-found', '/does-not-exist', '/discussions/' + '9' * 100)):
+        evidence = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={
+            **base, 'eventType': 'independent_review', 'sourceHref': href, 'intentId': f'unsafe-basis-{index:02d}'})
+        assert evidence.status_code == 200
+        decision = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={
+            **base, 'eventType': 'overall_verification', 'affectsOverall': True,
+            'basisEventIds': [evidence.json()['eventId']], 'intentId': f'unsafe-decision-{index:02d}'})
+        assert decision.status_code == 422
+    assert client.get('/api/v1/problems/Q-A').json()['overallStatus'] == 'pending_verification'
+
+
+def test_old_overall_decision_without_recorded_basis_stays_visible_but_pending(client):
+    from site_app.db import init_db
+    path = client.app.state.settings.db_path
+    with sqlite3.connect(path) as conn:
+        conn.execute("""INSERT INTO events (id, problem_uid, event_type, occurred_on, date_precision, scope, statement_ref,
+            source_title, verification_status, affects_overall, is_public) VALUES
+            ('legacy-overall', 'Q-A', 'overall_verification', '2024', 'year', 'overall', 'Q-A',
+             '历史核验来源', 'accepted', 1, 1)""")
+        conn.execute('ALTER TABLE events DROP COLUMN basis_event_ids')
+        conn.execute('ALTER TABLE archive_editor_events DROP COLUMN basis_event_ids')
+    init_db(path)
+    init_db(path)
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    entry = next(event for event in detail['events'] if event['id'] == 'legacy-overall')
+    assert entry['sourceTitle'] == '历史核验来源' and entry['basisState'] == 'not_recorded'
 
 
 def test_overall_evidence_scope_permissions_and_list_status(client):
@@ -53,7 +204,10 @@ def test_overall_evidence_scope_permissions_and_list_status(client):
     missing_target = record(editor, eventType='retraction', intentId='scope-retract-missing')
     assert missing_target.status_code == 422
 
-    overall = record(verifier, eventType='overall_verification', affectsOverall=True, intentId='scope-verify-overall')
+    evidence = record(verifier, eventType='formal_verification', verificationStatus='accepted', intentId='scope-proof-evidence')
+    assert evidence.status_code == 200
+    overall = record(verifier, eventType='overall_verification', verificationStatus='accepted', affectsOverall=True,
+                     basisEventIds=[evidence.json()['eventId']], intentId='scope-verify-overall')
     assert overall.status_code == 200, overall.text
     detail, card = statuses()
     assert detail['overallStatus'] == card['overallStatus'] == 'verified'
@@ -761,6 +915,11 @@ def test_w29_special_case_does_not_solve_parent(client):
     )
     assert special.status_code == 200, special.text
     assert client.get("/api/v1/problems/Q-A").json()["overallStatus"] == "pending_verification"
+    basis = client.post('/api/v1/staff/problems/Q-A/events', headers=editor, json={
+        'eventType': 'formal_verification', 'occurredOn': '2026-11-24', 'datePrecision': 'day',
+        'scope': 'overall', 'statementRef': 'Q-A 原题', 'sourceTitle': '总体证据',
+        'sourceHref': '/sources/source-01', 'verificationStatus': 'accepted', 'intentId': 'event-overall-basis'})
+    assert basis.status_code == 200
     overall = client.post(
         "/api/v1/staff/problems/Q-A/events",
         headers=editor,
@@ -773,6 +932,8 @@ def test_w29_special_case_does_not_solve_parent(client):
             "sourceTitle": "总体核验记录",
             "sourceHref": "/sources/source-01",
             "affectsOverall": True,
+            "verificationStatus": "accepted",
+            "basisEventIds": [basis.json()['eventId']],
             "intentId": "event-overall-01",
         },
     )

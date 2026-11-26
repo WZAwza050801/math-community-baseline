@@ -102,7 +102,7 @@ function problemView(payload, message, origin) {
     }
   }
   const labels = {
-    type: { author_claim: "作者主张", formal_verification: "形式化核验", overall_verification: "总体核验", retraction: "撤回" },
+    type: { author_claim: "作者主张", formal_verification: "形式化核验", independent_review: "独立评审", paper_acceptance: "论文接收", overall_verification: "总体核验", retraction: "撤回" },
     scope: { overall: "原题总体", special_case: "特例" },
     verification: { submitted: "已提交，待核验", accepted: "已接纳" },
     precision: { year: "年份", month: "月份", day: "日期" }
@@ -120,6 +120,11 @@ function problemView(payload, message, origin) {
       sourceTarget = `/pages/discussion/detail?topicId=${Number(floor[1])}&postNumber=${Number(floor[2])}`;
     }
     const supersededBy = Array.isArray(event.supersededByIds) ? event.supersededByIds : (superseded[event.id] || []);
+    const basis = Array.isArray(event.basisEventIds) ? event.basisEventIds.filter((id) => typeof id === "string" && id) : [];
+    let basisText = "";
+    if (event.basisState === "valid" && basis.length) basisText = `总体核验依据：${basis.join("、")}`;
+    else if (event.basisState === "unavailable" || (event.basisState === "valid" && !basis.length)) basisText = "总体核验依据目前不可用或已失效。";
+    else if (event.basisState === "not_recorded") basisText = "此总体核验记录未关联可追溯的依据。";
     return {
       ...event,
       typeLabel: label(event.typeLabel, labels.type, event.type, `其他事件（${event.type || "未注明"}）`),
@@ -127,6 +132,7 @@ function problemView(payload, message, origin) {
       verificationStatusLabel: label(event.verificationStatusLabel, labels.verification, event.verificationStatus, `状态未识别（${event.verificationStatus || "未注明"}）`),
       datePrecisionLabel: label(event.datePrecisionLabel, labels.precision, event.datePrecision, "精度未注明"),
       sourceTarget,
+      basisText,
       supersededByText: supersededBy.join("、")
     };
   });

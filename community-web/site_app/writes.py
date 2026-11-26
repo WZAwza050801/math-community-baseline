@@ -18,7 +18,7 @@ from fastapi.templating import Jinja2Templates
 
 from site_app.db import hash_password, reindex
 from site_app.errors import ApiError
-from site_app.read_api import derived_overall, problem_detail, problem_list
+from site_app.read_api import _basis_source_available, derived_overall, problem_detail, problem_list
 
 _pages = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 STATE_LABELS = {
@@ -463,7 +463,7 @@ def install(app: FastAPI) -> None:
             if user is None or "archive_editor" not in set(json.loads(user["roles"])):
                 return RedirectResponse(f"/login?next=/staff/problems/{uid}", status_code=303)
             item = problem_detail(conn, "", uid)
-        return _html(request, "staff_problem.html", {"item": item, "intent": _new_intent()})
+        return _html(request, "staff_problem.html", {"item": item, "intent": _new_intent(), "evidenceChainSupported": True})
 
     @app.post("/staff/problems/{uid}/events")
     async def staff_problem_event(uid: str, request: Request):
@@ -484,12 +484,12 @@ def install(app: FastAPI) -> None:
             response = _html(
                 request,
                 "staff_problem.html",
-                {"item": item, "intent": payload.get("intentId") or _new_intent(), "message": exc.message, "draft": payload},
+                {"item": item, "intent": payload.get("intentId") or _new_intent(), "message": exc.message, "draft": payload, "evidenceChainSupported": True},
                 status=exc.status,
             )
             response.headers["Cache-Control"] = "private, no-store"
             return response
-        return _html(request, "staff_problem.html", {"item": item, "intent": _new_intent(), "message": "已记入时间线。"})
+        return _html(request, "staff_problem.html", {"item": item, "intent": _new_intent(), "message": "已记入时间线。", "evidenceChainSupported": True})
 
     @app.get("/login")
     def login_page(request: Request, next: str = "/account"):
@@ -1786,12 +1786,35 @@ def _add_event(conn, user, uid: str, payload: dict) -> dict:
     scope = str(payload.get("scope", ""))
     statement_ref = str(payload.get("statementRef", "")).strip()
     source_title = str(payload.get("sourceTitle", "")).strip()
+    if payload.get("sourceHref") is not None and not isinstance(payload["sourceHref"], str):
+        raise ApiError(422, "invalid_field", "来源地址必须是文字。")
     affects_input = payload.get("affectsOverall")
     if affects_input not in (None, False, True, 0, 1, "", "0", "1"):
         raise ApiError(422, "invalid_field", "总体结论选项无效。")
     affects = 1 if affects_input in (True, 1, "1") else 0
-    if event_type not in {"author_claim", "formal_verification", "overall_verification", "retraction"}:
+    if event_type not in {"author_claim", "formal_verification", "independent_review", "paper_acceptance", "overall_verification", "retraction"}:
         raise ApiError(422, "invalid_field", "事件类型无效。", {"eventType": "不支持这个类型。"})
+    verification = payload.get("verificationStatus") or "submitted"
+    if verification not in ("submitted", "accepted"):
+        raise ApiError(422, "invalid_field", "核验状态无效。")
+    basis_input = payload.get("basisEventIds") or []
+    if isinstance(basis_input, str):
+        basis_input = [part.strip() for part in basis_input.replace("，", ",").split(",") if part.strip()]
+    if not isinstance(basis_input, list) or len(basis_input) > 32 or not all(isinstance(part, str) and part.strip() == part and part for part in basis_input):
+        raise ApiError(422, "invalid_field", "依据事件编号无效。")
+    if len(set(basis_input)) != len(basis_input) or (basis_input and event_type != "overall_verification"):
+        raise ApiError(422, "invalid_field", "只有总体核验可关联不重复的依据事件。")
+    if event_type == "overall_verification" and verification == "accepted" and not basis_input:
+        raise ApiError(422, "invalid_field", "已接纳的总体核验必须关联同题有效依据。")
+    for basis_id in basis_input:
+        evidence = conn.execute("""SELECT * FROM events WHERE id = ? AND problem_uid = ? AND is_public = 1
+                               AND id NOT IN (SELECT supersedes_id FROM events WHERE problem_uid = ?
+                                              AND is_public = 1 AND supersedes_id IS NOT NULL)""",
+                                (basis_id, uid, uid)).fetchone()
+        if (evidence is None or evidence["scope"] != "overall" or evidence["verification_status"] != "accepted"
+                or evidence["event_type"] not in {"formal_verification", "independent_review", "paper_acceptance"}
+                or not _basis_source_available(conn, evidence)):
+            raise ApiError(422, "invalid_field", "总体核验的依据必须是同题、公开、有效且已接纳的总体证据。")
     if precision not in {"year", "month", "day"} or not source_title or not occurred:
         raise ApiError(422, "invalid_field", "日期、精度和来源都要填写。", {"sourceTitle": "请填写来源。"})
     formats = {"year": (r"\d{4}", "%Y"), "month": (r"\d{4}-\d{2}", "%Y-%m"), "day": (r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d")}
@@ -1823,15 +1846,15 @@ def _add_event(conn, user, uid: str, payload: dict) -> dict:
             if event_type not in {"overall_verification", "retraction"}:
                 raise ApiError(422, "invalid_field", "总体核验只能由总体核验或撤回事件更正。")
             affects = 1
-    verification = "submitted" if event_type == "author_claim" else "accepted"
+    previous_status = derived_overall(conn, uid)
     event_id = _next_event_id(conn)
     conn.execute(
         """
         INSERT INTO events (
           id, problem_uid, event_type, occurred_on, date_precision, scope, statement_ref,
           source_title, source_href, verification_status, supersedes_id, contributor_handle,
-          affects_overall, is_public
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+          affects_overall, is_public, basis_event_ids
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
         """,
         (
             event_id,
@@ -1847,9 +1870,13 @@ def _add_event(conn, user, uid: str, payload: dict) -> dict:
             supersedes,
             user["handle"],
             affects,
+            json.dumps(basis_input, ensure_ascii=False),
         ),
     )
     conn.execute("INSERT INTO archive_editor_events SELECT * FROM events WHERE id = ?", (event_id,))
+    current_status = derived_overall(conn, uid)
+    if previous_status == "verified" and current_status != "verified":
+        _notify_archive_change(conn, uid)
     status = derived_overall(conn, problem["parent_uid"] or uid)
     if problem["parent_uid"]:
         parent_status = derived_overall(conn, problem["parent_uid"])
@@ -1858,7 +1885,7 @@ def _add_event(conn, user, uid: str, payload: dict) -> dict:
     body = {
         "eventId": event_id,
         "problemUid": uid,
-        "overallStatus": derived_overall(conn, uid),
+        "overallStatus": current_status,
         "parentOverallStatus": parent_status if problem["parent_uid"] else status,
     }
     _remember(conn, user["forum_user_id"], "add-event", payload, body)
@@ -2118,6 +2145,12 @@ def _notify(conn, user_id: str, body: str, topic_id, post_number) -> None:
         """,
         ("ntf-" + secrets.token_hex(4), user_id, body, topic_id, post_number, _now()),
     )
+
+
+def _notify_archive_change(conn, uid: str) -> None:
+    for recipient in conn.execute("SELECT forum_user_id, roles FROM users WHERE closed = 0"):
+        if "archive_editor" in set(json.loads(recipient["roles"])):
+            _notify(conn, recipient["forum_user_id"], f"问题 {uid} 的总体核验依据发生变化，请核对档案。", None, None)
 
 
 def _issue_token(conn, user_id: str, purpose: str) -> None:

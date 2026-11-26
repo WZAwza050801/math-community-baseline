@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const { callApi, createSession, loginSession, proofBody } = require("../miniprogram/utils/client.js");
+const { problemView } = require("../miniprogram/utils/read_model.js");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const mobileRoot = path.resolve(here, "..");
 const projectRoot = path.resolve(mobileRoot, "..");
@@ -257,6 +258,42 @@ async function main() {
   const afterBothWrites = await request(origin, null, { path: "/api/v1/problems/Q-A" });
   assert.equal(afterBothWrites.overallStatus, "pending_verification");
 
+  const staffLogin = await request(origin, null, {
+    method: "POST", path: "/api/v1/auth/login",
+    json: { email: "r@campus.example", password: "fixture-password" },
+  });
+  const staff = loginSession(createSession(), staffLogin);
+  const commonEvidence = { occurredOn: "2026-11-24", datePrecision: "day", scope: "overall",
+    statementRef: "Q-A 原题", sourceHref: "/sources/source-01", verificationStatus: "accepted" };
+  const basis = await request(origin, staff, { method: "POST", path: "/api/v1/staff/problems/Q-A/events",
+    json: { ...commonEvidence, eventType: "independent_review", sourceTitle: "跨端合成评审", intentId: "joint-evidence-basis" } });
+  const conclusion = await request(origin, staff, { method: "POST", path: "/api/v1/staff/problems/Q-A/events",
+    json: { ...commonEvidence, eventType: "overall_verification", sourceTitle: "跨端合成决定", affectsOverall: true,
+      basisEventIds: [basis.eventId], intentId: "joint-evidence-decision" } });
+  const verified = await request(origin, null, { path: "/api/v1/problems/Q-A" });
+  assert.equal(verified.overallStatus, "verified");
+  const miniVerified = problemView(verified).item.events.find((event) => event.id === conclusion.eventId);
+  assert.equal(miniVerified.basisText, `总体核验依据：${basis.eventId}`);
+  assert.ok((await getPage(origin, "/problems/Q-A", null)).includes(`href="#event-${basis.eventId}"`));
+
+  const flutterEvidence = spawnSync(
+    process.platform === "win32" ? "flutter.bat" : "flutter",
+    ["test", "test/evidence_joint_test.dart", "--concurrency=1"],
+    { cwd: appRoot, env: { ...process.env, COMMUNITY_ORIGIN: origin, COMMUNITY_BASIS_EVENT_ID: basis.eventId,
+      COMMUNITY_DECISION_EVENT_ID: conclusion.eventId }, encoding: "utf8", shell: process.platform === "win32",
+      timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
+  );
+  if (flutterEvidence.stdout) process.stdout.write(flutterEvidence.stdout);
+  if (flutterEvidence.stderr) process.stderr.write(flutterEvidence.stderr);
+  if (flutterEvidence.error || flutterEvidence.status !== 0) {
+    throw new Error(`Flutter evidence test failed: ${flutterEvidence.error || `exit ${flutterEvidence.status}`}`);
+  }
+  const afterWithdrawal = await request(origin, null, { path: "/api/v1/problems/Q-A" });
+  assert.equal(afterWithdrawal.overallStatus, "pending_verification");
+  const miniAfter = problemView(afterWithdrawal).item.events.find((event) => event.id === conclusion.eventId);
+  assert.equal(miniAfter.basisText, "总体核验依据目前不可用或已失效。");
+  assert.ok((await getPage(origin, "/problems/Q-A", null)).includes("总体核验依据目前不可用或已失效。"));
+
   console.log(JSON.stringify({
     origin,
     account: { handle: miniAgain.user.handle, communityUid: miniAgain.user.forumUserId },
@@ -265,6 +302,8 @@ async function main() {
     topTopicIds: home.topTopics.slice(0, 10).map((item) => item.id),
     floor: { topicId: 102, postNumber: floor.targetPostNumber, state: floor.targetState },
     problem: { uid: problem.problemUid, statusAfterBothWrites: afterBothWrites.overallStatus },
+    evidence: { basisId: basis.eventId, decisionId: conclusion.eventId, before: verified.overallStatus,
+      after: afterWithdrawal.overallStatus, sameAcrossClients: true },
     source: { id: source.id, problemUid: source.problemUid },
     miniCreatedTopicId: miniTopicId,
     flutterCreatedTopicId: appPost.topicId,

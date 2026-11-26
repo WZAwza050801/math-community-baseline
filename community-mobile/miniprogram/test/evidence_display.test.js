@@ -3,6 +3,19 @@ const assert = require('node:assert/strict');
 const demo = require('../fixtures/demo.json');
 const { problemView } = require('../utils/read_model');
 
+test('overall decision shows only the server-provided basis and availability', () => {
+  const events = problemView({events: [
+    {id: 'D1', type: 'overall_verification', basisState: 'valid', basisEventIds: ['E5', 'E6']},
+    {id: 'D2', type: 'overall_verification', basisState: 'unavailable', basisEventIds: []},
+    {id: 'D3', type: 'overall_verification', basisState: 'not_recorded', basisEventIds: []},
+    {id: 'D4', type: 'overall_verification'}
+  ]}).item.events;
+  assert.equal(events[0].basisText, '总体核验依据：E5、E6');
+  assert.equal(events[1].basisText, '总体核验依据目前不可用或已失效。');
+  assert.equal(events[2].basisText, '此总体核验记录未关联可追溯的依据。');
+  assert.equal(events[3].basisText, '');
+});
+
 test('event view preserves the special-case scope, verification, source and later retraction', () => {
   const view = problemView(demo.problemQA);
   assert.equal(view.item.overallStatus, 'pending_verification');

@@ -169,7 +169,8 @@ CREATE TABLE IF NOT EXISTS events (
   contributor_handle TEXT,
   affects_overall INTEGER NOT NULL,
   is_public INTEGER NOT NULL,
-  version INTEGER NOT NULL DEFAULT 1
+  version INTEGER NOT NULL DEFAULT 1,
+  basis_event_ids TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS archive_editor_events (
@@ -187,7 +188,8 @@ CREATE TABLE IF NOT EXISTS archive_editor_events (
   contributor_handle TEXT,
   affects_overall INTEGER NOT NULL,
   is_public INTEGER NOT NULL,
-  version INTEGER NOT NULL DEFAULT 1
+  version INTEGER NOT NULL DEFAULT 1,
+  basis_event_ids TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS archive_withdrawn (
@@ -195,6 +197,10 @@ CREATE TABLE IF NOT EXISTS archive_withdrawn (
 );
 
 CREATE TABLE IF NOT EXISTS archive_hidden_events (
+  event_id TEXT PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS archive_imported_retractions (
   event_id TEXT PRIMARY KEY
 );
 
@@ -377,6 +383,10 @@ def init_db(path: Path) -> None:
     with connect(path) as conn:
         conn.executescript(SCHEMA)
         conn.executescript(FTS)
+        for table in ("events", "archive_editor_events"):
+            event_columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+            if "basis_event_ids" not in event_columns:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN basis_event_ids TEXT NOT NULL DEFAULT '[]'")
         _recover_editor_events(conn)
         conn.execute("INSERT OR IGNORE INTO archive_withdrawn (problem_uid) SELECT item_key FROM archive_snapshot WHERE kind = 'withdrawn' AND withdrawn = 1")
         conn.execute("INSERT OR IGNORE INTO archive_hidden_events (event_id) SELECT id FROM events WHERE is_public = 0")
@@ -705,6 +715,7 @@ def _clear(conn: sqlite3.Connection) -> None:
         "archive_editor_events",
         "archive_withdrawn",
         "archive_hidden_events",
+        "archive_imported_retractions",
         "archive_source_identity",
         "sources",
         "problem_aliases",
