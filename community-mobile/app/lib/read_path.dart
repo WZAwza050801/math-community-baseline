@@ -1337,6 +1337,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   bool publishingRevision = false;
   bool campusBadgeVisible = false;
   bool loadingMyPosts = false;
+  bool openingNotification = false;
   int myPostsRequestId = 0;
   int notificationsRequestId = 0;
   int reputationRequestId = 0;
@@ -1692,16 +1693,28 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
 
   Future<void> openNotification(Map<String, dynamic> item) async {
     final api = widget.api;
-    if (api == null || api.token == null) return;
+    if (api == null || api.token == null || openingNotification) return;
+    final token = api.token;
+    final owner = _accountKey(api.user);
+    bool current() => mounted && api.token == token && _accountKey(api.user) == owner;
+    setState(() => openingNotification = true);
     try {
       await api.markNotificationRead(item['id'] as String);
+      if (!current()) return;
       await loadNotifications();
-      setState(
-        () => message =
-            '已读 ${item['id']} · ${item['topicId']}/${item['postNumber']}',
-      );
+      if (!mounted) return;
+      if (!current()) return;
+      final topicId = item['topicId'];
+      final postNumber = item['postNumber'];
+      if (topicId is int && topicId > 0 && postNumber is int && postNumber > 0) {
+        openDiscussion(context, CommunityScope.of(context).bundle, topicId, postNumber, api: api);
+      } else {
+        setState(() => message = '通知已读。');
+      }
     } on ApiException catch (error) {
-      setState(() => message = error.message);
+      if (current()) setState(() => message = error.message);
+    } finally {
+      if (mounted) setState(() => openingNotification = false);
     }
   }
 
@@ -2101,7 +2114,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             subtitle: Text(
               '${item['read'] == true ? '已读' : '未读'} · ${item['topicId']}/${item['postNumber']}',
             ),
-            onTap: () => openNotification(item),
+            onTap: openingNotification ? null : () => openNotification(item),
           ),
         ListTile(
           key: const Key('load-reputation'),

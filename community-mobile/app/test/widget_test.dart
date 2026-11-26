@@ -603,6 +603,87 @@ void main() {
     expect(state.nickname.text, isEmpty);
   });
 
+  testWidgets('notification opens its floor and rechecks a withdrawn target', (tester) async {
+    var read = false;
+    var withdrawn = false;
+    var reads = 0;
+    final paths = <String>[];
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        paths.add('$method $path');
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/me/notifications') return {'items': [{'id': 'notice-1', 'body': '有人引用了你的回复', 'topicId': 102, 'postNumber': 3, 'read': read}]};
+        if (path == '/api/v1/me/notifications/notice-1/read') {
+          reads++;
+          read = true;
+          return {'id': 'notice-1', 'read': true};
+        }
+        if (path == '/api/v1/discussions/102?postNumber=3') {
+          if (withdrawn) return {'topic': {'title': '讨论'}, 'posts': <Object>[], 'targetState': 'withdrawn', 'problemUids': <Object>[]};
+          return bundle.discussion(102)!;
+        }
+        return {};
+      },
+    )
+      ..token = 'session-a'
+      ..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    await state.loadNotifications();
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+      of: find.byType(AccountTab),
+      matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down),
+    );
+    await tester.scrollUntilVisible(find.byKey(const Key('notice-notice-1')), 300, scrollable: scroll.first);
+    await tester.tap(find.byKey(const Key('notice-notice-1')));
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    expect(paths, contains('GET /api/v1/discussions/102?postNumber=3'));
+    expect(find.byKey(const Key('post-3')), findsOneWidget);
+
+    Navigator.of(tester.element(find.byType(DiscussionPage))).pop();
+    await tester.pumpAndSettle();
+    expect(read, isTrue);
+    withdrawn = true;
+    await tester.scrollUntilVisible(find.byKey(const Key('notice-notice-1')), 300, scrollable: scroll.first);
+    await tester.tap(find.byKey(const Key('notice-notice-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('这一楼已经撤下。'), findsOneWidget);
+    expect(find.byKey(const Key('post-3')), findsNothing);
+    expect(find.byKey(const Key('quote-floor')), findsNothing);
+  });
+
+  testWidgets('account switch during notification read prevents old navigation', (tester) async {
+    final marked = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path.endsWith('/read')) return marked.future;
+        return {};
+      },
+    )
+      ..token = 'session-a'
+      ..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    final open = state.openNotification({'id': 'notice-1', 'topicId': 102, 'postNumber': 3}) as Future<void>;
+    api.token = 'session-b';
+    api.user = {'forumUserId': 'user-b'};
+    marked.complete({'read': true});
+    await open;
+    await tester.pumpAndSettle();
+    expect(find.byType(DiscussionPage), findsNothing);
+  });
+
   testWidgets('withdrawn discussion does not show fixture content', (
     tester,
   ) async {
