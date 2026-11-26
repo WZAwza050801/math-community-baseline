@@ -76,3 +76,28 @@ test("all Mini Program JavaScript files parse as CommonJS source", () => {
     );
   }
 });
+
+test("community index uses explicit WXML state conditions", () => {
+  const template = fs.readFileSync(
+    path.join(root, "pages/community/index.wxml"),
+    "utf8"
+  );
+
+  assert.match(template, /wx:if="\{\{state === 'error'\}\}"/);
+  assert.match(template, /wx:if="\{\{state === 'empty'\}\}"/);
+  assert.match(template, /wx:if="\{\{state === 'ok'\}\}"/);
+  assert.doesNotMatch(template, /\bwx:(?:elif|else)\b/);
+});
+
+test("WXML does not combine wx:else with wx:for", () => {
+  const invalid = files
+    .filter((file) => file.endsWith(".wxml"))
+    .flatMap((file) => {
+      const template = fs.readFileSync(file, "utf8");
+      return (template.match(/<[^>]+>/g) || [])
+        .filter((tag) => /\bwx:else\b/.test(tag) && /\bwx:for\s*=/.test(tag))
+        .map((tag) => `${path.relative(root, file)}: ${tag}`);
+    });
+
+  assert.deepEqual(invalid, [], `invalid conditional loops:\n${invalid.join("\n")}`);
+});

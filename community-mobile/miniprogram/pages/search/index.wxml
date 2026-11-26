@@ -6,5 +6,5 @@
   <view class="row" bindtap="submit">搜索</view>
   <view wx:if="{{state === 'error'}}" class="state">{{message}}</view>
   <view wx:elif="{{state === 'empty'}}" class="empty">{{message}}</view>
-  <view wx:else class="row" wx:for="{{items}}" wx:key="id" data-kind="{{item.kind}}" data-id="{{item.id}}" bindtap="open">{{item.title}}</view>
+  <view wx:if="{{state === 'ok'}}" class="row" wx:for="{{items}}" wx:key="id" data-kind="{{item.kind}}" data-id="{{item.id}}" bindtap="open">{{item.title}}</view>
 </view>

@@ -1,8 +1,8 @@
 <view class="wrap">
   <view class="title">专题</view>
   <view wx:if="{{state === 'error'}}" class="state" bindtap="reload">{{message}} 点此重试。</view>
-  <view wx:elif="{{state === 'empty'}}" class="empty">还没有公开专题。</view>
-  <view wx:else class="panel" wx:for="{{groups}}" wx:key="name">
+  <view wx:if="{{state === 'empty'}}" class="empty">还没有公开专题。</view>
+  <view wx:if="{{state === 'ok'}}" class="panel" wx:for="{{groups}}" wx:key="name">
     <view class="hot-title">{{item.name}}</view>
     <view class="row" wx:for="{{item.communities}}" wx:for-item="community" wx:key="slug" data-slug="{{community.slug}}" bindtap="open">
       <text class="board">[{{community.name}}]</text>
