@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
+import 'package:community_app/reply_draft_store.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:material_ui/material_ui.dart';
@@ -4564,12 +4565,18 @@ class _ReportDialogState extends State<_ReportDialog> {
   bool sending = false;
   bool pending = false;
   bool submitted = false;
+  Future<String?>? unsentRevision;
+  int unsentWrites = 0;
+  Object? unsentError;
+  bool allowClose = false;
+  String? lockedUnsentNote;
 
   bool get sameSession => widget.api.token == token && _accountKey(widget.api.user) == owner &&
       !widget.api.accountClosedLocally(owner);
 
   void lockChangedSession() {
     setState(() {
+      if (!pending && !submitted && note.text.isNotEmpty) lockedUnsentNote = note.text;
       note.clear();
       rule = null;
       pending = false;
@@ -4583,7 +4590,12 @@ class _ReportDialogState extends State<_ReportDialog> {
   @override
   void initState() {
     super.initState();
+    widget.api.sessionInvalidations.addListener(onSessionInvalidated);
     loadPending();
+  }
+
+  void onSessionInvalidated() {
+    if (mounted && !sameSession) lockChangedSession();
   }
 
   Future<void> loadPending() async {
@@ -4591,6 +4603,7 @@ class _ReportDialogState extends State<_ReportDialog> {
       final fingerprint = await widget.api.reportStore.fingerprint(widget.api.origin, owner!, widget.topicId, widget.postNumber);
       recordFingerprint = fingerprint;
       final body = await widget.api.reportStore.load(widget.api.origin, owner!, widget.topicId, widget.postNumber);
+      final draft = await widget.api.reportStore.loadUnsent(widget.api.origin, owner!, widget.topicId, widget.postNumber);
       if (!mounted) return;
       if (!sameSession) {
         loading = false;
@@ -4602,6 +4615,8 @@ class _ReportDialogState extends State<_ReportDialog> {
         storageError = false;
         corruptRecord = false;
         pending = false;
+        unsentRevision = Future.value(draft.revision);
+        unsentError = null;
         note.clear();
         rule = null;
         if (body != null) {
@@ -4610,6 +4625,11 @@ class _ReportDialogState extends State<_ReportDialog> {
           note.text = body['note'] as String;
           pending = true;
           message = '上次举报结果未确认，重试前会先查询。';
+        } else if (draft.data != null) {
+          intent = draft.data!['intentId'] as String;
+          rule = draft.data!['ruleCode'] as String?;
+          note.text = draft.data!['note'] as String;
+          message = '已恢复尚未提交的举报草稿。';
         }
       });
     } on FormatException {
@@ -4622,6 +4642,114 @@ class _ReportDialogState extends State<_ReportDialog> {
     } catch (_) {
       if (mounted) setState(() { loading = false; storageError = true; message = '无法读取本机举报记录，请稍后重试。'; });
     }
+  }
+
+  Future<void> saveUnsentDraft() async {
+    final previous = unsentRevision;
+    if (previous == null || loading || storageError || pending || submitted || sending || !sameSession) return;
+    final next = widget.api.reportStore.saveUnsent(widget.api.origin, owner!, widget.topicId, widget.postNumber,
+        rule: rule, note: note.text, intentId: intent, expected: previous);
+    unsentRevision = next;
+    setState(() => unsentWrites++);
+    try {
+      await next;
+    } catch (error) {
+      if (mounted) setState(() { unsentError = error; message = '举报草稿未能保存，请先复制内容再关闭。'; });
+    } finally {
+      if (mounted) setState(() => unsentWrites--);
+    }
+  }
+
+  Future<void> retireMatchingUnsent() async {
+    final draft = await widget.api.reportStore.loadUnsent(widget.api.origin, owner!, widget.topicId, widget.postNumber);
+    final data = draft.data;
+    if (data == null || data['intentId'] != intent || data['ruleCode'] != rule ||
+        (data['note'] as String).trim() != note.text.trim()) {
+      return;
+    }
+    final removed = await widget.api.reportStore.discardUnsent(widget.api.origin, owner!, widget.topicId, widget.postNumber,
+        expected: Future.value(draft.revision));
+    if (!removed) throw StateError('举报草稿已变化');
+  }
+
+  Future<void> restoreRejectedUnsent() async {
+    final draft = await widget.api.reportStore.loadUnsent(widget.api.origin, owner!, widget.topicId, widget.postNumber);
+    final existing = draft.data;
+    if (existing != null && (existing['intentId'] != intent || existing['ruleCode'] != rule || existing['note'] != note.text)) {
+      throw StateError('另有举报草稿');
+    }
+    unsentRevision = existing == null
+        ? widget.api.reportStore.saveUnsent(widget.api.origin, owner!, widget.topicId, widget.postNumber,
+            rule: rule, note: note.text, intentId: intent, expected: Future.value(draft.revision))
+        : Future.value(draft.revision);
+    await unsentRevision;
+  }
+
+  Future<void> discardUnsentDraft() async {
+    if (loading || sending || pending || submitted || unsentWrites > 0 || unsentError != null || !sameSession) return;
+    final revision = unsentRevision;
+    if (revision == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('清除未提交的举报草稿？'),
+        content: const Text('清除后将无法恢复这份本机草稿。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('继续编辑')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('确认清除')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || !sameSession || !identical(unsentRevision, revision)) return;
+    setState(() => sending = true);
+    try {
+      final removed = await widget.api.reportStore.discardUnsent(widget.api.origin, owner!, widget.topicId, widget.postNumber,
+          expected: revision);
+      if (!mounted || !sameSession) return;
+      if (!removed) {
+        setState(() => message = '本机草稿已变化，请重新打开后检查。');
+        return;
+      }
+      final latest = await widget.api.reportStore.loadUnsent(widget.api.origin, owner!, widget.topicId, widget.postNumber);
+      if (!mounted || !sameSession) return;
+      if (latest.data != null) {
+        setState(() => message = '本机草稿已变化，请重新打开后检查。');
+        return;
+      }
+      setState(() {
+        unsentRevision = Future.value(latest.revision);
+        note.clear();
+        rule = null;
+        intent = _newReportIntent();
+        message = '未提交的举报草稿已清除。';
+      });
+    } catch (_) {
+      if (mounted && sameSession) setState(() => message = '草稿未能清除，请检查本机存储后重试。');
+    } finally {
+      if (mounted) setState(() => sending = false);
+    }
+  }
+
+  Future<void> closeReport() async {
+    if (sending || unsentWrites > 0) return;
+    if (unsentError != null) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('举报草稿未保存'),
+          content: const Text('关闭后未保存的说明可能丢失。请先复制内容或选择继续编辑。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('继续编辑')),
+            TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('仍要关闭')),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+    }
+    setState(() => allowClose = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).maybePop();
+    });
   }
 
   Future<void> discardReport() async {
@@ -4653,15 +4781,26 @@ class _ReportDialogState extends State<_ReportDialog> {
         if (mounted && sameSession) setState(() => message = '记录已变化，请重新确认。');
         return;
       }
+      late final ReplyDraftSnapshot draft;
+      try {
+        draft = await widget.api.reportStore.loadUnsent(widget.api.origin, owner!, widget.topicId, widget.postNumber);
+      } catch (_) {
+        if (mounted && sameSession) {
+          setState(() { pending = false; storageError = true; message = '待确认记录已清除，但本机草稿无法读取。'; });
+        }
+        return;
+      }
+      if (!mounted || !sameSession) return;
       setState(() {
         pending = false;
         corruptRecord = false;
         storageError = false;
         recordFingerprint = null;
-        rule = null;
-        note.clear();
-        intent = _newReportIntent();
-        message = '本机记录已清除。请确认原举报情况后再提交。';
+        unsentRevision = Future.value(draft.revision);
+        rule = draft.data?['ruleCode'] as String?;
+        note.text = draft.data?['note'] as String? ?? '';
+        intent = draft.data?['intentId'] as String? ?? _newReportIntent();
+        message = draft.data == null ? '本机记录已清除。请确认原举报情况后再提交。' : '待确认记录已清除，并恢复了另一份未提交草稿。';
       });
     } catch (_) {
       if (mounted && sameSession) setState(() => message = '本机记录未能清除，请检查存储后重试。');
@@ -4672,6 +4811,7 @@ class _ReportDialogState extends State<_ReportDialog> {
 
   @override
   void dispose() {
+    widget.api.sessionInvalidations.removeListener(onSessionInvalidated);
     note.dispose();
     super.dispose();
   }
@@ -4693,6 +4833,9 @@ class _ReportDialogState extends State<_ReportDialog> {
     });
     try {
       if (!recovering) {
+        await unsentRevision;
+        if (unsentError != null) throw StateError('举报草稿未能保存');
+        if (!mounted || !sameSession) return;
         await widget.api.reportStore.save(widget.api.origin, owner!, widget.topicId, widget.postNumber, {
           'topicId': widget.topicId, 'postNumber': widget.postNumber,
           'ruleCode': rule, 'note': note.text.trim(), 'intentId': intent,
@@ -4706,6 +4849,9 @@ class _ReportDialogState extends State<_ReportDialog> {
         if (mounted) lockChangedSession();
         return;
       }
+      await retireMatchingUnsent();
+      if (!mounted) return;
+      if (!sameSession) { lockChangedSession(); return; }
       Map<String, dynamic>? result;
       if (recovering) {
         final status = await widget.api.submissionStatus(kind: 'report', intentId: intent);
@@ -4757,8 +4903,10 @@ class _ReportDialogState extends State<_ReportDialog> {
       }
       if (!recovering && error.status >= 400 && error.status < 500 && error.status != 409) {
         try {
+          await restoreRejectedUnsent();
+          if (!mounted || !sameSession) return;
           await widget.api.reportStore.clearIfMatches(widget.api.origin, owner!, widget.topicId, widget.postNumber, intent);
-          if (mounted) setState(() => pending = false);
+          if (mounted && sameSession) setState(() => pending = false);
         } catch (_) { /* Keep the original request for safety. */ }
       }
       if (mounted) setState(() => message = pending ? '${error.message} 请保持内容不变后重试。' : error.message);
@@ -4780,13 +4928,14 @@ class _ReportDialogState extends State<_ReportDialog> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: !sending,
+      canPop: allowClose || (!sending && unsentWrites == 0 && unsentError == null),
+      onPopInvokedWithResult: (didPop, _) { if (!didPop) closeReport(); },
       child: AlertDialog(
         title: Text('举报第 ${widget.postNumber} 楼'),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Text('举报进入站务队列。数学上的质疑请使用引用回复。'),
-            const Text('结果未确认时，举报内容会暂存在本机，用于恢复提交。'),
+            const Text('举报草稿和结果未确认的举报会保存在本机，仅原账号可恢复。'),
             DropdownButton<String>(
               key: const Key('report-rule'),
               value: rule,
@@ -4797,20 +4946,39 @@ class _ReportDialogState extends State<_ReportDialog> {
                 DropdownMenuItem(value: 'spam', child: Text('垃圾信息')),
                 DropdownMenuItem(value: 'unverified-batch', child: Text('未核实的批量内容')),
               ],
-              onChanged: loading || storageError || sending || pending || submitted ? null : (value) => setState(() => rule = value),
+              onChanged: loading || storageError || sending || pending || submitted ? null : (value) {
+                setState(() => rule = value);
+                saveUnsentDraft();
+              },
             ),
             TextField(
               key: const Key('report-note'),
               controller: note,
               enabled: !loading && !storageError && !sending && !pending && !submitted,
+              onChanged: (_) => saveUnsentDraft(),
               maxLines: 3,
               decoration: const InputDecoration(labelText: '举报说明'),
             ),
             if (message.isNotEmpty) Text(message),
+            if (unsentError != null && widget.api.token == null && lockedUnsentNote != null)
+              TextButton(
+                key: const Key('copy-unsaved-report'),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: lockedUnsentNote!));
+                  if (mounted) setState(() => message = '未保存的举报说明已复制。');
+                },
+                child: const Text('复制未保存的说明'),
+              ),
           ]),
         ),
         actions: [
-          TextButton(onPressed: sending ? null : () => Navigator.pop(context), child: const Text('关闭')),
+          TextButton(onPressed: sending || unsentWrites > 0 ? null : closeReport, child: const Text('关闭')),
+          if (!pending && !submitted && sameSession && (note.text.isNotEmpty || rule != null))
+            TextButton(
+              key: const Key('discard-unsent-report'),
+              onPressed: sending || unsentWrites > 0 || unsentError != null ? null : discardUnsentDraft,
+              child: const Text('清除草稿'),
+            ),
           if ((pending || corruptRecord) && recordFingerprint != null)
             TextButton(
               key: const Key('discard-report'),

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:community_app/reply_draft_store.dart';
 import 'package:path_provider/path_provider.dart';
 
 class ReportClearResult {
@@ -11,12 +12,14 @@ class ReportClearResult {
   final int unidentifiable;
 }
 
-/// Private, account-scoped pending reports. Never stores authentication tokens.
+/// Private, account-scoped unsent drafts and pending reports. Never stores authentication tokens.
 class ReportStore {
   ReportStore({Future<Directory> Function()? directory})
-      : _directory = directory ?? getApplicationSupportDirectory;
+      : _directory = directory ?? getApplicationSupportDirectory,
+        _unsent = ReplyDraftStore(directory: directory);
 
   final Future<Directory> Function() _directory;
+  final ReplyDraftStore _unsent;
   static final Map<String, Future<void>> _locks = {};
 
   Future<T> _locked<T>(String origin, String owner, Future<T> Function() operation) async {
@@ -87,33 +90,68 @@ class ReportStore {
       if (saved?['intentId'] == intentId) await file.delete();
     });
 
+  String _unsentOrigin(String origin) => 'report-draft-v1:$origin';
+
+  Future<ReplyDraftSnapshot> loadUnsent(String origin, String owner, int topicId, int postNumber) =>
+      _locked(origin, owner, () async {
+        final snapshot = await _unsent.load(_unsentOrigin(origin), owner, topicId, postNumber);
+        final data = snapshot.data;
+        if (data == null) return snapshot;
+        if (data['pending'] != false || data['submitted'] != false ||
+            !{'', 'abuse', 'spam', 'unverified-batch'}.contains(data['excerpt'])) {
+          throw const FormatException('未提交举报草稿无效');
+        }
+        return ReplyDraftSnapshot({
+          'note': data['body'],
+          'ruleCode': data['excerpt'] == '' ? null : data['excerpt'],
+          'intentId': data['intent'],
+        }, snapshot.revision);
+      });
+
+  Future<String> saveUnsent(String origin, String owner, int topicId, int postNumber,
+      {required String? rule, required String note, required String intentId, required Future<String?> expected}) =>
+      _locked(origin, owner, () async {
+        if (rule != null && !{'abuse', 'spam', 'unverified-batch'}.contains(rule)) {
+          throw const FormatException('举报原因无效');
+        }
+        return _unsent.save(_unsentOrigin(origin), owner, topicId, postNumber, {
+          'body': note, 'excerpt': rule ?? '', 'intent': intentId, 'pending': false, 'submitted': false,
+        }, expected: expected);
+      });
+
+  Future<bool> discardUnsent(String origin, String owner, int topicId, int postNumber,
+      {required Future<String?> expected}) =>
+      _locked(origin, owner, () => _unsent.discard(_unsentOrigin(origin), owner, topicId, postNumber, expected: expected));
+
   /// A damaged legacy file cannot be attributed and must not be guessed at.
   Future<ReportClearResult> clearAccount(String origin, String owner) => _locked(origin, owner, () async {
     final base = await _directory();
     final folder = Directory('${base.path}${Platform.pathSeparator}pending-reports');
-    if (!await folder.exists()) return const ReportClearResult(removed: 0, unidentifiable: 0);
     var removed = 0;
     var unidentifiable = 0;
     final filename = RegExp(r'^[0-9a-f]{64}\.json$');
-    await for (final entry in folder.list(followLinks: false)) {
-      final name = entry.path.split(Platform.pathSeparator).last;
-      if (entry is! File || !filename.hasMatch(name)) continue;
-      Object? decoded;
-      try {
-        decoded = jsonDecode(await entry.readAsString());
-      } on FormatException {
-        unidentifiable++;
-        continue;
+    if (await folder.exists()) {
+      await for (final entry in folder.list(followLinks: false)) {
+        final name = entry.path.split(Platform.pathSeparator).last;
+        if (entry is! File || !filename.hasMatch(name)) continue;
+        Object? decoded;
+        try {
+          decoded = jsonDecode(await entry.readAsString());
+        } on FormatException {
+          unidentifiable++;
+          continue;
+        }
+        if (decoded is! Map || decoded['topicId'] is! int || decoded['postNumber'] is! int) {
+          unidentifiable++;
+          continue;
+        }
+        final expected = sha256.convert(utf8.encode(jsonEncode([origin, owner, decoded['topicId'], decoded['postNumber']])));
+        if (name != '$expected.json') continue;
+        await entry.delete();
+        removed++;
       }
-      if (decoded is! Map || decoded['topicId'] is! int || decoded['postNumber'] is! int) {
-        unidentifiable++;
-        continue;
-      }
-      final expected = sha256.convert(utf8.encode(jsonEncode([origin, owner, decoded['topicId'], decoded['postNumber']])));
-      if (name != '$expected.json') continue;
-      await entry.delete();
-      removed++;
     }
+    await _unsent.clearAccount(_unsentOrigin(origin), owner);
     return ReportClearResult(removed: removed, unidentifiable: unidentifiable);
   });
 }

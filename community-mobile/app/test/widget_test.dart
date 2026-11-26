@@ -4,6 +4,7 @@ import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
 import 'package:community_app/read_path.dart';
 import 'package:community_app/report_store.dart';
+import 'package:community_app/reply_draft_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter/services.dart';
@@ -11,15 +12,45 @@ import 'package:material_ui/material_ui.dart';
 
 class _MemoryReportStore extends ReportStore {
   final records = <String, Map<String, dynamic>>{};
+  final unsent = <String, Map<String, dynamic>>{};
+  final unsentRevisions = <String, String>{};
+  int generation = 0;
   bool failSave = false;
   @override
   Future<ReportClearResult> clearAccount(String origin, String owner) async {
     final prefix = '$origin/$owner/';
     final keys = records.keys.where((item) => item.startsWith(prefix)).toList();
     for (final item in keys) { records.remove(item); }
+    for (final item in unsent.keys.where((item) => item.startsWith(prefix)).toList()) {
+      unsent.remove(item);
+      unsentRevisions.remove(item);
+    }
     return ReportClearResult(removed: keys.length, unidentifiable: 0);
   }
   String key(String origin, String owner, int topicId, int postNumber) => '$origin/$owner/$topicId/$postNumber';
+  @override
+  Future<ReplyDraftSnapshot> loadUnsent(String origin, String owner, int topicId, int postNumber) async {
+    final k = key(origin, owner, topicId, postNumber);
+    return ReplyDraftSnapshot(unsent[k], unsentRevisions[k]);
+  }
+  @override
+  Future<String> saveUnsent(String origin, String owner, int topicId, int postNumber,
+      {required String? rule, required String note, required String intentId, required Future<String?> expected}) async {
+    final k = key(origin, owner, topicId, postNumber);
+    final previous = await expected;
+    if (unsentRevisions[k] != previous) throw const ReplyDraftConflict();
+    unsent[k] = {'note': note, 'ruleCode': rule, 'intentId': intentId};
+    return unsentRevisions[k] = '${++generation}';
+  }
+  @override
+  Future<bool> discardUnsent(String origin, String owner, int topicId, int postNumber,
+      {required Future<String?> expected}) async {
+    final k = key(origin, owner, topicId, postNumber);
+    if (unsentRevisions[k] != await expected) return false;
+    unsent.remove(k);
+    unsentRevisions[k] = '${++generation}';
+    return true;
+  }
   @override
   Future<Map<String, dynamic>?> load(String origin, String owner, int topicId, int postNumber) async {
     final record = records[key(origin, owner, topicId, postNumber)];
