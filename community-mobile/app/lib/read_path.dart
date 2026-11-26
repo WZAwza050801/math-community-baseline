@@ -3,6 +3,8 @@ import 'package:community_app/community_api.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+final RouteObserver<ModalRoute<dynamic>> _communityRouteObserver = RouteObserver<ModalRoute<dynamic>>();
+
 class CommunityApp extends StatelessWidget {
   const CommunityApp({super.key, required this.bundle, this.api});
 
@@ -17,6 +19,7 @@ class CommunityApp extends StatelessWidget {
       child: MaterialApp(
         title: '数学社区',
         restorationScopeId: 'math-community',
+        navigatorObservers: [_communityRouteObserver],
         theme: ThemeData(
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2AA8C4)),
         ),
@@ -443,10 +446,12 @@ class DiscussionPage extends StatefulWidget {
   State<DiscussionPage> createState() => _DiscussionPageState();
 }
 
-class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin {
+class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, RouteAware, WidgetsBindingObserver {
   Map<String, dynamic>? discussion;
   String? error;
   bool loading = false;
+  int requestEpoch = 0;
+  ModalRoute<dynamic>? observedRoute;
   final replyBody = RestorableTextEditingController();
   final replyExcerpt = RestorableString('');
   final replyIntent = RestorableString(_newReplyIntent());
@@ -473,6 +478,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin {
 
   @override
   void dispose() {
+    _communityRouteObserver.unsubscribe(this);
+    WidgetsBinding.instance.removeObserver(this);
     replyBody.dispose();
     replyExcerpt.dispose();
     replyIntent.dispose();
@@ -584,15 +591,47 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     discussion = widget.api == null
         ? widget.bundle.discussion(widget.topicId)
         : null;
     reload();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != observedRoute) {
+      _communityRouteObserver.unsubscribe(this);
+      observedRoute = route;
+      if (route != null) _communityRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPushNext() {
+    requestEpoch++;
+  }
+
+  @override
+  void didPopNext() {
+    reload();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      requestEpoch++;
+    } else if (state == AppLifecycleState.resumed && observedRoute?.isCurrent == true) {
+      reload();
+    }
+  }
+
   Future<void> reload() async {
     final api = widget.api;
     if (api == null) return;
+    final epoch = ++requestEpoch;
     setState(() {
       loading = true;
       error = null;
@@ -602,16 +641,22 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin {
       final body = await api.getPublic(
         '/api/v1/discussions/${widget.topicId}?postNumber=${widget.postNumber}',
       );
-      if (!mounted) return;
+      if (!mounted || epoch != requestEpoch) return;
       setState(() {
         discussion = body;
         loading = false;
       });
     } on ApiException catch (exc) {
-      if (!mounted) return;
+      if (!mounted || epoch != requestEpoch) return;
       setState(() {
         loading = false;
         error = exc.message;
+      });
+    } catch (_) {
+      if (!mounted || epoch != requestEpoch) return;
+      setState(() {
+        loading = false;
+        error = '讨论暂时不能读取，请重试。';
       });
     }
   }
@@ -682,6 +727,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin {
             ),
             if (replyMessage.isNotEmpty) ListTile(title: Text(replyMessage)),
           ],
+          if (target != null && targetState != 'withdrawn' && targetState != 'missing')
           for (final uid in problemUids)
             ListTile(
               key: Key(uid == 'Q-A' ? 'open-problem' : 'open-problem-$uid'),
@@ -908,6 +954,9 @@ class _ProblemPageState extends State<ProblemPage> {
     }
     final discussions = (item['discussions'] as List? ?? const [])
         .cast<Map<String, dynamic>>();
+    final hasReturnFloor = widget.returnTopicId != null && widget.returnTopicId! > 0 &&
+        widget.returnPostNumber != null && widget.returnPostNumber! > 0 &&
+        discussions.any((discussion) => discussion['topicId'] == widget.returnTopicId);
     return Scaffold(
       appBar: AppBar(title: Text(item['problemUid'] as String)),
       body: ListView(
@@ -920,26 +969,18 @@ class _ProblemPageState extends State<ProblemPage> {
           ListTile(title: Text(item['statement'] as String)),
           if ((item['assumptions'] as String?)?.isNotEmpty == true)
             ListTile(title: Text('假设：${item['assumptions']}')),
-          for (final discussion in discussions)
+          if (hasReturnFloor)
             ListTile(
               key: const Key('back-floor'),
-              title: Text(
-                '返回讨论 ${discussion['topicId']} 第 ${discussion['postNumber']} 楼',
-              ),
-              onTap: () {
-                if (widget.returnTopicId == discussion['topicId'] &&
-                    widget.returnPostNumber == discussion['postNumber']) {
-                  Navigator.of(context).pop();
-                  return;
-                }
-                openDiscussion(
-                  context,
-                  widget.bundle,
-                  discussion['topicId'] as int,
-                  discussion['postNumber'] as int,
-                  api: widget.api,
-                );
-              },
+              title: Text('返回讨论 ${widget.returnTopicId} 第 ${widget.returnPostNumber} 楼'),
+              onTap: () => Navigator.of(context).pop(),
+            ),
+          for (final discussion in discussions)
+            ListTile(
+              key: Key('related-floor-${discussion['topicId']}-${discussion['postNumber']}'),
+              title: Text('查看相关讨论 ${discussion['topicId']} 第 ${discussion['postNumber']} 楼'),
+              onTap: () => openDiscussion(context, widget.bundle,
+                discussion['topicId'] as int, discussion['postNumber'] as int, api: widget.api),
             ),
           for (final source in sources)
             ListTile(

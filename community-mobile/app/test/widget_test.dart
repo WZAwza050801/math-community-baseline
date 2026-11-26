@@ -219,6 +219,104 @@ void main() {
     expect(find.textContaining('合成'), findsNothing);
   });
 
+  testWidgets('return from evidence rechecks the actual visited floor', (tester) async {
+    var withdrawn = false;
+    var discussionReads = 0;
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+        if (path == '/api/v1/discussions/102?postNumber=4') {
+          discussionReads++;
+          final data = bundle.discussion(102)!;
+          return {...data, 'targetPostNumber': 4, 'targetState': withdrawn ? 'withdrawn' : 'visible',
+            'posts': (data['posts'] as List).where((post) => !withdrawn || post['postNumber'] != 4).toList()};
+        }
+        if (path == '/api/v1/problems/Q-A') return bundle.problem;
+        if (path == '/api/v1/sources/source-02') {
+          return {'id': 'source-02', 'title': '特例来源', 'locator': '第 1 节', 'problemUid': 'Q-B'};
+        }
+        throw ApiException(404, '没有这个公开内容。');
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 4, api: api);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-problem')));
+    await tester.pumpAndSettle();
+    expect(find.text('返回讨论 102 第 4 楼'), findsOneWidget);
+    final scroll = find.descendant(of: find.byType(ProblemPage), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('event-source-E2')), 300, scrollable: scroll);
+    await tester.tap(find.byKey(const Key('event-source-E2')));
+    await tester.pumpAndSettle();
+    expect(find.text('关联问题：Q-B'), findsOneWidget);
+    Navigator.of(tester.element(find.byType(SourcePage))).pop();
+    await tester.pumpAndSettle();
+    withdrawn = true;
+    await tester.scrollUntilVisible(find.byKey(const Key('back-floor')), -300, scrollable: scroll);
+    await tester.drag(scroll, const Offset(0, 160));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('back-floor')));
+    await tester.pumpAndSettle();
+    expect(discussionReads, 2);
+    expect(find.text('这一楼已经撤下。'), findsOneWidget);
+    expect(find.byKey(const Key('quote-floor')), findsNothing);
+    expect(find.byKey(const Key('open-problem')), findsNothing);
+  });
+
+  testWidgets('a late discussion response cannot revive a withdrawn floor', (tester) async {
+    final old = Completer<Map<String, dynamic>>();
+    var reads = 0;
+    final data = bundle.discussion(102)!;
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) {
+        if (path == '/api/v1/home') return Future.value({'news': [], 'topTopics': []});
+        if (path == '/api/v1/discussions/102?postNumber=4') {
+          reads++;
+          if (reads == 2) return old.future;
+          return Future.value(reads == 1 ? {...data, 'targetPostNumber': 4, 'targetState': 'visible'} : {
+            ...data, 'targetPostNumber': 4, 'targetState': 'withdrawn',
+            'posts': (data['posts'] as List).where((post) => post['postNumber'] != 4).toList()
+          });
+        }
+        throw ApiException(404, '没有这个公开内容。');
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 4, api: api);
+    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(reads, 2);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(reads, 3);
+    expect(find.text('这一楼已经撤下。'), findsOneWidget);
+    old.complete({...data, 'targetPostNumber': 4, 'targetState': 'visible'});
+    await tester.pumpAndSettle();
+    expect(find.text('这一楼已经撤下。'), findsOneWidget);
+    expect(find.byKey(const Key('quote-floor')), findsNothing);
+  });
+
+  testWidgets('an unrelated problem association cannot claim a return floor', (tester) async {
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+        if (path == '/api/v1/problems/Q-A') {
+          return {...bundle.problem, 'discussions': [{'topicId': 103, 'postNumber': 2}]};
+        }
+        throw ApiException(404, '没有这个公开内容。');
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openProblem(tester.element(find.text('数学社区')), bundle, uid: 'Q-A',
+        returnTopicId: 102, returnPostNumber: 4, api: api);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('back-floor')), findsNothing);
+    expect(find.text('查看相关讨论 103 第 2 楼'), findsOneWidget);
+  });
+
   testWidgets('refreshing the problem list ignores an older response', (tester) async {
     final old = Completer<Map<String, dynamic>>();
     var requests = 0;
@@ -1437,7 +1535,7 @@ void main() {
       paths
           .where((path) => path == '/api/v1/discussions/102?postNumber=3')
           .length,
-      1,
+      2,
     );
   });
 
