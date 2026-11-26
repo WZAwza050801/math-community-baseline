@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import secrets
+import re
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -176,9 +178,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def page_problem(uid: str, request: Request):
         with _conn(request) as conn:
             item = problem_detail(conn, _origin(request), uid)
+            origin_floor = _origin_floor(conn, item, request)
         if item["aliasUsed"]:
-            return RedirectResponse(f"/problems/{item['problemUid']}", status_code=302)
-        return _page(request, "problem.html", {"item": item})
+            suffix = f"?{urlencode(origin_floor)}" if origin_floor else ""
+            return RedirectResponse(f"/problems/{item['problemUid']}{suffix}", status_code=302)
+        for source in item["sources"]:
+            source["pageHref"] = _source_page_href(source["safeHref"], item["problemUid"], origin_floor)
+        for event in item["events"]:
+            event["pageSourceHref"] = _source_page_href(event["safeSourceHref"], item["problemUid"], origin_floor)
+        return _page(request, "problem.html", {"item": item, "originFloor": origin_floor})
 
     @app.get("/search", response_class=HTMLResponse)
     def page_search(request: Request, q: str = "", scope: str = "all"):
@@ -197,10 +205,63 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def page_source(source_id: str, request: Request):
         with _conn(request) as conn:
             item = source_detail(conn, source_id)
-        return _page(request, "source.html", {"item": item})
+            problem = None
+            return_to_problem = False
+            requested_uid = request.query_params.get("fromProblem", "")
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", requested_uid):
+                try:
+                    candidate = problem_detail(conn, _origin(request), requested_uid)
+                except ApiError as exc:
+                    if exc.status != 404:
+                        raise
+                else:
+                    if (any(source["id"] == source_id for source in candidate["sources"]) or
+                            any(event["sourceHref"] == f"/sources/{source_id}" for event in candidate["events"])):
+                        problem = candidate
+                        return_to_problem = True
+            if problem is None and item["problemUid"]:
+                try:
+                    problem = problem_detail(conn, _origin(request), item["problemUid"])
+                except ApiError as exc:
+                    if exc.status != 404:
+                        raise
+            origin_floor = _origin_floor(conn, problem, request) if problem else None
+            related = [link for link in (problem["discussions"] if problem else [])
+                       if _visible_floor(conn, link["topicId"], link["postNumber"])]
+        return _page(request, "source.html", {"item": item, "problem": problem, "returnToProblem": return_to_problem,
+                                                "originFloor": origin_floor, "relatedDiscussions": related})
 
     install(app)
     return app
+
+
+def _visible_floor(conn, topic_id: int, post_number: int) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM posts WHERE topic_id = ? AND post_number = ? AND state = 'published'",
+        (topic_id, post_number),
+    ).fetchone() is not None
+
+
+def _origin_floor(conn, problem: dict, request: Request) -> dict | None:
+    raw_topic = request.query_params.get("topicId", "")
+    raw_post = request.query_params.get("postNumber", "")
+    if not (re.fullmatch(r"[0-9]{1,18}", raw_topic) and re.fullmatch(r"[0-9]{1,18}", raw_post)):
+        return None
+    topic_id, post_number = int(raw_topic), int(raw_post)
+    if topic_id < 1 or post_number < 1:
+        return None
+    if not any(link["topicId"] == topic_id for link in problem["discussions"]):
+        return None
+    if not _visible_floor(conn, topic_id, post_number):
+        return None
+    return {"topicId": topic_id, "postNumber": post_number}
+
+
+def _source_page_href(href: str | None, problem_uid: str, origin_floor: dict | None) -> str | None:
+    if href and re.fullmatch(r"/sources/[A-Za-z0-9_-]+", href):
+        params = {"fromProblem": problem_uid, **(origin_floor or {})}
+        return f"{href}?{urlencode(params)}"
+    return href
 
 
 @contextmanager

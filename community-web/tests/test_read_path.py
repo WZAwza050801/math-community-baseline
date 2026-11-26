@@ -110,7 +110,7 @@ def test_public_evidence_keeps_scope_verification_source_and_correction(client):
     assert '当前状态待核验' in html
     assert '特例' in html and '已接纳' in html and '撤回' in html
     assert 'E3' in html and '特例说明' in html
-    assert 'href="/sources/source-02"' in html
+    assert 'href="/sources/source-02?fromProblem=Q-A"' in html
 
     with sqlite3.connect(client.app.state.settings.db_path) as conn:
         conn.execute("UPDATE events SET source_href = ? WHERE id = 'E2'", ('javascript:alert(1)',))
@@ -147,6 +147,51 @@ def test_public_source_api(client):
     assert source.json()["href"] == "/sources/source-01"
     assert source.json()["note"] == "来源说明未提供。"
     assert client.get("/api/v1/sources/unknown-source").status_code == 404
+
+
+def test_source_navigation_keeps_real_problem_and_visited_floor(client):
+    discussion = client.get('/discussions/102', params={'postNumber': 4}).text
+    assert 'href="/problems/Q-A?topicId=102&amp;postNumber=4"' in discussion
+
+    problem = client.get('/problems/Q-A', params={'topicId': 102, 'postNumber': 4}).text
+    assert 'href="/sources/source-02?fromProblem=Q-A&amp;topicId=102&amp;postNumber=4"' in problem
+    assert 'href="/discussions/102?postNumber=4#post-4"' in problem
+
+    source = client.get('/sources/source-02', params={
+        'fromProblem': 'Q-A', 'topicId': 102, 'postNumber': 4,
+    }).text
+    assert 'href="/problems/Q-A?topicId=102&amp;postNumber=4"' in source
+    assert '来源关联问题：' in source and 'href="/problems/Q-B"' in source
+    assert 'href="/discussions/102?postNumber=4#post-4"' in source
+    assert '返回讨论第 4 楼' in source
+
+
+def test_source_navigation_rejects_unrelated_or_withdrawn_return_targets(client):
+    # source-01 has an actual association in the demo, not an intrinsic 102#3 link.
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute("DELETE FROM topic_problems WHERE problem_uid = 'Q-A'")
+        conn.commit()
+    direct = client.get('/sources/source-01').text
+    assert '/discussions/102' not in direct
+    forged = client.get('/sources/source-02', params={
+        'fromProblem': 'Q-A', 'topicId': 102, 'postNumber': 4,
+    }).text
+    assert '/discussions/102' not in forged
+    assert 'href="/problems/Q-A"' in forged  # E2 still cites this source.
+    unrelated = client.get('/sources/source-01', params={'fromProblem': 'Q-B'}).text
+    assert 'href="/problems/Q-B"' not in unrelated
+
+
+def test_website_does_not_offer_return_to_withdrawn_floor(client):
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute("UPDATE posts SET state = 'withdrawn' WHERE topic_id = 102 AND post_number = 4")
+        conn.commit()
+    params = {'fromProblem': 'Q-A', 'topicId': 102, 'postNumber': 4}
+    source = client.get('/sources/source-02', params=params).text
+    assert '返回讨论第 4 楼' not in source
+    assert 'href="/problems/Q-A"' in source
+    floor = client.get('/discussions/102', params={'postNumber': 4}).text
+    assert '已经撤下' in floor
 
 
 def test_source_detail_preserves_original_address_without_false_synthetic_claim(client):

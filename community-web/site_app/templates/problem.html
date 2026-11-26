@@ -18,7 +18,8 @@
   <h2>来源</h2>
   <ul>
     {% for source in item.sources %}
-    <li>{% if source.safeHref %}<a href="{{ source.safeHref }}">{{ source.title }}</a>{% else %}{{ source.title }}{% endif %}，{{ source.locator }}{% if source.href and not source.safeHref %}；地址（不可直接打开）：{{ source.href }}{% endif %}</li>
+    {% set sourceLink = source.pageHref | default(source.safeHref) %}
+    <li>{% if sourceLink %}<a href="{{ sourceLink }}">{{ source.title }}</a>{% else %}{{ source.title }}{% endif %}，{{ source.locator }}{% if source.href and not source.safeHref %}；地址（不可直接打开）：{{ source.href }}{% endif %}</li>
     {% endfor %}
   </ul>
   <h2>时间线</h2>
@@ -28,7 +29,8 @@
     <li id="event-{{ event.id }}">
       <p>{{ event.id }} · {{ event.occurredOn }}（精度：{{ event.datePrecisionLabel }}）· {{ event.typeLabel }}</p>
       <p>范围：{{ event.scopeLabel }}；适用陈述：{{ event.statementRef }}；核验状态：{{ event.verificationStatusLabel }}</p>
-      <p>来源：{% if event.safeSourceHref %}<a href="{{ event.safeSourceHref }}">{{ event.sourceTitle }}</a>{% else %}{{ event.sourceTitle or "未提供来源" }}{% endif %}</p>
+      {% set eventLink = event.pageSourceHref | default(event.safeSourceHref) %}
+      <p>来源：{% if eventLink %}<a href="{{ eventLink }}">{{ event.sourceTitle }}</a>{% else %}{{ event.sourceTitle or "未提供来源" }}{% endif %}</p>
       {% if event.sourceHref and not event.safeSourceHref %}<p>来源地址（不可直接打开）：{{ event.sourceHref }}</p>{% endif %}
       {% if event.supersedesId %}<p>更正或撤回事件：{{ event.supersedesId }}</p>{% endif %}
       {% if event.supersededByIds %}<p>后续更正或撤回：{{ event.supersededByIds | join("、") }}</p>{% endif %}
@@ -37,8 +39,11 @@
   </ol>
   {% if item.discussions %}
   <h2>讨论</h2>
+  {% if originFloor %}
+  <p><a href="/discussions/{{ originFloor.topicId }}?postNumber={{ originFloor.postNumber }}#post-{{ originFloor.postNumber }}">返回讨论第 {{ originFloor.postNumber }} 楼</a></p>
+  {% endif %}
   {% for link in item.discussions %}
-  <p><a href="/discussions/{{ link.topicId }}#post-{{ link.postNumber }}">返回第 {{ link.postNumber }} 楼</a></p>
+  <p><a href="/discussions/{{ link.topicId }}?postNumber={{ link.postNumber }}#post-{{ link.postNumber }}">查看相关讨论第 {{ link.postNumber }} 楼</a></p>
   {% endfor %}
   {% endif %}
 </article>

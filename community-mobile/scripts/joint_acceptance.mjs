@@ -160,11 +160,17 @@ async function main() {
   assert.ok(webFloor.includes('id="post-3"'));
   assert.ok(webFloor.includes("仍需紧性假设"));
   const webProblem = await getPage(origin, "/problems/Q-A", null);
-  assert.ok(webProblem.includes('href="/sources/source-01"'));
-  assert.ok(webProblem.includes('href="/discussions/102#post-3"'));
+  assert.ok(webProblem.includes('href="/sources/source-01?fromProblem=Q-A"'));
+  assert.ok(webProblem.includes('href="/discussions/102?postNumber=3#post-3"'));
   const webSource = await getPage(origin, "/sources/source-01", null);
   assert.ok(webSource.includes('href="/problems/Q-A"'));
-  assert.ok(webSource.includes('href="/discussions/102#post-3"'));
+  assert.ok(webSource.includes('href="/discussions/102?postNumber=3#post-3"'));
+  const webFloorFour = await getPage(origin, '/discussions/102?postNumber=4', null);
+  assert.ok(webFloorFour.includes('href="/problems/Q-A?topicId=102&amp;postNumber=4"'));
+  const webProblemFour = await getPage(origin, '/problems/Q-A?topicId=102&postNumber=4', null);
+  assert.ok(webProblemFour.includes('href="/sources/source-02?fromProblem=Q-A&amp;topicId=102&amp;postNumber=4"'));
+  const webEvidence = await getPage(origin, '/sources/source-02?fromProblem=Q-A&topicId=102&postNumber=4', null);
+  assert.ok(webEvidence.includes('href="/discussions/102?postNumber=4#post-4"'));
 
   const mini = await loginMini(origin);
   const home = await request(origin, null, { path: "/api/v1/home" });
