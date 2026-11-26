@@ -46,7 +46,7 @@ Page({
         const query = page.query || {};
         if (page.route === "pages/discussion/detail"
           && Number(page.topicId || query.topicId) === this.returnTopicId
-          && Number(query.postNumber) === this.returnPostNumber) {
+          && Number(page.postNumber || query.postNumber) === this.returnPostNumber) {
           targetIndex = index;
           break;
         }

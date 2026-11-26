@@ -178,6 +178,62 @@ test("problem page reads all server pages from the isolated synthetic site", asy
   assert.equal(original.body.overallStatus, 'pending_verification');
 });
 
+test("live discussion to problem and evidence returns to the visited floor", async () => {
+  let definition;
+  const navigation = [];
+  const back = [];
+  let pages = [];
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.getCurrentPages = () => pages;
+  global.Page = (page) => { definition = page; };
+  global.wx = {
+    getStorageSync() { return ''; },
+    navigateTo(options) { navigation.push(options.url); },
+    navigateBack(options) { back.push(options.delta); },
+    pageScrollTo() {},
+    async request(options) {
+      try {
+        const response = await fetch(options.url, { method: options.method, headers: options.header });
+        options.success({ statusCode: response.status, data: await response.json() });
+      } catch (error) { options.fail(error); }
+    }
+  };
+  function makePage(moduleName, route) {
+    const modulePath = require.resolve(moduleName);
+    delete require.cache[modulePath];
+    require(modulePath);
+    return Object.assign({}, definition, { route, data: { ...definition.data },
+      setData(value, done) { Object.assign(this.data, value); if (done) done(); } });
+  }
+  const discussion = makePage('../pages/discussion/detail', 'pages/discussion/detail');
+  pages = [{}, discussion];
+  await discussion.onLoad({ topicId: '102', postNumber: '4' });
+  discussion.onShow();
+  assert.equal(discussion.data.targetState, 'visible');
+  discussion.openProblem({ currentTarget: { dataset: { uid: 'Q-A' } } });
+  assert.equal(navigation.pop(), '/pages/problems/detail?uid=Q-A&topicId=102&postNumber=4');
+  discussion.onHide();
+  const problem = makePage('../pages/problems/detail', 'pages/problems/detail');
+  pages.push(problem);
+  await problem.onLoad({ uid: 'Q-A', topicId: '102', postNumber: '4' });
+  problem.onShow();
+  assert.equal(problem.data.item.overallStatus, 'pending_verification');
+  assert.equal(problem.data.floorPost, 4);
+  problem.openEventSource({ currentTarget: { dataset: { id: 'E2' } } });
+  assert.equal(navigation.pop(), '/pages/source/index?id=source-02&topicId=102&postNumber=4');
+  problem.onHide();
+  const source = makePage('../pages/source/index', 'pages/source/index');
+  pages.push(source);
+  await source.onLoad({ id: 'source-02', topicId: '102', postNumber: '4' });
+  assert.equal(source.data.source.problemUid, 'Q-B');
+  source.back();
+  assert.deepEqual(back, [2]);
+  pages = [{}, discussion];
+  await discussion.onShow();
+  assert.equal(discussion.data.targetState, 'visible');
+  assert.equal(discussion.postNumber, 4);
+});
+
 test("returning to a withdrawn floor rechecks the isolated live site", async () => {
   let definition;
   const scrolls = [];

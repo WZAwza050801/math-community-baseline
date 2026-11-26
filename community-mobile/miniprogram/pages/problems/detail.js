@@ -9,15 +9,22 @@ function fixtureMode() {
   return Boolean(app && app.globalData && app.globalData.useFixture);
 }
 
+function positiveId(value) {
+  if (!/^\d+$/.test(String(value || ""))) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
 Page({
-  data: { item: null, message: "", sourceId: "", floorTopic: null, floorPost: null, showNewsFallback: false },
+  data: { item: null, message: "", sourceId: "", floorTopic: null, floorPost: null, returningToOrigin: false, showNewsFallback: false },
   ...readLifecycle(
-    { item: null, message: "正在核查问题…", sourceId: "", floorTopic: null, floorPost: null },
+    { item: null, message: "正在核查问题…", sourceId: "", floorTopic: null, floorPost: null, returningToOrigin: false },
     problemView(null, "数据来源已变化，请重试。")
   ),
   onLoad(query) {
     this.initRead();
     this.uid = typeof query.uid === "string" ? query.uid.trim() : "";
+    this.returnOrigin = { topicId: positiveId(query.topicId), postNumber: positiveId(query.postNumber) };
     this.setData({ showNewsFallback: getCurrentPages().length === 1 });
     return this.reload();
   },
@@ -39,27 +46,43 @@ Page({
       return;
     }
     if (fixtureMode()) {
-      this.setData({ ...problemView(this.uid === "Q-A" ? demo.problemQA : null), readLoading: false });
+      this.setData({ ...problemView(this.uid === "Q-A" ? demo.problemQA : null, null, this.returnOrigin), readLoading: false });
       return;
     }
     const result = await request(`/api/v1/problems/${encodeURIComponent(this.uid)}`);
     if (!this.acceptRead(ticket)) return;
-    this.setData({ ...problemView(result.ok ? result.body : null, result.error && result.error.message), readLoading: false });
+    this.setData({ ...problemView(result.ok ? result.body : null, result.error && result.error.message, this.returnOrigin), readLoading: false });
   },
   openSource() {
     if (!this.data.sourceId) return;
-    const returnPath = this.data.floorTopic && this.data.floorPost
+    const returnPath = this.data.returningToOrigin && this.data.floorTopic && this.data.floorPost
       ? `&topicId=${this.data.floorTopic}&postNumber=${this.data.floorPost}`
       : "";
-    wx.navigateTo({ url: `/pages/source/index?id=${this.data.sourceId}${returnPath}` });
+    wx.navigateTo({ url: `/pages/source/index?id=${encodeURIComponent(this.data.sourceId)}${returnPath}` });
   },
   openEventSource(event) {
     const id = event.currentTarget.dataset.id;
     const entry = this.data.item && (this.data.item.events || []).find((item) => item.id === id);
-    if (entry && entry.sourceTarget) wx.navigateTo({ url: entry.sourceTarget });
+    if (entry && entry.sourceTarget) {
+      const returnPath = entry.sourceTarget.startsWith("/pages/source/index?") && this.data.returningToOrigin
+        ? `&topicId=${this.data.floorTopic}&postNumber=${this.data.floorPost}` : "";
+      wx.navigateTo({ url: entry.sourceTarget + returnPath });
+    }
   },
   openFloor() {
     if (!this.data.floorTopic) return;
+    if (this.data.returningToOrigin) {
+      const pages = getCurrentPages();
+      for (let index = pages.length - 2; index >= 0; index -= 1) {
+        const page = pages[index];
+        const query = page.query || {};
+        if (page.route === "pages/discussion/detail" && Number(page.topicId || query.topicId) === this.data.floorTopic &&
+            Number(page.postNumber || query.postNumber) === this.data.floorPost) {
+          wx.navigateBack({ delta: pages.length - 1 - index });
+          return;
+        }
+      }
+    }
     wx.navigateTo({ url: `/pages/discussion/detail?topicId=${this.data.floorTopic}&postNumber=${this.data.floorPost}` });
   }
 });

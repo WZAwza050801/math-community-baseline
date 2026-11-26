@@ -18,7 +18,7 @@ function positiveId(value) {
 Page({
   data: { ...discussionView(null), showNewsFallback: false },
   ...readLifecycle(
-    (page) => ({ title: "", posts: [], targetState: "loading", targetPostNumber: page.postNumber, problemUid: "", message: "", notice: "" }),
+    (page) => ({ title: "", posts: [], targetState: "loading", targetPostNumber: page.postNumber, problemUid: "", problemUids: [], message: "", notice: "" }),
     { ...discussionView(null, "数据来源已变化，请重试。"), notice: "" }
   ),
   onLoad(query) {
@@ -71,6 +71,13 @@ Page({
         wx.pageScrollTo({ selector: `#post-${this.postNumber}`, duration: 0 });
       }
     });
+  },
+  openProblem(event) {
+    const uid = event.currentTarget.dataset.uid;
+    const visible = this.data.targetState === "visible" &&
+      (this.data.posts || []).some((post) => Number(post.postNumber) === this.postNumber);
+    if (!visible || !(this.data.problemUids || []).includes(uid)) return;
+    wx.navigateTo({ url: `/pages/problems/detail?uid=${encodeURIComponent(uid)}&topicId=${this.topicId}&postNumber=${this.postNumber}` });
   },
   question(event) {
     const number = event.currentTarget.dataset.number;

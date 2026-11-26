@@ -8,7 +8,7 @@
     <view>{{item.statement}}</view>
     <view wx:if="{{item.assumptions}}">假设：{{item.assumptions}}</view>
     <view wx:if="{{sourceId}}" class="row" bindtap="openSource">查看来源</view>
-    <view wx:if="{{floorTopic}}" class="row" bindtap="openFloor">返回第 {{floorPost}} 楼</view>
+    <view wx:if="{{floorTopic}}" class="row" bindtap="openFloor">{{returningToOrigin ? '返回' : '查看相关讨论'}}第 {{floorPost}} 楼</view>
     <view wx:if="{{item.events.length}}" class="meta">事件记录的接纳状态不等于原题总体已核验；请同时查看范围和后续更正。</view>
     <view wx:for="{{item.events}}" wx:for-item="event" wx:key="id" class="panel">
       <view>{{event.id}} · {{event.occurredOn || '日期未注明'}}（精度：{{event.datePrecisionLabel}}）· {{event.typeLabel}}</view>

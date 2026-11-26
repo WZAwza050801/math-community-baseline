@@ -63,6 +63,15 @@ test("source return pops to the already-open matching floor", async () => {
   assert.deepEqual(mounted.navigation, [{ type: "back", delta: 2 }]);
 });
 
+test("source return recognizes the existing discussion's loaded floor", async () => {
+  const source = { id: "source-01", title: "合成讲义", locator: "第 2 节", problemUid: "Q-A" };
+  const discussion = { route: "pages/discussion/detail", topicId: 102, postNumber: 4 };
+  const mounted = mountSourcePage({ stack: [{}, discussion, {}, {}], source });
+  await mounted.definition.onLoad.call(mounted.page, { id: "source-01", topicId: "102", postNumber: "4" });
+  mounted.definition.back.call(mounted.page);
+  assert.deepEqual(mounted.navigation, [{ type: "back", delta: 2 }]);
+});
+
 test("problem source link preserves the associated discussion floor", () => {
   let definition;
   const navigation = [];
@@ -71,7 +80,7 @@ test("problem source link preserves the associated discussion floor", () => {
   const modulePath = require.resolve("../pages/problems/detail");
   delete require.cache[modulePath];
   require(modulePath);
-  definition.openSource.call({ data: { sourceId: "source-01", floorTopic: 102, floorPost: 3 } });
+  definition.openSource.call({ data: { sourceId: "source-01", floorTopic: 102, floorPost: 3, returningToOrigin: true } });
   assert.deepEqual(navigation, [{
     url: "/pages/source/index?id=source-01&topicId=102&postNumber=3"
   }]);

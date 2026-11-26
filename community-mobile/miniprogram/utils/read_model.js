@@ -33,6 +33,7 @@ function discussionView(payload, message) {
       targetState: "error",
       targetPostNumber: null,
       problemUid: "",
+      problemUids: [],
       message: message || "这个讨论暂时不能读取。",
       longFormula: false
     };
@@ -46,12 +47,16 @@ function discussionView(payload, message) {
       contentBlocks: contentBlocks(source)
     };
   });
+  const problemUids = Array.isArray(payload.problemUids)
+    ? payload.problemUids.filter((uid) => typeof uid === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(uid))
+    : [];
   return {
     title: payload.topic && payload.topic.title ? payload.topic.title : "",
     posts,
     targetState: payload.targetState || "visible",
     targetPostNumber: payload.targetPostNumber,
-    problemUid: (payload.problemUids || [])[0] || "",
+    problemUid: problemUids[0] || "",
+    problemUids,
     message: payload.targetState === "missing" ? "没有这一楼。" : payload.targetState === "withdrawn" ? "这一楼已经撤下。" : "",
     longFormula: posts.some((post) => post.longFormula)
   };
@@ -78,12 +83,16 @@ function sourceView(payload, message) {
   return { source: payload, state: "ok", message: "" };
 }
 
-function problemView(payload, message) {
+function problemView(payload, message, origin) {
   if (!payload) {
-    return { item: null, message: message || "没有这个公开问题。", sourceId: "", floorTopic: null, floorPost: null };
+    return { item: null, message: message || "没有这个公开问题。", sourceId: "", floorTopic: null, floorPost: null, returningToOrigin: false };
   }
   const source = (payload.sources || [])[0] || null;
-  const floor = (payload.discussions || [])[0] || null;
+  const discussions = Array.isArray(payload.discussions) ? payload.discussions : [];
+  const returningToOrigin = Boolean(origin && Number.isSafeInteger(origin.topicId) && origin.topicId > 0 &&
+    Number.isSafeInteger(origin.postNumber) && origin.postNumber > 0 &&
+    discussions.some((item) => item.topicId === origin.topicId));
+  const floor = returningToOrigin ? origin : discussions[0] || null;
   const events = Array.isArray(payload.events) ? payload.events : [];
   const superseded = Object.create(null);
   for (const event of events) {
@@ -126,7 +135,8 @@ function problemView(payload, message) {
     message: "",
     sourceId: source ? source.id : "",
     floorTopic: floor ? floor.topicId : null,
-    floorPost: floor ? floor.postNumber : null
+    floorPost: floor ? floor.postNumber : null,
+    returningToOrigin
   };
 }
 
