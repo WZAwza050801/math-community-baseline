@@ -159,6 +159,25 @@ function closureBody(input) {
   };
 }
 
+const closingAccounts = new Set();
+const closedAccounts = new Set();
+function closureKey(server, owner) { return JSON.stringify([server, String(owner)]); }
+function beginAccountClosure(server, owner) {
+  const key = closureKey(server, owner);
+  if (closingAccounts.has(key)) return false;
+  closingAccounts.add(key);
+  return true;
+}
+function endAccountClosure(server, owner, confirmed) {
+  const key = closureKey(server, owner);
+  if (confirmed) closedAccounts.add(key);
+  closingAccounts.delete(key);
+}
+function accountClosurePending(server, owner) {
+  const key = closureKey(server, owner);
+  return closingAccounts.has(key) || closedAccounts.has(key);
+}
+
 function memberRoutes() {
   return {
     login: "/pages/auth/index",
@@ -227,6 +246,9 @@ module.exports = {
   newsSubmissionBody,
   appealBody,
   closureBody,
+  beginAccountClosure,
+  endAccountClosure,
+  accountClosurePending,
   memberRoutes,
   callApi
 };

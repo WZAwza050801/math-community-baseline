@@ -12,6 +12,13 @@ import 'package:material_ui/material_ui.dart';
 class _MemoryReportStore extends ReportStore {
   final records = <String, Map<String, dynamic>>{};
   bool failSave = false;
+  @override
+  Future<ReportClearResult> clearAccount(String origin, String owner) async {
+    final prefix = '$origin/$owner/';
+    final keys = records.keys.where((item) => item.startsWith(prefix)).toList();
+    for (final item in keys) { records.remove(item); }
+    return ReportClearResult(removed: keys.length, unidentifiable: 0);
+  }
   String key(String origin, String owner, int topicId, int postNumber) => '$origin/$owner/$topicId/$postNumber';
   @override
   Future<Map<String, dynamic>?> load(String origin, String owner, int topicId, int postNumber) async {

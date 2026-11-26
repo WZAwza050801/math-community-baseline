@@ -1,4 +1,4 @@
-const { reportBody } = require("../../utils/client");
+const { reportBody, accountClosurePending } = require("../../utils/client");
 const { loadSession, origin, request } = require("../../utils/net");
 
 function ownerOf(session) {
@@ -133,6 +133,10 @@ Page({
       wx.navigateTo({ url: "/pages/auth/index" });
       return;
     }
+    if (accountClosurePending(origin(), owner)) {
+      this.setData({ message: "账号注销处理中或已注销，请确认账号状态后再操作。" });
+      return;
+    }
     if (this.storageError || this.data.storageCorrupt) {
       this.setData({ message: "无法读取本地举报记录，请检查存储后重试。" });
       return;
@@ -192,6 +196,10 @@ Page({
         return;
       }
       if (result.body.found === false) result = null;
+    }
+    if (!result && accountClosurePending(server, owner)) {
+      this.setData({ submitting: false, message: "账号注销处理中或已注销，请确认账号状态后再操作。" });
+      return;
     }
     if (!result) result = await request("/api/v1/reports", { method: "POST", json: this.pendingBody });
     if (!current()) return;

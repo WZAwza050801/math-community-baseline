@@ -1,4 +1,5 @@
-const { appealBody, closureBody, logoutSession, expireSession, publicUserView, rememberDraft } = require("../../utils/client");
+const { appealBody, closureBody, logoutSession, expireSession, publicUserView, rememberDraft,
+  beginAccountClosure, endAccountClosure } = require("../../utils/client");
 const { loadSession, saveSession, request, origin } = require("../../utils/net");
 
 function sameSession(a, b) {
@@ -8,6 +9,23 @@ function sameSession(a, b) {
 
 function ownerKey(server, session) {
   return session.user ? `${server}\u0000${session.user.forumUserId}` : null;
+}
+
+function reportKeys(server, owner) {
+  if (typeof wx.getStorageInfoSync !== "function") throw new Error("storage enumeration unavailable");
+  const prefix = `community.report.pending.${encodeURIComponent(server)}.${encodeURIComponent(owner)}.`;
+  return wx.getStorageInfoSync().keys.filter((key) =>
+    typeof key === "string" && key.startsWith(prefix) && /^[1-9]\d*\.[1-9]\d*$/.test(key.slice(prefix.length)));
+}
+
+function snapshotReports(server, owner) {
+  const records = new Map();
+  let failed = false;
+  for (const key of reportKeys(server, owner)) {
+    try { records.set(key, JSON.stringify(wx.getStorageSync(key))); }
+    catch (_) { failed = true; }
+  }
+  return { records, failed };
 }
 
 function emptyPrivate() {
@@ -243,32 +261,90 @@ Page({
     });
   },
   async closeAccount() {
-    const context = this.privateContext();
-    if (!context) return;
-    const { session } = context;
-    const result = await request("/api/v1/account/closure", {
-      method: "POST",
-      json: closureBody({
-        email: this.data.closureEmail.trim(),
-        password: this.data.closurePassword,
-        confirmation: this.data.confirmation.trim(),
-        intentId: `mp-close-${session.user ? session.user.forumUserId : "guest"}`
-      })
-    });
-    if (!this.privateCurrent(context)) return;
-    if (!result.ok) {
-      this.setData({ message: (result.error && result.error.message) || "没有注销。" });
+    let context;
+    try { context = this.privateContext(); } catch (_) {
+      this.setData({ message: "无法读取本机登录状态，请检查存储后再操作。" });
       return;
     }
-    const next = logoutSession(loadSession());
-    saveSession(next);
-    this.refreshEpoch = (this.refreshEpoch || 0) + 1;
-    this.displayOwner = null;
-    this.setData({
-      ...emptyPrivate(),
-      hasSuspendedDrafts: Boolean(next.suspendedDrafts && next.suspendedDrafts.length),
-      message: `注销回执 ${result.body.closureId}。网页、小程序和 App 的登录都已失效。`
-    });
+    if (!context) return;
+    const { session, server } = context;
+    const owner = session.user.forumUserId;
+    if (!beginAccountClosure(server, owner)) return;
+    let captured = null;
+    let confirmed = false;
+    try { captured = snapshotReports(server, owner); } catch (_) { /* Continue the server request; report cleanup failure later. */ }
+    try {
+      const result = await request("/api/v1/account/closure", {
+        method: "POST",
+        json: closureBody({
+          email: this.data.closureEmail.trim(),
+          password: this.data.closurePassword,
+          confirmation: this.data.confirmation.trim(),
+          intentId: `mp-close-${session.user ? session.user.forumUserId : "guest"}`
+        })
+      });
+      if (!result.ok || !result.body || typeof result.body.closureId !== "string" || !result.body.closureId.trim()) {
+        if (!this.privateCurrent(context)) return;
+        const unknown = result.ok || !result.status || result.status >= 500 || result.status === 409;
+        this.setData({ message: unknown ? "注销结果尚未确认，请检查账号状态后再操作。" : (result.error && result.error.message) || "没有注销。" });
+        return;
+      }
+      confirmed = true;
+      let cleanupFailed = captured === null || captured.failed;
+      try {
+        for (const key of reportKeys(server, owner)) {
+          try {
+            if (captured && captured.records.has(key) && JSON.stringify(wx.getStorageSync(key)) === captured.records.get(key)) {
+              wx.removeStorageSync(key);
+            } else cleanupFailed = true;
+          } catch (_) { cleanupFailed = true; }
+        }
+      } catch (_) { cleanupFailed = true; }
+      let currentSession;
+      try { currentSession = loadSession(); } catch (_) {
+        this.setData({ message: "账号已注销，但本机资料未能读取或清除，请检查本机存储。" });
+        return;
+      }
+      if (!sameSession(session, currentSession) || origin() !== server) {
+        const currentOwner = currentSession.user && currentSession.user.forumUserId;
+        if (String(currentOwner) !== String(owner) || origin() !== server) {
+          const suspended = currentSession.suspendedDrafts;
+          if (Array.isArray(suspended)) {
+            const remaining = suspended.filter((item) =>
+              !item || String(item.owner) !== String(owner) || item.server !== server);
+            if (remaining.length !== suspended.length) {
+              const next = { ...currentSession };
+              if (remaining.length) next.suspendedDrafts = remaining;
+              else delete next.suspendedDrafts;
+              try { saveSession(next); } catch (_) { cleanupFailed = true; }
+            }
+          }
+        }
+        if (cleanupFailed) this.setData({ message: "此前已注销账号的本机资料未能全部清除，请检查存储。" });
+        return;
+      }
+      const next = logoutSession(currentSession);
+      if (Array.isArray(next.suspendedDrafts)) {
+        next.suspendedDrafts = next.suspendedDrafts.filter((item) =>
+          !item || String(item.owner) !== String(owner) || item.server !== server);
+        if (!next.suspendedDrafts.length) delete next.suspendedDrafts;
+      }
+      try { saveSession(next); } catch (_) {
+        this.setData({ message: "账号已注销，本机登录状态未能清除，请检查本机存储。" });
+        return;
+      }
+      this.refreshEpoch = (this.refreshEpoch || 0) + 1;
+      this.displayOwner = null;
+      this.setData({
+        ...emptyPrivate(),
+        hasSuspendedDrafts: Boolean(next.suspendedDrafts && next.suspendedDrafts.length),
+        message: `注销回执 ${result.body.closureId}。网页、小程序和 App 的登录都已失效。${cleanupFailed ? "本机举报记录未能全部清除，请检查存储。" : ""}`
+      });
+    } catch (_) {
+      this.setData({ message: confirmed
+        ? "账号已注销，但本机资料未能读取或清除，请检查本机存储。"
+        : "注销结果尚未确认，本机记录已保留。请检查账号状态后再操作。" });
+    } finally { endAccountClosure(server, owner, confirmed); }
   },
   compose() {
     wx.navigateTo({ url: "/pages/composer/index?mode=proof&communityId=number-theory&problemUid=Q-A" });

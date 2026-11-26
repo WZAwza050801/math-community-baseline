@@ -591,8 +591,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     final owner = replyOwner.value;
     final store = api?.replyDraftStore;
     if (store == null) return true;
-    if (owner == null || !replyOpen.value || !replyStorageReady(api, owner) ||
-        api!.token == null || _accountKey(api.user) != owner || api.origin != replyOrigin.value ||
+    if (owner == null || !replyOpen.value || !replyStorageReady(api, owner) || api!.accountClosedLocally(owner) ||
+        api.token == null || _accountKey(api.user) != owner || api.origin != replyOrigin.value ||
         replyDiskRevision == null) {
       return false;
     }
@@ -927,6 +927,10 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       setState(() => replyMessage = '请先登录。');
       return;
     }
+    if (api!.accountClosedLocally(owner)) {
+      setState(() => replyMessage = '账号已注销，请重新验证登录状态。');
+      return;
+    }
     if (!syncReplyDraft(api)) {
       setState(() {
         replySyncError = true;
@@ -955,7 +959,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       replyExcerpt.value = source.length > 80 ? source.substring(0, 80) : source;
       replyIntent.value = _newReplyIntent();
       replyOwner.value = owner;
-      replyOrigin.value = api!.origin;
+      replyOrigin.value = api.origin;
       replyOpen.value = true;
       replySubmitted.value = false;
       replyMessage = '';
@@ -966,7 +970,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   Future<void> submitReply() async {
     final api = replyApi;
     if (submittingReply || replySubmitted.value) return;
-    if (api?.token == null || _accountKey(api?.user) != replyOwner.value || api?.origin != replyOrigin.value) {
+    if (api?.token == null || _accountKey(api?.user) != replyOwner.value || api?.origin != replyOrigin.value ||
+        api!.accountClosedLocally(replyOwner.value)) {
       setState(() => replyMessage = '请使用原账号登录后继续。');
       return;
     }
@@ -979,14 +984,14 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       setState(() => replyMessage = '请填写回复内容。');
       return;
     }
-    final requestToken = api!.token;
+    final requestToken = api.token;
     final requestOwner = replyOwner.value;
     final requestOrigin = replyOrigin.value;
     final requestIntent = replyIntent.value;
     final requestExcerpt = replyExcerpt.value;
     final operation = ++replyOperation;
     bool current() => mounted && identical(replyApi, api) && replyOperation == operation &&
-        api.token == requestToken && _accountKey(api.user) == requestOwner &&
+        api.token == requestToken && _accountKey(api.user) == requestOwner && !api.accountClosedLocally(requestOwner) &&
         replyOwner.value == requestOwner && replyOrigin.value == requestOrigin &&
         replyIntent.value == requestIntent;
     final recovering = replyPending.value;
@@ -1141,9 +1146,10 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     final api = replyApi;
     final owner = api?.token == null ? null : _accountKey(api?.user);
     final origin = owner == null ? null : api!.origin;
-    final replyMatches = owner != null && owner == replyOwner.value && origin == replyOrigin.value;
+    final replyMatches = owner != null && owner == replyOwner.value && origin == replyOrigin.value &&
+        !api!.accountClosedLocally(owner);
     if (owner != replyOwner.value || origin != replyOrigin.value) scheduleReplySync();
-    if (replyMatches && api!.replyDraftStore != null &&
+    if (replyMatches && api.replyDraftStore != null &&
         (replyDiskKey != replyStorageKey(api, owner) || !identical(replyDiskStore, api.replyDraftStore))) {
       scheduleReplyDiskLoad(api, owner);
     }
@@ -2733,11 +2739,11 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
 
   bool get canUseProofDraft =>
       currentAccountKey != null && currentAccountKey == proofOwner.value &&
-      proofOrigin.value == widget.api?.origin;
+      proofOrigin.value == widget.api?.origin && !widget.api!.accountClosedLocally(currentAccountKey);
 
   bool get canUseRevisionDraft =>
       currentAccountKey != null && currentAccountKey == revisionOwner.value &&
-      revisionOrigin.value == widget.api?.origin;
+      revisionOrigin.value == widget.api?.origin && !widget.api!.accountClosedLocally(currentAccountKey);
 
   List<Map<String, dynamic>>? readSavedDrafts() {
     try {
@@ -3013,6 +3019,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         setState(() => message = '登录信息缺少账号标识，请重试。');
         return;
       }
+      if (api.accountClosedLocally(accountKey)) {
+        setState(() => message = '账号已注销，请重新验证登录状态。');
+        return;
+      }
       nickname.text = user['nickname'] as String? ?? '';
       bio.text = user['bio'] as String? ?? '';
       researchAreas.text = ((user['researchAreas'] as List?) ?? const []).join(
@@ -3263,7 +3273,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     final requestOwner = revisionOwner.value;
     final operation = ++revisionOperation;
     bool current() => mounted && identical(widget.api, api) && api.token == requestToken &&
-        _accountKey(api.user) == requestOwner && revisionOwner.value == requestOwner &&
+        _accountKey(api.user) == requestOwner && !api.accountClosedLocally(requestOwner) && revisionOwner.value == requestOwner &&
         revisionOrigin.value == api.origin && revisionOperation == operation;
     final recoveringUnknown = revisionResultPending.value;
     var checkingStatus = recoveringUnknown;
@@ -3395,7 +3405,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     final requestOwner = proofOwner.value;
     final operation = ++proofOperation;
     bool current() => mounted && identical(widget.api, api) && api.token == requestToken &&
-        _accountKey(api.user) == requestOwner && proofOwner.value == requestOwner &&
+        _accountKey(api.user) == requestOwner && !api.accountClosedLocally(requestOwner) && proofOwner.value == requestOwner &&
         proofOrigin.value == api.origin && proofOperation == operation;
     final recoveringUnknown = proofResultPending.value;
     setState(() {
@@ -3559,19 +3569,39 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       );
       var replyDraftCleanupFailed = false;
       if (closedOwner != null && (api.replyDraftStore != null || api.accountDraftStore != null)) {
-        try {
-          if (api.accountDraftStore != null) {
+        if (api.accountDraftStore != null) {
+          try {
             await api.accountDraftStore!.clearAccount(api.origin, closedOwner);
+          } catch (_) {
+            replyDraftCleanupFailed = true;
           }
-          if (api.replyDraftStore != null &&
-              !identical(api.accountDraftStore?.backing, api.replyDraftStore)) {
+        }
+        if (api.replyDraftStore != null &&
+            !identical(api.accountDraftStore?.backing, api.replyDraftStore)) {
+          try {
             await api.replyDraftStore!.clearAccount(api.origin, closedOwner);
+          } catch (_) {
+            replyDraftCleanupFailed = true;
           }
-        } catch (_) {
-          replyDraftCleanupFailed = true;
         }
       }
-      if (!mounted || !identical(widget.api, api) || api.token != null) return;
+      var reportCleanupFailed = closedOwner == null;
+      var unidentifiedReports = 0;
+      if (closedOwner != null) {
+        try {
+          final reportCleanup = await api.reportStore.clearAccount(api.origin, closedOwner);
+          unidentifiedReports = reportCleanup.unidentifiable;
+        } catch (_) {
+          reportCleanupFailed = true;
+        }
+      }
+      if (!mounted || !identical(widget.api, api)) return;
+      if (api.token != null) {
+        if (replyDraftCleanupFailed || reportCleanupFailed || unidentifiedReports > 0) {
+          setState(() => message = '先前账号已注销，但部分本机记录未能清除或无法确认归属。');
+        }
+        return;
+      }
       setState(() {
         final records = readSavedDrafts();
         if (records != null) {
@@ -3594,10 +3624,20 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         researchAreas.clear();
         message = '注销回执 ${result['closureId']}。网页、小程序和 App 的登录都已失效。'
             '${records == null ? '本机部分草稿记录无法读取，请检查或清除本机待恢复草稿。' : ''}'
-            '${replyDraftCleanupFailed ? '本机草稿未能全部清除，请检查应用存储。' : ''}';
+            '${replyDraftCleanupFailed ? '本机草稿未能全部清除，请检查应用存储。' : ''}'
+            '${reportCleanupFailed ? '本机举报记录未能全部清除，请检查应用存储。' : ''}'
+            '${unidentifiedReports > 0 ? '部分旧版举报记录无法确认归属，已保留。' : ''}';
       });
     } on ApiException catch (error) {
-      if (mounted && api.token == requestToken) setState(() => message = error.message);
+      if (mounted && identical(widget.api, api) && api.token == requestToken) {
+        setState(() => message = error.status == 0 || error.status >= 500 || error.status == 409
+            ? '注销结果尚未确认，本机记录已保留。请检查账号状态后再操作。'
+            : error.message);
+      }
+    } catch (_) {
+      if (mounted && identical(widget.api, api) && api.token == requestToken) {
+        setState(() => message = '注销结果尚未确认，本机记录已保留。请检查账号状态后再操作。');
+      }
     }
   }
 
@@ -4247,7 +4287,8 @@ class _ReportDialogState extends State<_ReportDialog> {
   bool pending = false;
   bool submitted = false;
 
-  bool get sameSession => widget.api.token == token && _accountKey(widget.api.user) == owner;
+  bool get sameSession => widget.api.token == token && _accountKey(widget.api.user) == owner &&
+      !widget.api.accountClosedLocally(owner);
 
   void lockChangedSession() {
     setState(() {

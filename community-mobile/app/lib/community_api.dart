@@ -26,6 +26,10 @@ class CommunityApi {
   String? token;
   Map<String, dynamic>? user;
   int _authOperation = 0;
+  int _closureEpoch = 0;
+  final Set<String> _closedAccounts = {};
+
+  bool accountClosedLocally(String? owner) => owner != null && _closedAccounts.contains(owner);
 
   Future<Map<String, dynamic>> getPublic(String path) {
     return _send('GET', path, null, null);
@@ -52,6 +56,7 @@ class CommunityApi {
   Future<Map<String, dynamic>> login(String email, String password) async {
     final operation = ++_authOperation;
     final previousToken = token;
+    final closureEpoch = _closureEpoch;
     final body = await _send('POST', '/api/v1/auth/login', {
       'email': email,
       'password': password,
@@ -59,6 +64,8 @@ class CommunityApi {
     if (operation == _authOperation && token == previousToken) {
       token = body['token'] as String?;
       user = body['user'] as Map<String, dynamic>?;
+      final owner = user?['forumUserId']?.toString();
+      if (token != null && owner != null && closureEpoch == _closureEpoch) _closedAccounts.remove(owner);
     }
     return body;
   }
@@ -172,12 +179,20 @@ class CommunityApi {
   }) async {
     final operation = ++_authOperation;
     final previousToken = token;
+    final closedOwner = user?['forumUserId']?.toString();
     final body = await _send('POST', '/api/v1/account/closure', {
       'email': email,
       'password': password,
       'confirmation': confirmation,
       'intentId': intentId,
     }, previousToken);
+    if (body['closureId'] is! String || (body['closureId'] as String).trim().isEmpty) {
+      throw ApiException(0, '注销结果尚未确认，请检查账号状态后再操作。');
+    }
+    if (closedOwner != null) {
+      _closedAccounts.add(closedOwner);
+      _closureEpoch++;
+    }
     if (operation == _authOperation && token == previousToken) {
       token = null;
       user = null;

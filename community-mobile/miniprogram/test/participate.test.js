@@ -348,6 +348,80 @@ test("report page recovers a lost response against the isolated site", async () 
   assert.ok(reopened.data.message.includes(acceptedId));
 });
 
+test("confirmed closure clears only its pending report against the isolated site", async () => {
+  const email = "l77.report.close@outside.example";
+  const secret = "mailbox-pass";
+  const registered = await callApi(fetch, origin, {
+    method: "POST", path: "/api/v1/auth/register",
+    json: { email, handle: "l77-report-close", nickname: "注销联验账号", password: secret }
+  });
+  assert.equal(registered.status, 200, JSON.stringify(registered.body));
+  const mailbox = await callApi(fetch, origin, { path: "/api/v1/demo/mailbox" });
+  const verification = mailbox.body.items.find((item) => item.email === email && !item.consumed);
+  assert.ok(verification);
+  assert.equal((await callApi(fetch, origin, { method: "POST", path: "/api/v1/auth/verify", json: { token: verification.token } })).status, 200);
+  const session = await login(email, secret);
+  const otherSession = await login("lin.an@campus.example");
+  const storage = new Map([["community.session", JSON.stringify(session)]]);
+  const otherKey = `community.report.pending.${encodeURIComponent(origin)}.${encodeURIComponent(otherSession.user.forumUserId)}.102.2`;
+  const otherRecord = { topicId: 102, postNumber: 2, ruleCode: "spam", note: "另一账号", intentId: "l77-other" };
+  storage.set(otherKey, otherRecord);
+  let definition;
+  let reportPosts = 0;
+  global.getApp = () => ({ globalData: { apiBase: origin } });
+  global.Page = (page) => { definition = page; };
+  global.wx = {
+    getStorageSync: (key) => storage.get(key),
+    setStorageSync: (key, value) => storage.set(key, value),
+    removeStorageSync: (key) => storage.delete(key),
+    getStorageInfoSync: () => ({ keys: [...storage.keys()] }),
+    request(options) {
+      fetch(options.url, {
+        method: options.method, headers: options.header,
+        body: options.data ? JSON.stringify(options.data) : undefined
+      }).then(async (response) => {
+        const data = await response.json();
+        if (options.url.endsWith("/api/v1/reports") && options.method === "POST") {
+          reportPosts++;
+          if (response.status !== 200) throw Error(`report status ${response.status}`);
+          options.fail({ errMsg: "simulated lost report response" });
+        } else options.success({ statusCode: response.status, data });
+      }).catch((error) => options.fail({ errMsg: String(error) }));
+    }
+  };
+  const reportModule = require.resolve("../pages/report/index");
+  delete require.cache[reportModule];
+  require(reportModule);
+  const reportPage = Object.assign({}, definition, { data: { ...definition.data }, setData(value) { Object.assign(this.data, value); } });
+  reportPage.onLoad({ topicId: "102", postNumber: "2" });
+  reportPage.choose({ currentTarget: { dataset: { code: "abuse" } } });
+  reportPage.edit({ detail: { value: "L77 隔离举报" } });
+  await reportPage.submit();
+  assert.equal(reportPosts, 1);
+  assert.equal(reportPage.data.submissionPending, true);
+  const ownerKey = reportPage.storageKey;
+  const pending = storage.get(ownerKey);
+  assert.ok(pending && pending.intentId);
+  const receipt = await as(session, `/api/v1/me/submissions/report/${encodeURIComponent(pending.intentId)}`);
+  assert.equal(receipt.body.found, true, JSON.stringify(receipt.body));
+
+  const meModule = require.resolve("../pages/me/index");
+  delete require.cache[meModule];
+  require(meModule);
+  const me = Object.assign({}, definition, {
+    data: { ...definition.data, closureEmail: email, closurePassword: secret, confirmation: "注销社区账号" },
+    displayOwner: `${origin}\u0000${session.user.forumUserId}`,
+    setData(value) { Object.assign(this.data, value); }
+  });
+  await me.closeAccount();
+  assert.match(me.data.message, /注销回执/);
+  assert.equal(storage.has(ownerKey), false);
+  assert.deepEqual(storage.get(otherKey), otherRecord);
+  assert.equal(JSON.parse(storage.get("community.session")).token, null);
+  assert.equal((await as(session, "/api/v1/me")).status, 401);
+  assert.equal((await as(otherSession, "/api/v1/me")).status, 200);
+});
+
 test("same account, problem and floor across the shared client", async () => {
   const home = await callApi(fetch, origin, { path: "/api/v1/home" });
   assert.deepEqual(home.body.topTopics.map((item) => item.id), demo.topTopicIds);
