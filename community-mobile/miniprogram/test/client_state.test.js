@@ -4,6 +4,7 @@ const {
   createSession,
   loginSession,
   logoutSession,
+  expireSession,
   rememberDraft,
   readDraft,
   isCurrent,
@@ -14,6 +15,26 @@ const {
   questionBody,
   newsSubmissionBody
 } = require("../utils/client");
+
+test("expired drafts return only to the same account and server", () => {
+  const a = loginSession(createSession(), { token: "a", user: { forumUserId: "a" } });
+  const withDraft = rememberDraft(a, "proof", { title: "A private draft" });
+  const expired = expireSession(withDraft, "http://127.0.0.1:8000");
+  assert.equal(expired.token, null);
+  assert.deepEqual(expired.drafts, {});
+  const same = loginSession(expired, { token: "new", user: { forumUserId: "a" } }, "http://127.0.0.1:8000");
+  assert.equal(readDraft(same, "proof").title, "A private draft");
+  const other = loginSession(expired, { token: "b", user: { forumUserId: "b" } }, "http://127.0.0.1:8000");
+  assert.equal(readDraft(other, "proof"), undefined);
+  const bDraft = rememberDraft(other, "proof", { title: "B private draft" });
+  const bothExpired = expireSession(bDraft, "http://127.0.0.1:8000");
+  const aAgain = loginSession(bothExpired, { token: "a2", user: { forumUserId: "a" } }, "http://127.0.0.1:8000");
+  assert.equal(readDraft(aAgain, "proof").title, "A private draft");
+  const bAgain = loginSession(logoutSession(aAgain), { token: "b2", user: { forumUserId: "b" } }, "http://127.0.0.1:8000");
+  assert.equal(readDraft(bAgain, "proof").title, "B private draft");
+  const server = loginSession(expired, { token: "new", user: { forumUserId: "a" } }, "http://127.0.0.1:8001");
+  assert.equal(readDraft(server, "proof"), undefined);
+});
 
 test("switching accounts drops the previous draft", () => {
   let session = loginSession(createSession(), {

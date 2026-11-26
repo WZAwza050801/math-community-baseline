@@ -4,11 +4,15 @@ function createSession() {
   return { token: null, user: null, generation: 0, drafts: {} };
 }
 
-function loginSession(session, body) {
+function loginSession(session, body, server) {
   const user = body && body.user;
   if (!user || !user.forumUserId || !body.token) return session;
   const same = session.user && session.user.forumUserId === user.forumUserId;
-  return {
+  const suspended = Array.isArray(session.suspendedDrafts) ? session.suspendedDrafts : [];
+  const recover = server && suspended.find((item) =>
+    item && item.owner === user.forumUserId && item.server === server);
+  const remaining = recover ? suspended.filter((item) => item !== recover) : suspended;
+  const next = {
     token: body.token,
     user: {
       forumUserId: user.forumUserId,
@@ -18,12 +22,29 @@ function loginSession(session, body) {
       roles: user.roles || []
     },
     generation: session.generation + 1,
-    drafts: same ? session.drafts : {}
+    drafts: same ? session.drafts : recover ? recover.drafts : {}
   };
+  if (remaining.length) next.suspendedDrafts = remaining;
+  return next;
 }
 
 function logoutSession(session) {
-  return { token: null, user: null, generation: session.generation + 1, drafts: {} };
+  const next = { token: null, user: null, generation: session.generation + 1, drafts: {} };
+  if (Array.isArray(session.suspendedDrafts) && session.suspendedDrafts.length) {
+    next.suspendedDrafts = session.suspendedDrafts;
+  }
+  return next;
+}
+
+function expireSession(session, server) {
+  const cleared = logoutSession(session);
+  if (session.user && session.user.forumUserId && server && session.drafts && Object.keys(session.drafts).length) {
+    const existing = cleared.suspendedDrafts || [];
+    cleared.suspendedDrafts = existing.filter((item) =>
+      item.owner !== session.user.forumUserId || item.server !== server);
+    cleared.suspendedDrafts.push({ owner: session.user.forumUserId, server, drafts: session.drafts });
+  }
+  return cleared;
 }
 
 function rememberDraft(session, key, draft) {
@@ -180,6 +201,7 @@ module.exports = {
   createSession,
   loginSession,
   logoutSession,
+  expireSession,
   rememberDraft,
   readDraft,
   isCurrent,

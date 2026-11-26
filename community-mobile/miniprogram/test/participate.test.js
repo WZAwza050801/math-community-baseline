@@ -103,6 +103,63 @@ test.after(() => {
   }
 });
 
+test("logout response loss and revoked session recovery use the isolated server", async () => {
+  const session = await login("lin.an@campus.example");
+  session.drafts = { proof: { title: "合成草稿" } };
+  let stored = session;
+  let definition;
+  let loseLogout = true;
+  global.Page = (page) => { definition = page; };
+  global.getApp = () => ({ globalData: { apiBase: origin } });
+  global.wx = {
+    getStorageSync: () => JSON.stringify(stored),
+    setStorageSync: (_, value) => { stored = JSON.parse(value); },
+    request(options) {
+      fetch(options.url, {
+        method: options.method,
+        headers: options.header,
+        body: options.data ? JSON.stringify(options.data) : undefined
+      }).then(async (response) => {
+        const data = await response.json();
+        if (loseLogout && options.url.endsWith("/api/v1/auth/logout")) {
+          loseLogout = false;
+          options.fail({ errMsg: "simulated lost response" });
+        } else {
+          options.success({ statusCode: response.status, data });
+        }
+      }).catch(() => options.fail({ errMsg: "network unavailable" }));
+    }
+  };
+  const modulePath = require.resolve("../pages/me/index");
+  delete require.cache[modulePath];
+  require(modulePath);
+  const page = Object.assign({}, definition, {
+    data: { ...definition.data, signedIn: true },
+    setData(next) { Object.assign(this.data, next); }
+  });
+  await page.logout();
+  assert.equal(stored.token, session.token);
+  assert.equal((await as(session, "/api/v1/me")).status, 401);
+  assert.match(page.data.message, /未确认/);
+  await page.logout();
+  assert.equal(stored.token, null);
+  assert.deepEqual(stored.drafts, {});
+
+  stored = await login("lin.an@campus.example");
+  stored.drafts = { proof: { title: "待恢复草稿" } };
+  assert.equal((await as(stored, "/api/v1/auth/logout", { method: "POST" })).status, 200);
+  await page.refresh();
+  assert.equal(stored.token, null);
+  assert.equal(page.data.signedIn, false);
+  assert.equal(stored.suspendedDrafts[0].drafts.proof.title, "待恢复草稿");
+  const fresh = await callApi(fetch, origin, {
+    method: "POST", path: "/api/v1/auth/login",
+    json: { email: "lin.an@campus.example", password }
+  });
+  const recovered = loginSession(stored, fresh.body, origin);
+  assert.equal(recovered.drafts.proof.title, "待恢复草稿");
+});
+
 test("report page recovers a lost response against the isolated site", async () => {
   const session = await login("lin.an@campus.example");
   const storage = new Map();

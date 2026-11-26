@@ -1,5 +1,5 @@
-const { appealBody, closureBody, logoutSession, publicUserView, rememberDraft } = require("../../utils/client");
-const { loadSession, saveSession, request } = require("../../utils/net");
+const { appealBody, closureBody, logoutSession, expireSession, publicUserView, rememberDraft } = require("../../utils/client");
+const { loadSession, saveSession, request, origin } = require("../../utils/net");
 
 function sameSession(a, b) {
   return a.token === b.token && a.generation === b.generation &&
@@ -12,7 +12,7 @@ function emptyPrivate() {
     entries: [], notifications: [], trust: "", netPoints: "", nickname: "",
     bio: "", researchAreas: "", campusBadgeVisible: false, campusEligible: false,
     decisionId: "", reason: "", blockHandle: "", closureEmail: "",
-    closurePassword: "", confirmation: "", publicView: "", message: ""
+    closurePassword: "", confirmation: "", publicView: "", message: "", hasSuspendedDrafts: false
   };
 }
 
@@ -39,13 +39,15 @@ Page({
     closurePassword: "",
     confirmation: "",
     message: "",
-    publicView: ""
+    publicView: "",
+    hasSuspendedDrafts: false
   },
   onShow() {
     this.refresh();
   },
   async refresh() {
     const session = loadSession();
+    const server = origin();
     const epoch = this.refreshEpoch = (this.refreshEpoch || 0) + 1;
     const owner = session.user ? session.user.forumUserId : null;
     if (this.displayOwner !== owner) {
@@ -53,18 +55,31 @@ Page({
       this.setData(emptyPrivate());
     }
     if (!session.user) {
-      this.setData(emptyPrivate());
+      this.setData({ ...emptyPrivate(), hasSuspendedDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.length) });
       return;
     }
-    const current = () => this.refreshEpoch === epoch && sameSession(session, loadSession());
+    const current = () => this.refreshEpoch === epoch && sameSession(session, loadSession()) && origin() === server;
+    const accept = (result) => {
+      if (!current()) return false;
+      if (result.status !== 401) return true;
+      const expired = expireSession(loadSession(), server);
+      saveSession(expired);
+      this.refreshEpoch++;
+      this.displayOwner = null;
+      this.setData({ ...emptyPrivate(), hasSuspendedDrafts: Boolean(expired.suspendedDrafts && expired.suspendedDrafts.length),
+        message: expired.suspendedDrafts && expired.suspendedDrafts.length
+          ? "登录已失效，请重新登录。原账号草稿暂时保留在本机。"
+          : "登录已失效，请重新登录。" });
+      return false;
+    };
     const posts = await request("/api/v1/me/posts");
-    if (!current()) return;
+    if (!accept(posts)) return;
     const reputation = await request("/api/v1/me/reputation");
-    if (!current()) return;
+    if (!accept(reputation)) return;
     const notifications = await request("/api/v1/me/notifications");
-    if (!current()) return;
+    if (!accept(notifications)) return;
     const me = await request("/api/v1/me");
-    if (!current()) return;
+    if (!accept(me)) return;
     const profile = await request(`/api/v1/users/${session.user.handle}`);
     if (!current()) return;
     const visible = profile.ok ? publicUserView(profile.body) : null;
@@ -88,20 +103,46 @@ Page({
       campusBadgeVisible: Boolean(self.campusBadgeVisible),
       campusEligible: Boolean(self.campusEligible),
       publicView: visible ? `${visible.nickname} · ${visible.publicTrustLevel}` : "",
+      hasSuspendedDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.length),
       message: posts.ok ? "" : ((posts.error && posts.error.message) || "账号信息暂时不能读取。")
     });
   },
   login() {
     wx.navigateTo({ url: "/pages/auth/index" });
   },
+  discardSuspendedDrafts() {
+    const session = loadSession();
+    if (!session.suspendedDrafts || !session.suspendedDrafts.length) return;
+    const original = JSON.stringify(session.suspendedDrafts);
+    wx.showModal({
+      title: "清除本机草稿？",
+      content: "清除后无法恢复这些未发表的草稿。",
+      success: (answer) => {
+        if (!answer.confirm) return;
+        const current = loadSession();
+        if (!sameSession(session, current) || JSON.stringify(current.suspendedDrafts) !== original) return;
+        const next = { ...current };
+        delete next.suspendedDrafts;
+        saveSession(next);
+        this.setData({ hasSuspendedDrafts: false, message: "本机待恢复草稿已清除。" });
+      }
+    });
+  },
   async logout() {
     const session = loadSession();
-    await request("/api/v1/auth/logout", { method: "POST" });
-    if (!sameSession(session, loadSession())) return;
-    saveSession(logoutSession(session));
+    const server = origin();
+    const result = await request("/api/v1/auth/logout", { method: "POST" });
+    if (!sameSession(session, loadSession()) || origin() !== server) return;
+    if (!result.ok || !result.body || result.body.ok !== true) {
+      this.setData({ message: "退出结果未确认，请检查网络后重试。" });
+      return;
+    }
+    const next = logoutSession(loadSession());
+    saveSession(next);
     this.refreshEpoch = (this.refreshEpoch || 0) + 1;
     this.displayOwner = null;
-    this.setData({ ...emptyPrivate(), message: "已退出这一台设备，社区账号还在。" });
+    this.setData({ ...emptyPrivate(), hasSuspendedDrafts: Boolean(next.suspendedDrafts && next.suspendedDrafts.length),
+      message: "已退出这一台设备，社区账号还在。" });
   },
   editBlock(event) {
     this.setData({ blockHandle: event.detail.value });
@@ -145,11 +186,13 @@ Page({
       this.setData({ message: (result.error && result.error.message) || "没有注销。" });
       return;
     }
-    saveSession(logoutSession(session));
+    const next = logoutSession(loadSession());
+    saveSession(next);
     this.refreshEpoch = (this.refreshEpoch || 0) + 1;
     this.displayOwner = null;
     this.setData({
       ...emptyPrivate(),
+      hasSuspendedDrafts: Boolean(next.suspendedDrafts && next.suspendedDrafts.length),
       message: `注销回执 ${result.body.closureId}。网页、小程序和 App 的登录都已失效。`
     });
   },

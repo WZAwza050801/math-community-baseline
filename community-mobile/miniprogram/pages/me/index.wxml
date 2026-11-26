@@ -3,8 +3,10 @@
   <view wx:if="{{!signedIn}}">
     <view class="meta">访客可以阅读。发表证明、质疑、举报和查看风评需要登录。</view>
     <view class="row" bindtap="login">登录</view>
+    <view wx:if="{{hasSuspendedDrafts}}" class="row" bindtap="discardSuspendedDrafts">清除本机待恢复草稿</view>
   </view>
   <block wx:else>
+    <view wx:if="{{hasSuspendedDrafts}}" class="row" bindtap="discardSuspendedDrafts">清除本机待恢复草稿</view>
     <view class="meta">{{handle}} · {{emailVerified ? '邮箱已验证' : '邮箱未验证'}}</view>
     <view class="meta">公开身份：{{publicView}}</view>
     <view class="meta">本人风评 {{trust}} · {{netPoints}}</view>

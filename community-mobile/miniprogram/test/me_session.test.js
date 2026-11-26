@@ -12,7 +12,16 @@ function mount(respond) {
     setStorageSync(key, value) { stored = JSON.parse(value); },
     request(options) {
       requests.push(options);
-      Promise.resolve(respond(options)).then((data) => options.success({ statusCode: 200, data }));
+      try {
+        Promise.resolve(respond(options)).then(
+          (data) => options.success(data && data.__status
+            ? { statusCode: data.__status, data: data.body || {} }
+            : { statusCode: 200, data }),
+          () => options.fail({ errMsg: "network unavailable" })
+        );
+      } catch (_) {
+        options.fail({ errMsg: "network unavailable" });
+      }
     }
   };
   const path = require.resolve("../pages/me/index");
@@ -54,6 +63,126 @@ test("a delayed private response cannot replace the newer account page", async (
   assert.equal(mounted.page.data.entries[0].restrictionActive, true);
   assert.equal(mounted.page.data.entries[0].expiresAt, "2099-01-01T00:00:00Z");
   assert.equal(mounted.requests.filter((r) => r.header.Authorization === "Bearer session-a").length, 1);
+});
+
+test("logout failure keeps the session and draft so an uncertain result can be retried", async () => {
+  let attempt = 0;
+  const mounted = mount(() => {
+    if (++attempt === 1) throw new Error("network unavailable");
+    return { ok: true, accountClosed: false };
+  });
+  mounted.stored.drafts = { proof: { title: "待保存的草稿" } };
+  mounted.page.data.signedIn = true;
+  await mounted.page.logout();
+  assert.equal(mounted.stored.token, "session-a");
+  assert.equal(mounted.stored.drafts.proof.title, "待保存的草稿");
+  assert.equal(mounted.page.data.signedIn, true);
+  assert.match(mounted.page.data.message, /未确认.*重试/);
+  await mounted.page.logout();
+  assert.equal(mounted.stored.token, null);
+  assert.deepEqual(mounted.stored.drafts, {});
+  assert.equal(mounted.page.data.signedIn, false);
+  assert.match(mounted.page.data.message, /已退出/);
+});
+
+test("an invalid logout response is not reported as success", async () => {
+  const mounted = mount(() => ({}));
+  await mounted.page.logout();
+  assert.equal(mounted.stored.token, "session-a");
+  assert.match(mounted.page.data.message, /未确认.*重试/);
+});
+
+test("server-revoked session clears stale private data without affecting a new account", async () => {
+  for (const revokedAt of ["/me/posts", "/me/reputation", "/me/notifications", "/me"]) {
+    const mounted = mount((options) => {
+      if (options.url.endsWith(revokedAt)) return { __status: 401 };
+      if (options.url.endsWith("/me/posts")) return { topics: [{ title: "private" }], replies: [] };
+      if (options.url.endsWith("/me/reputation")) return { entries: [] };
+      if (options.url.endsWith("/me/notifications")) return { items: [] };
+      return { nickname: "Alice", researchAreas: [] };
+    });
+    mounted.stored.drafts = { proof: { title: "private draft" } };
+    mounted.page.data.topics = [{ title: "old private" }];
+    await mounted.page.refresh();
+    assert.equal(mounted.stored.token, null, revokedAt);
+    assert.deepEqual(mounted.stored.drafts, {}, revokedAt);
+    assert.equal(mounted.stored.suspendedDrafts[0].owner, "a", revokedAt);
+    assert.equal(mounted.stored.suspendedDrafts[0].drafts.proof.title, "private draft", revokedAt);
+    assert.deepEqual(mounted.page.data.topics, [], revokedAt);
+    assert.equal(mounted.page.data.signedIn, false, revokedAt);
+    assert.match(mounted.page.data.message, /登录.*失效/, revokedAt);
+  }
+});
+
+test("a stale 401 cannot clear a newly signed-in account", async () => {
+  let finish;
+  const mounted = mount(() => new Promise((resolve) => { finish = resolve; }));
+  const refresh = mounted.page.refresh();
+  mounted.stored = sessionB();
+  finish({ __status: 401 });
+  await refresh;
+  assert.equal(mounted.stored.token, "session-b");
+  assert.equal(mounted.stored.drafts.proof.title, "B draft");
+});
+
+test("401 preserves the latest draft written while refresh was in flight", async () => {
+  let finish;
+  const mounted = mount(() => new Promise((resolve) => { finish = resolve; }));
+  mounted.stored.drafts = { proof: { title: "旧草稿" } };
+  const pending = mounted.page.refresh();
+  mounted.stored.drafts.proof.title = "刚刚修改的草稿";
+  finish({ __status: 401 });
+  await pending;
+  assert.equal(mounted.stored.suspendedDrafts[0].drafts.proof.title, "刚刚修改的草稿");
+});
+
+test("ordinary network failure does not discard the account or draft", async () => {
+  const mounted = mount(() => { throw new Error("offline"); });
+  mounted.stored.drafts = { proof: { title: "保留" } };
+  await mounted.page.refresh();
+  assert.equal(mounted.stored.token, "session-a");
+  assert.equal(mounted.stored.drafts.proof.title, "保留");
+});
+
+test("a permission error is not treated as an expired login", async () => {
+  const mounted = mount(() => ({ __status: 403 }));
+  mounted.stored.drafts = { proof: { title: "保留" } };
+  await mounted.page.refresh();
+  assert.equal(mounted.stored.token, "session-a");
+  assert.equal(mounted.stored.drafts.proof.title, "保留");
+});
+
+test("expired session without drafts offers no draft recovery", async () => {
+  const mounted = mount(() => ({ __status: 401 }));
+  await mounted.page.refresh();
+  assert.equal(mounted.stored.suspendedDrafts, undefined);
+  assert.equal(mounted.page.data.hasSuspendedDrafts, false);
+});
+
+test("discarding a suspended draft requires confirmation and respects account changes", async () => {
+  const mounted = mount(() => ({ __status: 401 }));
+  mounted.stored.drafts = { proof: { title: "待确认草稿" } };
+  await mounted.page.refresh();
+  assert.equal(mounted.page.data.hasSuspendedDrafts, true);
+  let modal;
+  global.wx.showModal = (options) => { modal = options; };
+  mounted.page.discardSuspendedDrafts();
+  modal.success({ confirm: false });
+  assert.ok(mounted.stored.suspendedDrafts);
+  mounted.page.discardSuspendedDrafts();
+  const oldModal = modal;
+  mounted.stored = sessionB();
+  oldModal.success({ confirm: true });
+  assert.equal(mounted.stored.drafts.proof.title, "B draft");
+
+  const again = mount(() => ({ __status: 401 }));
+  again.stored.drafts = { proof: { title: "待确认草稿" } };
+  await again.page.refresh();
+  global.wx.showModal = (options) => { modal = options; };
+  again.page.discardSuspendedDrafts();
+  modal.success({ confirm: true });
+  assert.equal(again.stored.suspendedDrafts, undefined);
+  assert.equal(again.page.data.hasSuspendedDrafts, false);
 });
 
 test("a delayed logout cannot erase the next account session", async () => {
