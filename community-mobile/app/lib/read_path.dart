@@ -1125,6 +1125,16 @@ class _SourcePageState extends State<SourcePage> {
           ListTile(title: Text(item['note'] as String? ?? '')),
           if (item['locator'] is String)
             ListTile(title: Text(item['locator'] as String)),
+          if (item['problemUid'] is String && (item['problemUid'] as String).isNotEmpty)
+            ListTile(title: Text('关联问题：${item['problemUid']}')),
+          if (item['href'] is String && (item['href'] as String).isNotEmpty)
+            ListTile(
+              title: Text(item['href'] as String),
+              subtitle: TextButton(
+                onPressed: () => Clipboard.setData(ClipboardData(text: item['href'] as String)),
+                child: const Text('复制来源地址'),
+              ),
+            ),
         ],
       ),
     );

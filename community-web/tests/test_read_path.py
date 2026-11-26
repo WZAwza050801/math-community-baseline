@@ -144,8 +144,34 @@ def test_public_source_api(client):
     assert source.status_code == 200
     assert source.json()["id"] == "source-01"
     assert source.json()["problemUid"] == "Q-A"
-    assert source.json()["note"] == "这是可分发的合成来源，不是正式文献。"
+    assert source.json()["href"] == "/sources/source-01"
+    assert source.json()["note"] == "来源说明未提供。"
     assert client.get("/api/v1/sources/unknown-source").status_code == 404
+
+
+def test_source_detail_preserves_original_address_without_false_synthetic_claim(client):
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute("UPDATE sources SET title = ?, href = ? WHERE id = 'source-02'",
+                     ('授权测试来源', 'https://example.test/paper#section-1'))
+        conn.commit()
+    item = client.get('/api/v1/sources/source-02').json()
+    assert item['problemUid'] == 'Q-B'
+    assert item['href'] == 'https://example.test/paper#section-1'
+    assert item['safeHref'] == item['href']
+    assert '合成' not in item['note']
+    page = client.get('/sources/source-02').text
+    assert 'href="https://example.test/paper#section-1"' in page
+    assert 'Q-B' in page
+
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute("UPDATE sources SET href = ? WHERE id = 'source-02'", ('javascript:alert(1)',))
+        conn.commit()
+    item = client.get('/api/v1/sources/source-02').json()
+    assert item['href'] == 'javascript:alert(1)'
+    assert item['safeHref'] is None
+    page = client.get('/sources/source-02').text
+    assert 'javascript:alert(1)' in page
+    assert 'href="javascript:alert(1)"' not in page
 
 
 def test_w12_news_paths_and_withdrawn(client):

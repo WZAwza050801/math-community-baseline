@@ -280,14 +280,18 @@
       "title": "合成讲义：紧性假设笔记",
       "locator": "第 2 节",
       "problemUid": "Q-A",
-      "note": "这是可分发的合成来源，不是正式文献。"
+      "href": "/sources/source-01",
+      "safeHref": "/sources/source-01",
+      "note": "来源说明未提供。"
     },
     {
       "id": "source-02",
       "title": "特例说明",
       "locator": "第 1 节",
       "problemUid": "Q-B",
-      "note": "这是可分发的合成来源，不是正式文献。"
+      "href": "/sources/source-02",
+      "safeHref": "/sources/source-02",
+      "note": "来源说明未提供。"
     }
   ],
   "discussion102": {

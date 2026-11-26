@@ -204,6 +204,21 @@ void main() {
     expect(find.text('第 1 节'), findsOneWidget);
   });
 
+  testWidgets('source detail shows the original address and associated problem', (tester) async {
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async => {
+        'id': 'source-02', 'title': '授权测试来源', 'locator': '第 1 节',
+        'problemUid': 'Q-B', 'href': 'https://example.test/paper#section-1',
+        'note': '来源说明未提供。',
+      });
+    await tester.pumpWidget(MaterialApp(home: SourcePage(bundle: bundle, sourceId: 'source-02', api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('关联问题：Q-B'), findsOneWidget);
+    expect(find.text('https://example.test/paper#section-1'), findsOneWidget);
+    expect(find.text('复制来源地址'), findsOneWidget);
+    expect(find.textContaining('合成'), findsNothing);
+  });
+
   testWidgets('refreshing the problem list ignores an older response', (tester) async {
     final old = Completer<Map<String, dynamic>>();
     var requests = 0;

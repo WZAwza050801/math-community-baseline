@@ -308,7 +308,9 @@ def source_detail(conn: sqlite3.Connection, source_id: str) -> dict:
         "title": row["title"],
         "locator": row["locator"],
         "problemUid": row["problem_uid"],
-        "note": "这是可分发的合成来源，不是正式文献。",
+        "href": row["href"],
+        "safeHref": _safe_source_href(row["href"]),
+        "note": "来源说明未提供。",
     }
 
 

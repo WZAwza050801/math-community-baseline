@@ -29,13 +29,14 @@ function mountSourcePage({ stack, source }) {
 }
 
 test("source detail uses live API and returns through the existing page stack", async () => {
-  const source = { id: "source-01", title: "合成讲义", locator: "第 2 节", problemUid: "Q-A", note: "合成来源" };
+  const source = { id: "source-01", title: "合成讲义", locator: "第 2 节", problemUid: "Q-A", href: "https://example.test/paper", note: "来源说明未提供。" };
   const current = {};
   const mounted = mountSourcePage({ stack: [{}, current], source });
   await mounted.definition.onLoad.call(mounted.page, { id: "source-01", topicId: "102", postNumber: "3" });
 
   assert.deepEqual(mounted.requests, ["http://127.0.0.1:8000/api/v1/sources/source-01"]);
   assert.equal(mounted.page.data.source.title, "合成讲义");
+  assert.equal(mounted.page.data.source.href, "https://example.test/paper");
   mounted.definition.back.call(mounted.page);
   assert.deepEqual(mounted.navigation, [{ type: "back", delta: 1 }]);
 });
