@@ -434,6 +434,60 @@ void main() {
     expect(find.text('我在第三楼回应，并补充紧性假设。'), findsOneWidget);
   });
 
+  testWidgets('account switch cancels stale post recovery and private list results', (tester) async {
+    final proofStatus = Completer<Map<String, dynamic>>();
+    final revisionStatus = Completer<Map<String, dynamic>>();
+    final accountAList = Completer<Map<String, dynamic>>();
+    final accountBList = Completer<Map<String, dynamic>>();
+    final writes = <String>[];
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') {
+          return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        }
+        if (path.startsWith('/api/v1/me/submissions/topic/')) return proofStatus.future;
+        if (path.startsWith('/api/v1/me/submissions/revision/')) return revisionStatus.future;
+        if (path == '/api/v1/me/posts') return token == 'session-a' ? accountAList.future : accountBList.future;
+        if (method == 'POST') writes.add('$path $token');
+        return {};
+      },
+    )
+      ..token = 'session-a'
+      ..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.title.value.text = 'A 的证明';
+    state.body.value.text = 'A 的证明正文';
+    state.proofResultPending.value = true;
+    state.revisionTopicId.value = 221;
+    state.revisionExpectedVersion.value = 2;
+    state.revisionBody.value.text = 'A 的退回稿';
+    state.revisionResultPending.value = true;
+
+    final proof = state.publish() as Future<void>;
+    final revision = state.submitRevision() as Future<void>;
+    final firstList = state.loadMyPosts() as Future<void>;
+    api.token = 'session-b';
+    api.user = {'forumUserId': 'user-b'};
+    final secondList = state.loadMyPosts() as Future<void>;
+    accountBList.complete({'topics': [{'topicId': 302, 'title': 'B 的主题'}], 'replies': <Object>[]});
+    await secondList;
+    proofStatus.complete({'found': false});
+    revisionStatus.complete({'found': false});
+    accountAList.complete({'topics': [{'topicId': 221, 'title': 'A 的主题'}], 'replies': <Object>[]});
+    await Future.wait([proof, revision, firstList]);
+    await tester.pump();
+
+    expect(writes, isEmpty);
+    expect(state.myTopics.single['title'], 'B 的主题');
+    expect(state.proofResultPending.value, isTrue);
+    expect(state.revisionResultPending.value, isTrue);
+  });
+
   testWidgets('withdrawn discussion does not show fixture content', (
     tester,
   ) async {

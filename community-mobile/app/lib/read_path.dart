@@ -1333,6 +1333,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   bool publishingRevision = false;
   bool campusBadgeVisible = false;
   bool loadingMyPosts = false;
+  int myPostsRequestId = 0;
   List<Map<String, dynamic>> myTopics = const [];
   List<Map<String, dynamic>> myReplies = const [];
   List<Map<String, dynamic>> notifications = const [];
@@ -1506,10 +1507,23 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       if (showMessage) setState(() => message = '请先登录。');
       return;
     }
+    final token = api.token;
+    final owner = _accountKey(api.user);
+    final requestId = ++myPostsRequestId;
+    bool current() => mounted && requestId == myPostsRequestId &&
+        api.token == token && _accountKey(api.user) == owner;
+    void finishStale() {
+      if (mounted && requestId == myPostsRequestId) {
+        setState(() => loadingMyPosts = false);
+      }
+    }
     setState(() => loadingMyPosts = true);
     try {
       final result = await api.getMyPosts();
-      if (!mounted) return;
+      if (!current()) {
+        finishStale();
+        return;
+      }
       final topics = ((result['topics'] as List?) ?? const [])
           .cast<Map<String, dynamic>>();
       final replies = ((result['replies'] as List?) ?? const [])
@@ -1523,7 +1537,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         }
       });
     } on ApiException catch (error) {
-      if (!mounted) return;
+      if (!current()) {
+        finishStale();
+        return;
+      }
       setState(() {
         loadingMyPosts = false;
         if (showMessage) message = error.message;
@@ -1568,6 +1585,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       return;
     }
 
+    final requestToken = api.token;
+    final requestOwner = revisionOwner.value;
+    bool current() => mounted && api.token == requestToken &&
+        _accountKey(api.user) == requestOwner && revisionOwner.value == requestOwner;
     final recoveringUnknown = revisionResultPending.value;
     var checkingStatus = recoveringUnknown;
     var statusNotFound = false;
@@ -1583,8 +1604,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
           intentId: revisionIntent.value,
         );
         checkingStatus = false;
+        if (!current()) return;
         if (status['found'] == true) {
-          if (!mounted) return;
           final state = status['state'];
           setState(() {
             revisionWasSubmitted.value = true;
@@ -1606,7 +1627,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         sourceMarkdown: revisionBody.value.text.trim(),
         intentId: revisionIntent.value,
       );
-      if (!mounted) return;
+      if (!current()) return;
       setState(() {
         revisionWasSubmitted.value = true;
         revisionResultPending.value = false;
@@ -1614,7 +1635,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       });
       await loadMyPosts(showMessage: false);
     } on ApiException catch (error) {
-      if (!mounted) return;
+      if (!current()) return;
       final versionConflict = recoveringUnknown &&
           statusNotFound &&
           error.status == 409 &&
@@ -1632,7 +1653,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             : error.message;
       });
     } catch (_) {
-      if (mounted) {
+      if (current()) {
         setState(() => message = '修订结果尚未确认。保持内容不变后重试。');
       }
     } finally {
@@ -1662,6 +1683,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       setState(() => message = '请先登录后再发表证明。');
       return;
     }
+    final requestToken = api.token;
+    final requestOwner = proofOwner.value;
+    bool current() => mounted && api.token == requestToken &&
+        _accountKey(api.user) == requestOwner && proofOwner.value == requestOwner;
     final recoveringUnknown = proofResultPending.value;
     setState(() {
       publishingProof = true;
@@ -1676,8 +1701,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
           intentId: proofIntent.value,
         );
         checkingStatus = false;
+        if (!current()) return;
         if (status['found'] == true) {
-          if (!mounted) return;
           setState(() {
             message = '主题 ${status['topicId']} ${status['state']}';
             proofWasSubmitted.value = true;
@@ -1695,14 +1720,14 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         intentId: proofIntent.value,
         problemUid: 'Q-A',
       );
-      if (!mounted) return;
+      if (!current()) return;
       setState(() {
         message = '主题 ${result['topicId']} ${result['state']}';
         proofWasSubmitted.value = true;
         proofResultPending.value = false;
       });
     } on ApiException catch (error) {
-      if (mounted) {
+      if (current()) {
         setState(() {
           message = error.message;
           if (!checkingStatus &&
@@ -1714,7 +1739,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         });
       }
     } catch (_) {
-      if (mounted) {
+      if (current()) {
         setState(() => message = '提交遇到网络错误。请保持内容不变后重试。');
       }
     } finally {
