@@ -688,7 +688,7 @@ void main() {
           'nickname': isB ? 'Bob' : 'Alice', 'researchAreas': <String>[],
         }};
       }
-      if (path == '/api/v1/auth/logout') return {'ok': true};
+      if (path == '/api/v1/auth/logout') return {'ok': true, 'accountClosed': false};
       if (path == '/api/v1/me/notifications') return {'items': <Object>[]};
       if (path == '/api/v1/me/posts') return {'topics': <Object>[], 'replies': <Object>[]};
       if (path.startsWith('/api/v1/me/submissions/topic/')) {
@@ -785,7 +785,7 @@ void main() {
   testWidgets('corrupt saved draft data is not overwritten on logout', (tester) async {
     final api = CommunityApi(origin: 'http://127.0.0.1:8000', send: (method, path, json, token) async {
       if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
-      if (path == '/api/v1/auth/logout') return {'ok': true};
+      if (path == '/api/v1/auth/logout') return {'ok': true, 'accountClosed': false};
       return {};
     })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
     await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
@@ -849,7 +849,7 @@ void main() {
   testWidgets('draft deletion confirmation cannot erase a newer session', (tester) async {
     final api = CommunityApi(origin: 'http://127.0.0.1:8000', send: (method, path, json, token) async {
       if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
-      if (path == '/api/v1/auth/logout') return {'ok': true};
+      if (path == '/api/v1/auth/logout') return {'ok': true, 'accountClosed': false};
       return {};
     })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
     await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
@@ -943,7 +943,7 @@ void main() {
     await tester.pumpAndSettle();
     state = tester.state(find.byType(AccountTab));
     state.myTopics = [{'topicId': 222, 'title': '第二站私人主题'}];
-    pendingLogout.complete({'ok': true});
+    pendingLogout.complete({'ok': true, 'accountClosed': false});
     await oldLogout;
     await tester.pump();
     expect(state.myTopics.single['title'], '第二站私人主题');
@@ -1380,7 +1380,7 @@ void main() {
 
     final logout = api.logout();
     await api.login('b', 'password');
-    aLogout.complete({'accountClosed': false});
+    aLogout.complete({'ok': true, 'accountClosed': false});
     await logout;
     expect(api.token, 'session-b');
 
@@ -1473,7 +1473,7 @@ void main() {
         if (path == '/api/v1/auth/login') return {'token': 'session-b', 'user': {'forumUserId': 'b', 'handle': 'bob', 'nickname': 'Bob'}};
         if (path == '/api/v1/me/notifications') return {'items': <Object>[]};
         if (path == '/api/v1/me/posts') return {'topics': <Object>[], 'replies': <Object>[]};
-        if (path == '/api/v1/auth/logout') return {'accountClosed': false};
+        if (path == '/api/v1/auth/logout') return {'ok': true, 'accountClosed': false};
         return {};
       },
     )

@@ -24,6 +24,8 @@ flutter run -d windows
 
 资料、屏蔽、申诉和通知操作会检查当前账号与服务：换号或切换服务后，旧请求的迟到结果不会更新当前页面或触发旧通知跳转；同一操作进行中禁止重复发送。隔离竞态回归见 `test/private_operation_race_test.dart`，具体回执见 `../WINDOWS_WORKLOG_L79.md`。
 
+登录回执必须包含有效令牌和账号标识；退出回执必须确认已处理且未注销账号。回执不完整时保留当前本机会话并提示结果尚未确认，服务器实际是否处理须重新核对；账号切换后迟到的回执不会替换新会话。当前测试登录仅用于合成数据：令牌只在进程内存，重启需重新登录；系统浏览器授权、平台安全存储和真实身份尚未接入。详见 `../WINDOWS_WORKLOG_L87.md`。
+
 讨论每层的“查看作者资料”按钮以及“我的”中的公开资料入口，可读取公开昵称、简介、研究方向、公开等级和已公开主题；主题进入首楼，返回个人页时重新核对。公开页面不会显示邮箱或具体扣分。离线夹具尚未提供公开个人资料。Android 模拟器与自动化回执见 `../WINDOWS_WORKLOG_L83.md`；实体机与 iOS 待验。
 
 本机 Android SDK 已装在 `%LOCALAPPDATA%\Android\Sdk`（cmdline-tools + platform 35/36 + build-tools）。`flutter doctor` 的 Android toolchain 通过后可：

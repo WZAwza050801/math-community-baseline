@@ -7,6 +7,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('invalid login and logout receipts keep the current account and show an error', (tester) async {
+    final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/auth/login' || path == '/api/v1/auth/logout') return {};
+      if (path == '/api/v1/me/notifications') return {'items': []};
+      if (path == '/api/v1/me/posts') return {'topics': [], 'replies': []};
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    await state.login();
+    await tester.pump();
+    expect(api.token, 'session-a');
+    expect(state.message, contains('登录结果无法确认'));
+    await state.logout();
+    await tester.pump();
+    expect(api.token, 'session-a');
+    expect(state.message, contains('退出结果尚未确认'));
+  });
+
   testWidgets('login failure from previous service cannot overwrite current service', (tester) async {
     final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
     final pending = Completer<Map<String, dynamic>>();

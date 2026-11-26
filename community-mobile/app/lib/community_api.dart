@@ -61,11 +61,20 @@ class CommunityApi {
       'email': email,
       'password': password,
     }, null);
+    final nextToken = body['token'];
+    final nextUser = body['user'];
+    final owner = nextUser is Map<String, dynamic> ? nextUser['forumUserId'] : null;
+    final validOwner = (owner is String && owner.trim().isNotEmpty) || (owner is int && owner > 0);
+    if (nextToken is! String || nextToken.trim().isEmpty || nextUser is! Map<String, dynamic> ||
+        !validOwner || (nextUser['nickname'] != null && nextUser['nickname'] is! String) ||
+        (nextUser['bio'] != null && nextUser['bio'] is! String) ||
+        (nextUser['researchAreas'] != null && nextUser['researchAreas'] is! List)) {
+      throw ApiException(0, '登录结果无法确认，请重试。');
+    }
     if (operation == _authOperation && token == previousToken) {
-      token = body['token'] as String?;
-      user = body['user'] as Map<String, dynamic>?;
-      final owner = user?['forumUserId']?.toString();
-      if (token != null && owner != null && closureEpoch == _closureEpoch) _closedAccounts.remove(owner);
+      token = nextToken;
+      user = nextUser;
+      if (closureEpoch == _closureEpoch) _closedAccounts.remove(owner.toString());
     }
     return body;
   }
@@ -74,6 +83,9 @@ class CommunityApi {
     final operation = ++_authOperation;
     final previousToken = token;
     final body = await _send('POST', '/api/v1/auth/logout', null, previousToken);
+    if (body['ok'] != true || body['accountClosed'] != false) {
+      throw ApiException(0, '退出结果尚未确认，请检查网络或重新登录后重试。');
+    }
     if (operation == _authOperation && token == previousToken) {
       token = null;
       user = null;
