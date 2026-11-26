@@ -131,3 +131,42 @@ test("live home, floor, problem and search use the same ids", async () => {
   assert.equal(news.floorTopic, 102);
   assert.equal(news.floorPost, 3);
 });
+
+test("problem page reads all server pages from the isolated synthetic site", async () => {
+  const seed = [
+    'import sqlite3, sys',
+    'db = sqlite3.connect(sys.argv[1])',
+    'db.executemany("INSERT INTO problems (problem_uid, title, statement, assumptions, overall_status, scope_kind, parent_uid, classifications) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [(f"Q-Z{i:02d}", f"Synthetic problem {i}", "Synthetic statement", "", "pending_verification", "overall", None, "[]") for i in range(23)])',
+    'db.commit()',
+    'db.close()'
+  ].join('\n');
+  execFileSync('uv', ['run', '--locked', 'python', '-c', seed, dbPath], { cwd: webRoot });
+  let definition;
+  const calls = [];
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.Page = (page) => { definition = page; };
+  global.wx = {
+    getStorageSync() { return ''; },
+    async request(options) {
+      calls.push(options.url);
+      try {
+        const response = await fetch(options.url, { method: options.method, headers: options.header });
+        options.success({ statusCode: response.status, data: await response.json() });
+      } catch (error) { options.fail(error); }
+    }
+  };
+  const modulePath = require.resolve('../pages/problems/index');
+  delete require.cache[modulePath];
+  require(modulePath);
+  const page = Object.assign({}, definition, { data: { ...definition.data }, setData(value) { Object.assign(this.data, value); } });
+  await page.onLoad();
+  assert.equal(page.data.items.length, 20);
+  assert.ok(page.data.nextCursor);
+  await page.loadMore();
+  assert.equal(page.data.items.length, 25);
+  assert.equal(new Set(page.data.items.map((item) => item.problemUid)).size, 25);
+  assert.equal(page.data.nextCursor, null);
+  assert.equal(calls.length, 2);
+  const original = await callApi(fetch, origin, { path: '/api/v1/problems/Q-A' });
+  assert.equal(original.body.overallStatus, 'pending_verification');
+});
