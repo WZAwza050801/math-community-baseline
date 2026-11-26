@@ -276,6 +276,12 @@ Page({
       this.setData({ submitting: false, submissionPending: this.submissionPending });
       return;
     }
+    if (this.data.mode !== "proof" && (!result.body ||
+        !Number.isSafeInteger(result.body.topicId) ||
+        result.body.topicId !== Number(this.data.topicId))) {
+      this.setData({ submitting: false, ok: false, message: "提交回执的主题不一致，草稿已保留，请稍后核对。" });
+      return;
+    }
     const cleared = rememberDraft(loadSession(), this.data.mode, {});
     saveSession(cleared);
     this.submissionPending = false;

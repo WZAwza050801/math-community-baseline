@@ -1200,7 +1200,7 @@ def _create_topic(conn, user, payload: dict) -> dict:
 
 
 def _reply(conn, user, topic_id: int, payload: dict) -> dict:
-    stored = _replay(conn, user["forum_user_id"], "reply", payload)
+    stored = _replay(conn, user["forum_user_id"], "reply", payload, target=("topicId", topic_id))
     if stored:
         return stored
     _require_verified(user)
@@ -1290,7 +1290,7 @@ def _reply(conn, user, topic_id: int, payload: dict) -> dict:
 
 
 def _revise(conn, user, topic_id: int, payload: dict) -> dict:
-    stored = _replay(conn, user["forum_user_id"], "revise", payload)
+    stored = _replay(conn, user["forum_user_id"], "revise", payload, target=("topicId", topic_id))
     if stored:
         return stored
     _require_posting_allowed(conn, user)
@@ -1328,7 +1328,7 @@ def _revise(conn, user, topic_id: int, payload: dict) -> dict:
 
 
 def _review_topic(conn, user, topic_id: int, payload: dict) -> dict:
-    stored = _replay(conn, user["forum_user_id"], "review-topic", payload)
+    stored = _replay(conn, user["forum_user_id"], "review-topic", payload, target=("topicId", topic_id))
     if stored:
         return stored
     action = payload.get("action")
@@ -1534,7 +1534,7 @@ def _appeal(conn, user, payload: dict) -> dict:
 
 
 def _review_appeal(conn, user, appeal_id: str, payload: dict) -> dict:
-    stored = _replay(conn, user["forum_user_id"], "review-appeal", payload)
+    stored = _replay(conn, user["forum_user_id"], "review-appeal", payload, target=("appealId", appeal_id))
     if stored:
         return stored
     appeal = conn.execute("SELECT * FROM appeals WHERE id = ?", (appeal_id,)).fetchone()
@@ -1786,7 +1786,7 @@ def _publish_news(conn, news_id: str, payload: dict, *, withdraw: bool) -> dict:
 
 
 def _add_event(conn, user, uid: str, payload: dict) -> dict:
-    stored = _replay(conn, user["forum_user_id"], "add-event", payload)
+    stored = _replay(conn, user["forum_user_id"], "add-event", payload, target=("problemUid", uid))
     if stored:
         return stored
     roles = set(json.loads(user["roles"]))
@@ -2195,7 +2195,7 @@ def _issue_token(conn, user_id: str, purpose: str) -> None:
     )
 
 
-def _replay(conn, actor_id: str, action: str, payload: dict):
+def _replay(conn, actor_id: str, action: str, payload: dict, *, target: tuple[str, object] | None = None):
     intent = str(payload.get("intentId", ""))
     if not INTENT.match(intent):
         raise ApiError(422, "invalid_field", "请提供稳定的请求标识。", {"intentId": "请求标识无效。"})
@@ -2208,7 +2208,10 @@ def _replay(conn, actor_id: str, action: str, payload: dict):
         return None
     if row["body_hash"] != digest:
         raise ApiError(409, "intent_conflict", "同一请求标识对应了不同内容。")
-    return json.loads(row["response_json"])
+    response = json.loads(row["response_json"])
+    if target is not None and response.get(target[0]) != target[1]:
+        raise ApiError(409, "intent_conflict", "同一请求标识对应了不同目标。")
+    return response
 
 
 def _remember(conn, actor_id: str, action: str, payload: dict, body: dict) -> None:

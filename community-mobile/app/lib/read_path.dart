@@ -1063,6 +1063,9 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         intentId: requestIntent,
       );
       if (!current()) return;
+      if (result['topicId'] != widget.topicId) {
+        throw const FormatException('回复回执的主题不一致。');
+      }
       setState(() {
         replyPending.value = false;
         replySubmitted.value = true;
@@ -3612,6 +3615,9 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         checkingStatus = false;
         if (!current()) return;
         if (status['found'] == true) {
+          if (status['topicId'] != topicId) {
+            throw const FormatException('修订回执的主题不一致。');
+          }
           final state = status['state'];
           setState(() {
             revisionWasSubmitted.value = true;
@@ -3635,6 +3641,9 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         intentId: revisionIntent.value,
       );
       if (!current()) return;
+      if (result['topicId'] != topicId) {
+        throw const FormatException('修订回执的主题不一致。');
+      }
       setState(() {
         revisionWasSubmitted.value = true;
         revisionResultPending.value = false;

@@ -1751,7 +1751,7 @@ void main() {
                 if (replyWrites == 1) {
                   throw ApiException(503, '服务器已写入，但响应丢失。');
                 }
-                return {'postNumber': 9, 'state': 'pending'};
+                return {'topicId': 102, 'postNumber': 9, 'state': 'pending'};
               }
               return {};
             },
