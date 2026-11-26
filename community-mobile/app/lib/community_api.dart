@@ -16,6 +16,7 @@ class CommunityApi {
   final ApiSend _send;
   String? token;
   Map<String, dynamic>? user;
+  int _authOperation = 0;
 
   Future<Map<String, dynamic>> getPublic(String path) {
     return _send('GET', path, null, null);
@@ -36,19 +37,27 @@ class CommunityApi {
   }
 
   Future<Map<String, dynamic>> login(String email, String password) async {
+    final operation = ++_authOperation;
+    final previousToken = token;
     final body = await _send('POST', '/api/v1/auth/login', {
       'email': email,
       'password': password,
     }, null);
-    token = body['token'] as String?;
-    user = body['user'] as Map<String, dynamic>?;
+    if (operation == _authOperation && token == previousToken) {
+      token = body['token'] as String?;
+      user = body['user'] as Map<String, dynamic>?;
+    }
     return body;
   }
 
   Future<Map<String, dynamic>> logout() async {
-    final body = await _send('POST', '/api/v1/auth/logout', null, token);
-    token = null;
-    user = null;
+    final operation = ++_authOperation;
+    final previousToken = token;
+    final body = await _send('POST', '/api/v1/auth/logout', null, previousToken);
+    if (operation == _authOperation && token == previousToken) {
+      token = null;
+      user = null;
+    }
     return body;
   }
 
@@ -148,14 +157,18 @@ class CommunityApi {
     required String confirmation,
     required String intentId,
   }) async {
+    final operation = ++_authOperation;
+    final previousToken = token;
     final body = await _send('POST', '/api/v1/account/closure', {
       'email': email,
       'password': password,
       'confirmation': confirmation,
       'intentId': intentId,
-    }, token);
-    token = null;
-    user = null;
+    }, previousToken);
+    if (operation == _authOperation && token == previousToken) {
+      token = null;
+      user = null;
+    }
     return body;
   }
 

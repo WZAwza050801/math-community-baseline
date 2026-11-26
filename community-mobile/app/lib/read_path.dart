@@ -1334,6 +1334,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   bool campusBadgeVisible = false;
   bool loadingMyPosts = false;
   int myPostsRequestId = 0;
+  int notificationsRequestId = 0;
+  int reputationRequestId = 0;
   List<Map<String, dynamic>> myTopics = const [];
   List<Map<String, dynamic>> myReplies = const [];
   List<Map<String, dynamic>> notifications = const [];
@@ -1393,6 +1395,22 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     revisionResultPending.value = false;
   }
 
+  void clearPrivateData() {
+    myPostsRequestId++;
+    notificationsRequestId++;
+    reputationRequestId++;
+    loadingMyPosts = false;
+    myTopics = const [];
+    myReplies = const [];
+    notifications = const [];
+    reputationEntries = const [];
+    netPoints = null;
+    trustLevel = null;
+    appealDecisionId.clear();
+    appealReason.clear();
+    blockHandle.clear();
+  }
+
   @override
   void dispose() {
     email.dispose();
@@ -1425,6 +1443,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     if (api == null) return;
     try {
       final result = await api.login(email.text.trim(), password.text);
+      if (!mounted || api.token != result['token']) return;
       final user = result['user'] as Map<String, dynamic>;
       final accountKey = _accountKey(user);
       if (accountKey == null) {
@@ -1441,8 +1460,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             (revisionOwner.value != null && revisionOwner.value != accountKey)) {
           clearProofDraft();
           clearRevisionDraft();
-          myTopics = const [];
-          myReplies = const [];
+          clearPrivateData();
         }
         proofOwner.value = accountKey;
         revisionOwner.value = accountKey;
@@ -1452,9 +1470,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             : '${user['handle']} ${user['forumUserId']}';
       });
       await loadNotifications();
+      if (!mounted || api.token != result['token']) return;
       await loadMyPosts(showMessage: false);
     } on ApiException catch (error) {
-      setState(() => message = error.message);
+      if (mounted) setState(() => message = error.message);
     }
   }
 
@@ -1488,8 +1507,14 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       setState(() => message = '请先登录。');
       return;
     }
+    final token = api.token;
+    final owner = _accountKey(api.user);
+    final requestId = ++notificationsRequestId;
+    bool current() => mounted && notificationsRequestId == requestId &&
+        api.token == token && _accountKey(api.user) == owner;
     try {
       final result = await api.getMine('/api/v1/me/notifications');
+      if (!current()) return;
       setState(() {
         notifications = (result['items'] as List).cast<Map<String, dynamic>>();
         message = notifications.isEmpty
@@ -1497,7 +1522,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             : '通知 ${notifications.length} 条';
       });
     } on ApiException catch (error) {
-      setState(() => message = error.message);
+      if (current()) setState(() => message = error.message);
     }
   }
 
@@ -1763,19 +1788,23 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       setState(() => message = '请先登录。');
       return;
     }
+    final requestToken = api.token;
     try {
       await api.logout();
+      if (!mounted || api.token != null) return;
       setState(() {
         clearProofDraft();
         clearRevisionDraft();
         proofOwner.value = null;
         revisionOwner.value = null;
-        myTopics = const [];
-        myReplies = const [];
+        clearPrivateData();
+        nickname.clear();
+        bio.clear();
+        researchAreas.clear();
         message = '已退出这一台设备，社区账号还在。';
       });
     } on ApiException catch (error) {
-      setState(() => message = error.message);
+      if (mounted && api.token == requestToken) setState(() => message = error.message);
     }
   }
 
@@ -1806,6 +1835,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       setState(() => message = '请先登录。');
       return;
     }
+    final requestToken = api.token;
     try {
       final result = await api.closeAccount(
         email: email.text.trim(),
@@ -1813,17 +1843,20 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         confirmation: confirmation.text.trim(),
         intentId: 'app-close-01',
       );
+      if (!mounted || api.token != null) return;
       setState(() {
         clearProofDraft();
         clearRevisionDraft();
         proofOwner.value = null;
         revisionOwner.value = null;
-        myTopics = const [];
-        myReplies = const [];
+        clearPrivateData();
+        nickname.clear();
+        bio.clear();
+        researchAreas.clear();
         message = '注销回执 ${result['closureId']}。网页、小程序和 App 的登录都已失效。';
       });
     } on ApiException catch (error) {
-      setState(() => message = error.message);
+      if (mounted && api.token == requestToken) setState(() => message = error.message);
     }
   }
 
@@ -1833,8 +1866,14 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       setState(() => message = '请先登录。');
       return;
     }
+    final token = api.token;
+    final owner = _accountKey(api.user);
+    final requestId = ++reputationRequestId;
+    bool current() => mounted && reputationRequestId == requestId &&
+        api.token == token && _accountKey(api.user) == owner;
     try {
       final result = await api.getMine('/api/v1/me/reputation');
+      if (!current()) return;
       setState(() {
         netPoints = result['netPoints'] as int?;
         trustLevel = result['publicTrustLevel'] as String?;
@@ -1843,7 +1882,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         message = '风评 ${result['netPoints']} ${result['publicTrustLevel']}';
       });
     } on ApiException catch (error) {
-      setState(() => message = error.message);
+      if (current()) setState(() => message = error.message);
     }
   }
 

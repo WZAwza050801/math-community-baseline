@@ -488,6 +488,121 @@ void main() {
     expect(state.revisionResultPending.value, isTrue);
   });
 
+  test('late auth responses do not replace a newer session', () async {
+    final aLogin = Completer<Map<String, dynamic>>();
+    final aLogout = Completer<Map<String, dynamic>>();
+    final aClosure = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/auth/login') {
+          if (json!['email'] == 'a') return aLogin.future;
+          return {'token': 'session-b', 'user': {'forumUserId': 'b'}};
+        }
+        if (path == '/api/v1/auth/logout') return aLogout.future;
+        if (path == '/api/v1/account/closure') return aClosure.future;
+        return {};
+      },
+    );
+    final oldLogin = api.login('a', 'password');
+    await api.login('b', 'password');
+    aLogin.complete({'token': 'session-a', 'user': {'forumUserId': 'a'}});
+    await oldLogin;
+    expect(api.token, 'session-b');
+
+    final logout = api.logout();
+    await api.login('b', 'password');
+    aLogout.complete({'accountClosed': false});
+    await logout;
+    expect(api.token, 'session-b');
+
+    final closure = api.closeAccount(email: 'a', password: 'password', confirmation: '确认', intentId: 'close-a');
+    await api.login('b', 'password');
+    aClosure.complete({'closureId': 'closure-a'});
+    await closure;
+    expect(api.token, 'session-b');
+    expect(api.user!['forumUserId'], 'b');
+  });
+
+  testWidgets('late private notifications and reputation do not cross accounts', (tester) async {
+    final oldNotifications = Completer<Map<String, dynamic>>();
+    final oldReputation = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/me/notifications') {
+          if (token == 'session-a') return oldNotifications.future;
+          return {'items': [{'id': 'b-notice', 'body': 'B 的通知'}]};
+        }
+        if (path == '/api/v1/me/reputation') {
+          if (token == 'session-a') return oldReputation.future;
+          return {'netPoints': 10, 'publicTrustLevel': 'normal', 'entries': [{'decisionId': 'b', 'reason': 'B 的理由'}]};
+        }
+        return {};
+      },
+    )
+      ..token = 'session-a'
+      ..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    final firstNotice = state.loadNotifications() as Future<void>;
+    final firstReputation = state.loadReputation() as Future<void>;
+    api.token = 'session-b';
+    api.user = {'forumUserId': 'b'};
+    await state.loadNotifications();
+    await state.loadReputation();
+    oldNotifications.complete({'items': [{'id': 'a-notice', 'body': 'A 的私密通知'}]});
+    oldReputation.complete({'netPoints': 3, 'publicTrustLevel': 'low', 'entries': [{'decisionId': 'a', 'reason': 'A 的私密理由'}]});
+    await Future.wait([firstNotice, firstReputation]);
+    await tester.pump();
+    expect(state.notifications.single['body'], 'B 的通知');
+    expect(state.reputationEntries.single['reason'], 'B 的理由');
+  });
+
+  testWidgets('switching and logging out clears private account data', (tester) async {
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/auth/login') return {'token': 'session-b', 'user': {'forumUserId': 'b', 'handle': 'bob', 'nickname': 'Bob'}};
+        if (path == '/api/v1/me/notifications') return {'items': <Object>[]};
+        if (path == '/api/v1/me/posts') return {'topics': <Object>[], 'replies': <Object>[]};
+        if (path == '/api/v1/auth/logout') return {'accountClosed': false};
+        return {};
+      },
+    )
+      ..token = 'session-a'
+      ..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.notifications = [{'body': 'A private notification'}];
+    state.reputationEntries = [{'reason': 'A private reason'}];
+    state.netPoints = 5;
+    state.appealReason.text = 'A appeal';
+    await state.login();
+    await tester.pumpAndSettle();
+    expect(api.token, 'session-b');
+    expect(state.notifications, isEmpty);
+    expect(state.reputationEntries, isEmpty);
+    expect(state.netPoints, isNull);
+    expect(state.appealReason.text, isEmpty);
+    state.notifications = [{'body': 'B private notification'}];
+    state.reputationEntries = [{'reason': 'B private reason'}];
+    await state.logout();
+    await tester.pumpAndSettle();
+    expect(api.token, isNull);
+    expect(state.notifications, isEmpty);
+    expect(state.reputationEntries, isEmpty);
+    expect(state.nickname.text, isEmpty);
+  });
+
   testWidgets('withdrawn discussion does not show fixture content', (
     tester,
   ) async {
