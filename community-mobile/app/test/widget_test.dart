@@ -317,6 +317,108 @@ void main() {
     expect(find.text('查看相关讨论 103 第 2 楼'), findsOneWidget);
   });
 
+  testWidgets('returning from a source rechecks whether the problem is still public', (tester) async {
+    var removed = false;
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+        if (path == '/api/v1/problems/Q-A') {
+          if (removed) throw ApiException(404, '问题已撤下。');
+          return bundle.problem;
+        }
+        if (path == '/api/v1/sources/source-01') {
+          return {'id': 'source-01', 'title': '来源标题', 'locator': '第 2 节'};
+        }
+        throw ApiException(404, '没有这个公开内容。');
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openProblem(tester.element(find.text('数学社区')), bundle, api: api);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('source-source-01')));
+    await tester.pumpAndSettle();
+    removed = true;
+    Navigator.of(tester.element(find.byType(SourcePage))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('问题已撤下。'), findsOneWidget);
+    expect(find.text('当前状态待核验'), findsNothing);
+  });
+
+  testWidgets('returning from a problem rechecks whether the news is still public', (tester) async {
+    var removed = false;
+    final news = {...bundle.news.first, 'body': '旧新闻正文', 'problemUids': ['Q-A']};
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': []};
+        if (path == '/api/v1/news/news-demo-01') {
+          if (removed) throw ApiException(404, '新闻已撤下。');
+          return news;
+        }
+        if (path == '/api/v1/problems/Q-A') return bundle.problem;
+        throw ApiException(404, '没有这个公开内容。');
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('news-news-demo-01')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-problem')));
+    await tester.pumpAndSettle();
+    removed = true;
+    Navigator.of(tester.element(find.byType(ProblemPage))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('新闻已撤下。'), findsOneWidget);
+    expect(find.text('旧新闻正文'), findsNothing);
+  });
+
+  for (final kind in ['news', 'problem', 'source']) {
+    testWidgets('$kind drops late public content after foreground revalidation', (tester) async {
+      final pending = Completer<Map<String, dynamic>>();
+      var reads = 0;
+      final testedPath = switch (kind) {
+        'news' => '/api/v1/news/news-demo-01',
+        'problem' => '/api/v1/problems/Q-A',
+        _ => '/api/v1/sources/source-01',
+      };
+      final news = {...bundle.news.first, 'body': '旧新闻正文', 'problemUids': ['Q-A']};
+      final source = {'id': 'source-01', 'title': '旧来源标题', 'locator': '第 2 节'};
+      final original = switch (kind) { 'news' => news, 'problem' => bundle.problem, _ => source };
+      final api = CommunityApi(origin: 'http://127.0.0.1',
+        send: (method, path, json, token) {
+          if (path == '/api/v1/home') return Future.value({'news': bundle.news, 'topTopics': []});
+          if (path == testedPath) {
+            reads++;
+            if (reads == 1) return Future.value(original);
+            if (reads == 2) return pending.future;
+            return Future.error(ApiException(404, '$kind 已撤下。'));
+          }
+          if (path == '/api/v1/problems/Q-A') return Future.value(bundle.problem);
+          throw ApiException(404, '没有这个公开内容。');
+        });
+      await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+      await tester.pumpAndSettle();
+      if (kind == 'news') {
+        await tester.tap(find.byKey(const Key('news-news-demo-01')));
+      } else {
+        openProblem(tester.element(find.text('数学社区')), bundle, api: api);
+        await tester.pumpAndSettle();
+        if (kind == 'source') await tester.tap(find.byKey(const Key('source-source-01')));
+      }
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(reads, 2);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(reads, 3);
+      expect(find.text('$kind 已撤下。'), findsOneWidget);
+      pending.complete(original);
+      await tester.pumpAndSettle();
+      expect(find.text('$kind 已撤下。'), findsOneWidget);
+    });
+  }
+
   testWidgets('refreshing the problem list ignores an older response', (tester) async {
     final old = Completer<Map<String, dynamic>>();
     var requests = 0;

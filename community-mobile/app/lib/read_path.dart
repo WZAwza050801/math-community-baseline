@@ -48,6 +48,52 @@ class CommunityScope extends InheritedWidget {
   bool updateShouldNotify(CommunityScope oldWidget) => api != oldWidget.api;
 }
 
+mixin _PublicReadLifecycle<T extends StatefulWidget> on State<T>, RouteAware, WidgetsBindingObserver {
+  ModalRoute<dynamic>? _readRoute;
+  int _readEpoch = 0;
+
+  Future<void> reload();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != _readRoute) {
+      _communityRouteObserver.unsubscribe(this);
+      _readRoute = route;
+      if (route != null) _communityRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPushNext() => _readEpoch++;
+
+  @override
+  void didPopNext() { reload(); }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _readEpoch++;
+    } else if (state == AppLifecycleState.resumed && _readRoute?.isCurrent == true) {
+      reload();
+    }
+  }
+
+  @override
+  void dispose() {
+    _communityRouteObserver.unsubscribe(this);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+}
+
 void _pushRestorableRoute(
   BuildContext context,
   Map<String, Object?> arguments,
@@ -304,7 +350,7 @@ class NewsPage extends StatefulWidget {
   State<NewsPage> createState() => _NewsPageState();
 }
 
-class _NewsPageState extends State<NewsPage> {
+class _NewsPageState extends State<NewsPage> with RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<NewsPage> {
   Map<String, dynamic>? item;
   String? error;
   bool loading = false;
@@ -331,9 +377,11 @@ class _NewsPageState extends State<NewsPage> {
     };
   }
 
+  @override
   Future<void> reload() async {
     final api = widget.api;
     if (api == null) return;
+    final epoch = ++_readEpoch;
     setState(() {
       item = null;
       error = null;
@@ -341,19 +389,19 @@ class _NewsPageState extends State<NewsPage> {
     });
     try {
       final result = await api.getPublic('/api/v1/news/${widget.slug}');
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch) return;
       setState(() {
         item = result;
         loading = false;
       });
     } on ApiException catch (exc) {
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch) return;
       setState(() {
         error = exc.message;
         loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch) return;
       setState(() {
         error = '新闻暂时不能读取，请重试。';
         loading = false;
@@ -876,7 +924,7 @@ class ProblemPage extends StatefulWidget {
   State<ProblemPage> createState() => _ProblemPageState();
 }
 
-class _ProblemPageState extends State<ProblemPage> {
+class _ProblemPageState extends State<ProblemPage> with RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<ProblemPage> {
   Map<String, dynamic>? problem;
   String? error;
   bool loading = false;
@@ -890,9 +938,11 @@ class _ProblemPageState extends State<ProblemPage> {
     reload();
   }
 
+  @override
   Future<void> reload() async {
     final api = widget.api;
     if (api == null) return;
+    final epoch = ++_readEpoch;
     setState(() {
       problem = null;
       error = null;
@@ -900,19 +950,19 @@ class _ProblemPageState extends State<ProblemPage> {
     });
     try {
       final result = await api.getPublic('/api/v1/problems/${widget.uid}');
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch) return;
       setState(() {
         problem = result;
         loading = false;
       });
     } on ApiException catch (exc) {
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch) return;
       setState(() {
         error = exc.message;
         loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch) return;
       setState(() {
         error = '问题档案暂时不能读取，请重试。';
         loading = false;
@@ -1088,7 +1138,7 @@ class SourcePage extends StatefulWidget {
   State<SourcePage> createState() => _SourcePageState();
 }
 
-class _SourcePageState extends State<SourcePage> {
+class _SourcePageState extends State<SourcePage> with RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<SourcePage> {
   Map<String, dynamic>? source;
   String? error;
   bool loading = false;
@@ -1108,9 +1158,11 @@ class _SourcePageState extends State<SourcePage> {
     reload();
   }
 
+  @override
   Future<void> reload() async {
     final api = widget.api;
     if (api == null) return;
+    final epoch = ++_readEpoch;
     setState(() {
       source = null;
       error = null;
@@ -1118,19 +1170,19 @@ class _SourcePageState extends State<SourcePage> {
     });
     try {
       final result = await api.getPublic('/api/v1/sources/${widget.sourceId}');
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch) return;
       setState(() {
         source = result;
         loading = false;
       });
     } on ApiException catch (exc) {
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch) return;
       setState(() {
         error = exc.message;
         loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch) return;
       setState(() {
         error = '来源暂时不能读取，请重试。';
         loading = false;
