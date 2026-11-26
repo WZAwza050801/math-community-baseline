@@ -3598,6 +3598,11 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   Future<void> openNotification(Map<String, dynamic> item) async {
     final api = widget.api;
     if (api == null || api.token == null || openingNotification) return;
+    final id = item['id'];
+    if (id is! String || !RegExp(r'^[A-Za-z0-9_-]{1,80}$').hasMatch(id) ||
+        notifications.where((notice) => notice['id'] == id).length != 1) {
+      return;
+    }
     final token = api.token;
     final owner = _accountKey(api.user);
     if (owner == null) return;
@@ -3606,20 +3611,33 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     bool current() => notificationOperation == operation && currentPrivateSession(api, token, owner, epoch);
     setState(() => openingNotification = true);
     try {
-      await api.markNotificationRead(item['id'] as String);
+      final receipt = await api.markNotificationRead(id);
       if (!current()) return;
-      await loadNotifications();
-      if (!mounted) return;
-      if (!current()) return;
-      final topicId = item['topicId'];
-      final postNumber = item['postNumber'];
+      if (receipt['id'] != id || receipt['read'] != true) {
+        setState(() => message = '通知已读状态尚未确认，请检查网络后重试。');
+        return;
+      }
+      final matches = notifications.where((notice) => notice['id'] == id).toList();
+      notificationsRequestId++;
+      setState(() {
+        notifications = notifications.map((notice) => notice['id'] == id ? {...notice, 'read': true} : notice).toList();
+      });
+      if (matches.length != 1) {
+        setState(() => message = '通知已读，但通知列表已变化，请刷新后重试。');
+        return;
+      }
+      final topicId = matches.single['topicId'];
+      final postNumber = matches.single['postNumber'];
       if (topicId is int && topicId > 0 && postNumber is int && postNumber > 0) {
+        if (!mounted) return;
         openDiscussion(context, CommunityScope.of(context).bundle, topicId, postNumber, api: api);
       } else {
-        setState(() => message = '通知已读。');
+        setState(() => message = topicId == null && postNumber == null ? '通知已读。' : '通知已读，但目标楼层无法识别。');
       }
-    } on ApiException catch (error) {
-      if (current()) setState(() => message = error.message);
+    } on ApiException {
+      if (current()) setState(() => message = '通知已读状态尚未确认，请检查网络后重试。');
+    } catch (_) {
+      if (current()) setState(() => message = '通知已读状态尚未确认，请检查网络后重试。');
     } finally {
       if (mounted && notificationOperation == operation) setState(() => openingNotification = false);
     }

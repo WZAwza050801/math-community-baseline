@@ -109,7 +109,13 @@ void main() {
       expect(notice['read'], false);
       expect(notice['topicId'], 102);
       expect(notice['postNumber'], quote['postNumber']);
-      await _within(webAuthor.markNotificationRead(notice['id'] as String));
+      final notificationId = notice['id'] as String;
+      final readReceipt = await _within(webAuthor.markNotificationRead(notificationId));
+      expect(readReceipt['id'], notificationId);
+      expect(readReceipt['read'], isTrue);
+      final repeatedRead = await _within(webAuthor.markNotificationRead(notificationId));
+      expect(repeatedRead['id'], notificationId);
+      expect(repeatedRead['read'], isTrue);
       final reread = await _within(webAuthor.getMine('/api/v1/me/notifications'));
       expect(
         (reread['items'] as List).cast<Map<String, dynamic>>().firstWhere((item) => item['id'] == notice['id'])['read'],

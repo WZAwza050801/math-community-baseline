@@ -1577,6 +1577,7 @@ void main() {
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
     final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.notifications = <Map<String, dynamic>>[{'id': 'notice-1', 'body': '测试通知', 'topicId': 102, 'postNumber': 3}];
     final open = state.openNotification({'id': 'notice-1', 'topicId': 102, 'postNumber': 3}) as Future<void>;
     api.token = 'session-b';
     api.user = {'forumUserId': 'user-b'};

@@ -191,7 +191,7 @@ class CommunityApi {
   }
 
   Future<Map<String, dynamic>> markNotificationRead(String notificationId) {
-    return _send('POST', '/api/v1/me/notifications/$notificationId/read', null, token);
+    return _send('POST', '/api/v1/me/notifications/${Uri.encodeComponent(notificationId)}/read', null, token);
   }
 
   Future<Map<String, dynamic>> blockUser(String handle) {

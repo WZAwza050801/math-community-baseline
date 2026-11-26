@@ -245,10 +245,12 @@ void main() {
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
     var state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.notifications = <Map<String, dynamic>>[{'id': 'old', 'body': '旧通知', 'topicId': 102, 'postNumber': 3}];
     final oldOpen = state.openNotification({'id': 'old', 'topicId': 102, 'postNumber': 3}) as Future<void>;
     await tester.pumpWidget(CommunityApp(bundle: bundle, api: newApi));
     await tester.pumpAndSettle();
     state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.notifications = <Map<String, dynamic>>[{'id': 'new', 'body': '新通知'}];
     final newOpen = state.openNotification({'id': 'new'}) as Future<void>;
     firstPending.complete({'read': true});
     await oldOpen;
@@ -257,7 +259,7 @@ void main() {
     expect(state.openingNotification, isTrue);
     final duplicate = state.openNotification({'id': 'new'}) as Future<void>;
     expect(secondCalls, 1);
-    secondPending.complete({'read': true});
+    secondPending.complete({'id': 'new', 'read': true});
     await Future.wait([newOpen, duplicate]);
     await tester.pump();
     expect(state.openingNotification, isFalse);
