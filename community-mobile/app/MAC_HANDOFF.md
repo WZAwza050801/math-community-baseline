@@ -71,3 +71,7 @@ flutter run -d ios --dart-define=COMMUNITY_ORIGIN=http://127.0.0.1:8000
 - Windows 已证明 Dart 共用测试、Android debug 构建及 Android 35 AVD 阅读路径；这些不是 iOS 验收证据。
 - iOS 任务 I01–I12（模拟器、Universal Links、系统认证、Keychain、附件、VoiceOver、签名/TestFlight）按 `community-design/research/iOS首版项目规划书.md` 分项记录实际设备、版本、操作和结果。
 - 微信开发者工具/AppID、实体 Android 手机、Discourse/真实邮件凭据、正式域名与部署仍分别等待平台资源或负责人安排。
+
+## 2026-11-26 举报恢复依赖交接
+
+Flutter 举报恢复新增 `path_provider` 与 `crypto`，请与 `pubspec.lock` 一起恢复，先执行 `flutter pub get --enforce-lockfile`。iOS 的应用专用目录、强退恢复、隐私和真机行为尚未在 Mac/Xcode 实测；当前 Windows 的 Android 模拟器回执见 `../WINDOWS_WORKLOG_L39.md`。

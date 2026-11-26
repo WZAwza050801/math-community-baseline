@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:community_app/report_store.dart';
 
 typedef ApiSend = Future<Map<String, dynamic>> Function(
   String method,
@@ -9,10 +10,12 @@ typedef ApiSend = Future<Map<String, dynamic>> Function(
 );
 
 class CommunityApi {
-  CommunityApi({required this.origin, ApiSend? send})
-      : _send = send ?? ((method, path, json, token) => _httpSend(origin, method, path, json, token));
+  CommunityApi({required this.origin, ApiSend? send, ReportStore? reportStore})
+      : reportStore = reportStore ?? ReportStore(),
+        _send = send ?? ((method, path, json, token) => _httpSend(origin, method, path, json, token));
 
   final String origin;
+  final ReportStore reportStore;
   final ApiSend _send;
   String? token;
   Map<String, dynamic>? user;

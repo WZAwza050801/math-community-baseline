@@ -117,6 +117,10 @@ void main() {
         intentId: 'app-report-intent-01',
       ));
       expect(report['pointsChanged'], false);
+      final receipt = await _within(reporter.submissionStatus(kind: 'report', intentId: 'app-report-intent-01'));
+      expect(receipt, {'found': true, 'kind': 'report', 'reportId': report['reportId']});
+      final otherReceipt = await _within(questioner.submissionStatus(kind: 'report', intentId: 'app-report-intent-01'));
+      expect(otherReceipt, {'found': false});
       final before = await _within(questioner.getMine('/api/v1/me/reputation'));
       expect(before['netPoints'], 10);
       final staff = CommunityApi(origin: origin);

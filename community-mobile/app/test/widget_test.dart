@@ -3,8 +3,28 @@ import 'dart:async';
 import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
 import 'package:community_app/read_path.dart';
+import 'package:community_app/report_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _MemoryReportStore extends ReportStore {
+  final records = <String, Map<String, dynamic>>{};
+  bool failSave = false;
+  String key(String origin, String owner, int topicId, int postNumber) => '$origin/$owner/$topicId/$postNumber';
+  @override
+  Future<Map<String, dynamic>?> load(String origin, String owner, int topicId, int postNumber) async =>
+      records[key(origin, owner, topicId, postNumber)];
+  @override
+  Future<void> save(String origin, String owner, int topicId, int postNumber, Map<String, dynamic> body) async {
+    if (failSave) throw StateError('storage unavailable');
+    records[key(origin, owner, topicId, postNumber)] = Map.of(body);
+  }
+  @override
+  Future<void> clearIfMatches(String origin, String owner, int topicId, int postNumber, String intentId) async {
+    final k = key(origin, owner, topicId, postNumber);
+    if (records[k]?['intentId'] == intentId) records.remove(k);
+  }
+}
 
 void main() {
   late DemoBundle bundle;
@@ -941,9 +961,11 @@ void main() {
     final reports = <Map<String, dynamic>>[];
     final api = CommunityApi(
       origin: 'http://127.0.0.1',
+      reportStore: _MemoryReportStore(),
       send: (method, path, json, token) async {
         if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
         if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        if (path.startsWith('/api/v1/me/submissions/report/')) return {'found': false};
         if (path == '/api/v1/reports') {
           reports.add(Map<String, dynamic>.from(json!));
           if (reports.length == 1) throw ApiException(503, '响应丢失。');
@@ -975,6 +997,85 @@ void main() {
     expect(reports, hasLength(2));
     expect(reports[1], reports[0]);
     expect(find.text('已受理 rep-1。风评没有因此变化。'), findsOneWidget);
+  });
+
+  testWidgets('reopened report confirms receipt without sending it twice', (tester) async {
+    var posts = 0;
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      reportStore: _MemoryReportStore(),
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        if (path == '/api/v1/reports') { posts++; throw ApiException(503, '响应丢失。'); }
+        if (path.startsWith('/api/v1/me/submissions/report/')) return {'found': true, 'reportId': 'rep-recovered'};
+        return {};
+      },
+    )..token = 'session-a'..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('report-floor')));
+    await tester.tap(find.byKey(const Key('report-floor')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('report-rule')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('垃圾信息').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('report-note')), '恢复举报的说明');
+    await tester.tap(find.byKey(const Key('submit-report')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('report-floor')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('report-note'))).controller!.text, '恢复举报的说明');
+    expect(tester.widget<TextField>(find.byKey(const Key('report-note'))).enabled, isFalse);
+    await tester.tap(find.byKey(const Key('submit-report')));
+    await tester.pumpAndSettle();
+    expect(posts, 1);
+    expect(find.text('已受理 rep-recovered。风评没有因此变化。'), findsOneWidget);
+  });
+
+  testWidgets('failed report storage prevents sending and switching accounts hides the old note', (tester) async {
+    final store = _MemoryReportStore()..failSave = true;
+    final reply = Completer<Map<String, dynamic>>();
+    var posts = 0;
+    final api = CommunityApi(origin: 'http://127.0.0.1', reportStore: store,
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        if (path == '/api/v1/reports') { posts++; return reply.future; }
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('report-floor')));
+    await tester.tap(find.byKey(const Key('report-floor')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('report-rule')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('垃圾信息').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('report-note')), '用户 A 的举报说明');
+    await tester.tap(find.byKey(const Key('submit-report')));
+    await tester.pumpAndSettle();
+    expect(posts, 0);
+    expect(find.text('无法保存待确认记录，举报尚未发送。请检查本机存储。'), findsOneWidget);
+    store.failSave = false;
+    await tester.tap(find.byKey(const Key('submit-report')));
+    await tester.pump();
+    expect(posts, 1);
+    api.token = 'session-b';
+    api.user = {'forumUserId': 'user-b'};
+    reply.complete({'reportId': 'rep-a'});
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('report-note'))).controller!.text, '');
+    expect(tester.widget<TextField>(find.byKey(const Key('report-note'))).enabled, isFalse);
+    expect(store.records.values.single['note'], '用户 A 的举报说明');
   });
 
   testWidgets('withdrawn live news does not show fixture content', (
@@ -1182,6 +1283,7 @@ void main() {
     Map<String, dynamic>? reportPayload;
     final api = CommunityApi(
       origin: 'http://127.0.0.1',
+      reportStore: _MemoryReportStore(),
       send: (method, path, json, token) async {
         calls.add('$method $path');
         if (path == '/api/v1/home') {

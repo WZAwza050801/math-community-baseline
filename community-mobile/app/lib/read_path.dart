@@ -2401,14 +2401,58 @@ class _ReportDialog extends StatefulWidget {
 
 class _ReportDialogState extends State<_ReportDialog> {
   final note = TextEditingController();
-  final intent = _newReportIntent();
+  String intent = _newReportIntent();
   late final String? owner = _accountKey(widget.api.user);
   late final String? token = widget.api.token;
   String? rule;
   String message = '';
+  bool loading = true;
+  bool storageError = false;
   bool sending = false;
   bool pending = false;
   bool submitted = false;
+
+  bool get sameSession => widget.api.token == token && _accountKey(widget.api.user) == owner;
+
+  void lockChangedSession() {
+    setState(() {
+      note.clear();
+      rule = null;
+      pending = false;
+      storageError = true;
+      message = '登录状态已变化，请使用原账号重新打开举报。';
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    loadPending();
+  }
+
+  Future<void> loadPending() async {
+    try {
+      final body = await widget.api.reportStore.load(widget.api.origin, owner!, widget.topicId, widget.postNumber);
+      if (!mounted) return;
+      if (!sameSession) {
+        loading = false;
+        lockChangedSession();
+        return;
+      }
+      setState(() {
+        loading = false;
+        if (body != null) {
+          intent = body['intentId'] as String;
+          rule = body['ruleCode'] as String;
+          note.text = body['note'] as String;
+          pending = true;
+          message = '上次举报结果未确认，重试前会先查询。';
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() { loading = false; storageError = true; message = '无法读取本机举报记录，请稍后重试。'; });
+    }
+  }
 
   @override
   void dispose() {
@@ -2417,22 +2461,48 @@ class _ReportDialogState extends State<_ReportDialog> {
   }
 
   Future<void> submit() async {
-    if (sending || submitted) return;
-    if (widget.api.token != token || _accountKey(widget.api.user) != owner) {
-      setState(() => message = '登录状态已变化，请重新打开举报。');
+    if (loading || storageError || sending || submitted) return;
+    if (!sameSession) {
+      lockChangedSession();
       return;
     }
     if (rule == null || note.text.trim().isEmpty) {
       setState(() => message = '请选择举报原因并填写说明。');
       return;
     }
+    final recovering = pending;
     setState(() {
       sending = true;
-      pending = true;
-      message = '正在提交举报…';
+      message = '正在确认举报…';
     });
     try {
-      final result = await widget.api.reportFloor(
+      if (!recovering) {
+        await widget.api.reportStore.save(widget.api.origin, owner!, widget.topicId, widget.postNumber, {
+          'topicId': widget.topicId, 'postNumber': widget.postNumber,
+          'ruleCode': rule, 'note': note.text.trim(), 'intentId': intent,
+        });
+        if (!mounted) return;
+        setState(() => pending = true);
+      }
+      if (!sameSession) {
+        if (mounted) lockChangedSession();
+        return;
+      }
+      Map<String, dynamic>? result;
+      if (recovering) {
+        final status = await widget.api.submissionStatus(kind: 'report', intentId: intent);
+        if (!mounted) return;
+        if (!sameSession) {
+          lockChangedSession();
+          return;
+        }
+        if (status['found'] == true) {
+          result = status;
+        } else if (status['found'] != false) {
+          throw const FormatException('举报状态无法识别');
+        }
+      }
+      result ??= await widget.api.reportFloor(
         topicId: widget.topicId,
         postNumber: widget.postNumber,
         ruleCode: rule!,
@@ -2440,23 +2510,50 @@ class _ReportDialogState extends State<_ReportDialog> {
         intentId: intent,
       );
       if (!mounted) return;
-      if (widget.api.token != token || _accountKey(widget.api.user) != owner) {
-        setState(() => message = '登录状态已变化，请使用原账号确认举报结果。');
+      if (!sameSession) {
+        lockChangedSession();
+        return;
+      }
+      if (result['reportId'] is! String) throw const FormatException('举报回执无效');
+      final reportId = result['reportId'] as String;
+      try {
+        await widget.api.reportStore.clearIfMatches(widget.api.origin, owner!, widget.topicId, widget.postNumber, intent);
+      } catch (_) {
+        // A later lookup can safely confirm the same receipt again.
+      }
+      if (!mounted) return;
+      if (!sameSession) {
+        lockChangedSession();
         return;
       }
       setState(() {
         pending = false;
         submitted = true;
-        message = '已受理 ${result['reportId']}。风评没有因此变化。';
+        message = '已受理 $reportId。风评没有因此变化。';
       });
     } on ApiException catch (error) {
       if (!mounted) return;
-      setState(() {
-        if (error.status >= 400 && error.status < 500 && error.status != 409) pending = false;
-        message = pending ? '${error.message} 请保持内容不变后重试。' : error.message;
-      });
+      if (!sameSession) {
+        lockChangedSession();
+        return;
+      }
+      if (!recovering && error.status >= 400 && error.status < 500 && error.status != 409) {
+        try {
+          await widget.api.reportStore.clearIfMatches(widget.api.origin, owner!, widget.topicId, widget.postNumber, intent);
+          if (mounted) setState(() => pending = false);
+        } catch (_) { /* Keep the original request for safety. */ }
+      }
+      if (mounted) setState(() => message = pending ? '${error.message} 请保持内容不变后重试。' : error.message);
     } catch (_) {
-      if (mounted) setState(() => message = '举报结果尚未确认，请保持内容不变后重试。');
+      if (mounted) {
+        if (!sameSession) {
+          lockChangedSession();
+        } else {
+          setState(() => message = pending
+              ? '举报结果尚未确认，请保持内容不变后重试。'
+              : '无法保存待确认记录，举报尚未发送。请检查本机存储。');
+        }
+      }
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -2471,6 +2568,7 @@ class _ReportDialogState extends State<_ReportDialog> {
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Text('举报进入站务队列。数学上的质疑请使用引用回复。'),
+            const Text('结果未确认时，举报内容会暂存在本机，用于恢复提交。'),
             DropdownButton<String>(
               key: const Key('report-rule'),
               value: rule,
@@ -2481,12 +2579,12 @@ class _ReportDialogState extends State<_ReportDialog> {
                 DropdownMenuItem(value: 'spam', child: Text('垃圾信息')),
                 DropdownMenuItem(value: 'unverified-batch', child: Text('未核实的批量内容')),
               ],
-              onChanged: sending || pending || submitted ? null : (value) => setState(() => rule = value),
+              onChanged: loading || storageError || sending || pending || submitted ? null : (value) => setState(() => rule = value),
             ),
             TextField(
               key: const Key('report-note'),
               controller: note,
-              enabled: !sending && !pending && !submitted,
+              enabled: !loading && !storageError && !sending && !pending && !submitted,
               maxLines: 3,
               decoration: const InputDecoration(labelText: '举报说明'),
             ),
@@ -2497,7 +2595,7 @@ class _ReportDialogState extends State<_ReportDialog> {
           TextButton(onPressed: sending ? null : () => Navigator.pop(context), child: const Text('关闭')),
           TextButton(
             key: const Key('submit-report'),
-            onPressed: sending || submitted ? null : submit,
+            onPressed: loading || storageError || sending || submitted ? null : submit,
             child: Text(sending ? '提交中…' : pending ? '重试举报' : submitted ? '已提交' : '提交举报'),
           ),
         ],
