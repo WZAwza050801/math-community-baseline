@@ -34,5 +34,12 @@ void main() {
     final file = await Directory('${dir.path}${Platform.pathSeparator}pending-reports').list().single as File;
     await file.writeAsString('{');
     await expectLater(store.load('https://one.example', 'user-a', 102, 3), throwsFormatException);
+    final oldFingerprint = await store.fingerprint('https://one.example', 'user-a', 102, 3);
+    await file.writeAsString('{changed');
+    expect(await store.discardIfFingerprint('https://one.example', 'user-a', 102, 3, oldFingerprint!), isFalse);
+    expect(await file.exists(), isTrue);
+    final current = await store.fingerprint('https://one.example', 'user-a', 102, 3);
+    expect(await store.discardIfFingerprint('https://one.example', 'user-a', 102, 3, current!), isTrue);
+    expect(await file.exists(), isFalse);
   });
 }

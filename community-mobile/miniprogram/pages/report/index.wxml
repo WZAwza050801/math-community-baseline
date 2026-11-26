@@ -9,7 +9,8 @@
   <view class="meta">已选：{{ruleCode || "未选"}}</view>
   <view class="field">
     <view class="meta">说明</view>
-    <textarea value="{{note}}" data-field="note" bindinput="edit" disabled="{{submitting || submissionPending || ok}}" />
+    <textarea value="{{note}}" data-field="note" bindinput="edit" disabled="{{submitting || submissionPending || storageCorrupt || ok}}" />
   </view>
-  <button bindtap="submit" disabled="{{submitting || ok}}">{{submitting ? '提交中…' : submissionPending ? '确认上次举报' : ok ? '已提交' : '提交举报'}}</button>
+  <button bindtap="submit" disabled="{{submitting || storageCorrupt || ok}}">{{submitting ? '提交中…' : submissionPending ? '确认上次举报' : ok ? '已提交' : '提交举报'}}</button>
+  <button wx:if="{{submissionPending || storageCorrupt}}" bindtap="discard" disabled="{{submitting}}">清除本机举报记录</button>
 </view>

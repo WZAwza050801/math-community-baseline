@@ -2408,6 +2408,8 @@ class _ReportDialogState extends State<_ReportDialog> {
   String message = '';
   bool loading = true;
   bool storageError = false;
+  bool corruptRecord = false;
+  String? recordFingerprint;
   bool sending = false;
   bool pending = false;
   bool submitted = false;
@@ -2419,6 +2421,8 @@ class _ReportDialogState extends State<_ReportDialog> {
       note.clear();
       rule = null;
       pending = false;
+      corruptRecord = false;
+      recordFingerprint = null;
       storageError = true;
       message = '登录状态已变化，请使用原账号重新打开举报。';
     });
@@ -2432,6 +2436,8 @@ class _ReportDialogState extends State<_ReportDialog> {
 
   Future<void> loadPending() async {
     try {
+      final fingerprint = await widget.api.reportStore.fingerprint(widget.api.origin, owner!, widget.topicId, widget.postNumber);
+      recordFingerprint = fingerprint;
       final body = await widget.api.reportStore.load(widget.api.origin, owner!, widget.topicId, widget.postNumber);
       if (!mounted) return;
       if (!sameSession) {
@@ -2441,6 +2447,11 @@ class _ReportDialogState extends State<_ReportDialog> {
       }
       setState(() {
         loading = false;
+        storageError = false;
+        corruptRecord = false;
+        pending = false;
+        note.clear();
+        rule = null;
         if (body != null) {
           intent = body['intentId'] as String;
           rule = body['ruleCode'] as String;
@@ -2449,8 +2460,61 @@ class _ReportDialogState extends State<_ReportDialog> {
           message = '上次举报结果未确认，重试前会先查询。';
         }
       });
+    } on FormatException {
+      if (mounted && sameSession) {
+        setState(() { loading = false; storageError = true; corruptRecord = true; message = '本机举报记录已损坏，无法确认上次结果。'; });
+      } else if (mounted) {
+        loading = false;
+        lockChangedSession();
+      }
     } catch (_) {
       if (mounted) setState(() { loading = false; storageError = true; message = '无法读取本机举报记录，请稍后重试。'; });
+    }
+  }
+
+  Future<void> discardReport() async {
+    if (sending || loading || recordFingerprint == null || (!pending && !corruptRecord)) return;
+    if (!sameSession) { lockChangedSession(); return; }
+    final expected = recordFingerprint!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('清除本机举报记录？'),
+        content: const Text('这不会撤回可能已受理的举报。清除后无法继续确认原结果，再次提交可能产生重复举报。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('清除记录')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    if (!sameSession) { lockChangedSession(); return; }
+    setState(() => sending = true);
+    try {
+      final removed = await widget.api.reportStore.discardIfFingerprint(
+          widget.api.origin, owner!, widget.topicId, widget.postNumber, expected);
+      if (!mounted) return;
+      if (!sameSession) { lockChangedSession(); return; }
+      if (!removed) {
+        setState(() => loading = true);
+        await loadPending();
+        if (mounted && sameSession) setState(() => message = '记录已变化，请重新确认。');
+        return;
+      }
+      setState(() {
+        pending = false;
+        corruptRecord = false;
+        storageError = false;
+        recordFingerprint = null;
+        rule = null;
+        note.clear();
+        intent = _newReportIntent();
+        message = '本机记录已清除。请确认原举报情况后再提交。';
+      });
+    } catch (_) {
+      if (mounted && sameSession) setState(() => message = '本机记录未能清除，请检查存储后重试。');
+    } finally {
+      if (mounted) setState(() => sending = false);
     }
   }
 
@@ -2483,6 +2547,8 @@ class _ReportDialogState extends State<_ReportDialog> {
         });
         if (!mounted) return;
         setState(() => pending = true);
+        recordFingerprint = await widget.api.reportStore.fingerprint(widget.api.origin, owner!, widget.topicId, widget.postNumber);
+        if (!mounted) return;
       }
       if (!sameSession) {
         if (mounted) lockChangedSession();
@@ -2593,6 +2659,12 @@ class _ReportDialogState extends State<_ReportDialog> {
         ),
         actions: [
           TextButton(onPressed: sending ? null : () => Navigator.pop(context), child: const Text('关闭')),
+          if ((pending || corruptRecord) && recordFingerprint != null)
+            TextButton(
+              key: const Key('discard-report'),
+              onPressed: sending ? null : discardReport,
+              child: const Text('清除本机记录'),
+            ),
           TextButton(
             key: const Key('submit-report'),
             onPressed: loading || storageError || sending || submitted ? null : submit,

@@ -12,8 +12,11 @@ class _MemoryReportStore extends ReportStore {
   bool failSave = false;
   String key(String origin, String owner, int topicId, int postNumber) => '$origin/$owner/$topicId/$postNumber';
   @override
-  Future<Map<String, dynamic>?> load(String origin, String owner, int topicId, int postNumber) async =>
-      records[key(origin, owner, topicId, postNumber)];
+  Future<Map<String, dynamic>?> load(String origin, String owner, int topicId, int postNumber) async {
+    final record = records[key(origin, owner, topicId, postNumber)];
+    if (record?['corrupt'] == true) throw const FormatException('damaged');
+    return record;
+  }
   @override
   Future<void> save(String origin, String owner, int topicId, int postNumber, Map<String, dynamic> body) async {
     if (failSave) throw StateError('storage unavailable');
@@ -23,6 +26,16 @@ class _MemoryReportStore extends ReportStore {
   Future<void> clearIfMatches(String origin, String owner, int topicId, int postNumber, String intentId) async {
     final k = key(origin, owner, topicId, postNumber);
     if (records[k]?['intentId'] == intentId) records.remove(k);
+  }
+  @override
+  Future<String?> fingerprint(String origin, String owner, int topicId, int postNumber) async =>
+      records[key(origin, owner, topicId, postNumber)]?.toString();
+  @override
+  Future<bool> discardIfFingerprint(String origin, String owner, int topicId, int postNumber, String expected) async {
+    final k = key(origin, owner, topicId, postNumber);
+    if (records[k]?.toString() != expected) return false;
+    records.remove(k);
+    return true;
   }
 }
 
@@ -1036,6 +1049,77 @@ void main() {
     await tester.pumpAndSettle();
     expect(posts, 1);
     expect(find.text('已受理 rep-recovered。风评没有因此变化。'), findsOneWidget);
+  });
+
+  testWidgets('discarding a pending report requires confirmation and preserves newer data', (tester) async {
+    final store = _MemoryReportStore();
+    final key = store.key('http://127.0.0.1', 'user-a', 102, 3);
+    store.records[key] = {'topicId': 102, 'postNumber': 3, 'intentId': 'old', 'ruleCode': 'spam', 'note': '旧举报'};
+    final api = CommunityApi(origin: 'http://127.0.0.1', reportStore: store,
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        if (path.startsWith('/api/v1/me/submissions/report/')) return {'found': false};
+        if (path == '/api/v1/reports') throw ApiException(422, '楼层不可举报。');
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('report-floor')));
+    await tester.tap(find.byKey(const Key('report-floor')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('submit-report')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('楼层不可举报'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('discard-report')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('可能产生重复举报'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(store.records[key]!['intentId'], 'old');
+    await tester.tap(find.byKey(const Key('discard-report')));
+    await tester.pumpAndSettle();
+    store.records[key] = {'topicId': 102, 'postNumber': 3, 'intentId': 'new', 'ruleCode': 'spam', 'note': '新举报'};
+    await tester.tap(find.text('清除记录'));
+    await tester.pumpAndSettle();
+    expect(store.records[key]!['intentId'], 'new');
+    expect(find.textContaining('记录已变化'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('discard-report')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除记录'));
+    await tester.pumpAndSettle();
+    expect(store.records, isEmpty);
+    expect(tester.widget<TextField>(find.byKey(const Key('report-note'))).controller!.text, '');
+    expect(tester.widget<TextField>(find.byKey(const Key('report-note'))).enabled, isTrue);
+  });
+
+  testWidgets('damaged report can be cleared only after explicit confirmation', (tester) async {
+    final store = _MemoryReportStore();
+    final key = store.key('http://127.0.0.1', 'user-a', 102, 3);
+    store.records[key] = {'corrupt': true};
+    final api = CommunityApi(origin: 'http://127.0.0.1', reportStore: store,
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('report-floor')));
+    await tester.tap(find.byKey(const Key('report-floor')));
+    await tester.pumpAndSettle();
+    expect(find.text('本机举报记录已损坏，无法确认上次结果。'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const Key('report-note'))).enabled, isFalse);
+    await tester.tap(find.byKey(const Key('discard-report')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除记录'));
+    await tester.pumpAndSettle();
+    expect(store.records, isEmpty);
+    expect(tester.widget<TextField>(find.byKey(const Key('report-note'))).enabled, isTrue);
   });
 
   testWidgets('failed report storage prevents sending and switching accounts hides the old note', (tester) async {
