@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:community_app/report_store.dart';
 import 'package:community_app/reply_draft_store.dart';
@@ -12,11 +13,13 @@ typedef ApiSend = Future<Map<String, dynamic>> Function(
   Map<String, dynamic>? json,
   String? token,
 );
+typedef AttachmentFetch = Future<Uint8List> Function(String path, String mediaType);
 
 class CommunityApi {
-  CommunityApi({required this.origin, ApiSend? send, ReportStore? reportStore, this.replyDraftStore, this.accountDraftStore,
+  CommunityApi({required this.origin, ApiSend? send, AttachmentFetch? fetchAttachment, ReportStore? reportStore, this.replyDraftStore, this.accountDraftStore,
       Duration requestTimeout = const Duration(seconds: 12)})
       : reportStore = reportStore ?? ReportStore(),
+        _attachmentTransport = fetchAttachment ?? ((path, type) => _httpAttachment(origin, path, type, requestTimeout)),
         _transport = send ?? ((method, path, json, token) => _httpSend(origin, method, path, json, token, requestTimeout));
 
   final String origin;
@@ -24,6 +27,7 @@ class CommunityApi {
   final ReplyDraftStore? replyDraftStore;
   final AccountDraftStore? accountDraftStore;
   final ApiSend _transport;
+  final AttachmentFetch _attachmentTransport;
   final ValueNotifier<int> sessionInvalidations = ValueNotifier<int>(0);
   String? token;
   Map<String, dynamic>? user;
@@ -52,6 +56,54 @@ class CommunityApi {
 
   Future<Map<String, dynamic>> getPublic(String path) {
     return _send('GET', path, null, null);
+  }
+
+  Future<Uint8List> getPublicAttachment(String path, String mediaType) async {
+    if (!RegExp(r'^/api/v1/attachments/[A-Za-z0-9_-]{1,80}/content$').hasMatch(path) ||
+        (mediaType != 'image/png' && mediaType != 'application/pdf')) {
+      throw ApiException(0, '附件地址或类型无效。');
+    }
+    final bytes = await _attachmentTransport(path, mediaType);
+    final signature = mediaType == 'image/png' ? const [137, 80, 78, 71, 13, 10, 26, 10] : const [37, 80, 68, 70, 45];
+    if (bytes.length < signature.length || bytes.length > 2097152 ||
+        !List.generate(signature.length, (i) => bytes[i] == signature[i]).every((ok) => ok)) {
+      throw ApiException(0, '附件内容无法识别或超过大小限制。');
+    }
+    return bytes;
+  }
+
+  static Future<Uint8List> _httpAttachment(String origin, String path, String type, Duration timeout) async {
+    final base = Uri.tryParse(origin);
+    if (base == null || !base.hasAuthority || !['http', 'https'].contains(base.scheme) ||
+        base.userInfo.isNotEmpty || base.hasQuery || base.hasFragment || (base.path.isNotEmpty && base.path != '/')) {
+      throw ApiException(0, '网站地址无效。');
+    }
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    Future<Uint8List> download() async {
+      final req = await client.getUrl(base.resolve(path));
+      req.followRedirects = false;
+      req.headers.set(HttpHeaders.acceptHeader, type);
+      final response = await req.close();
+      if (response.statusCode != 200 || response.headers.contentType?.mimeType != type ||
+          response.contentLength > 2097152) {
+        throw ApiException(response.statusCode, '附件已撤下或无法读取。');
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final part in response) {
+        if (builder.length + part.length > 2097152) throw ApiException(0, '附件超过大小限制。');
+        builder.add(part);
+      }
+      return builder.takeBytes();
+    }
+    try {
+      return await download().timeout(timeout);
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException(0, '附件下载失败，请检查网络后重试。');
+    } finally {
+      client.close(force: true);
+    }
   }
 
   Future<Map<String, dynamic>> previewContent(String source) {

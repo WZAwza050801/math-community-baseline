@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:async';
 
 import 'package:community_app/catalog.dart';
+import 'package:community_app/attachments.dart';
 import 'package:community_app/community_api.dart';
 import 'package:community_app/reply_draft_store.dart';
 import 'package:flutter/services.dart';
@@ -513,6 +514,9 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   String? error;
   bool loading = false;
   int requestEpoch = 0;
+  bool attachmentBusy = false;
+  int attachmentOperation = 0;
+  String attachmentMessage = '';
   ModalRoute<dynamic>? observedRoute;
   final replyBody = RestorableTextEditingController();
   final replyExcerpt = RestorableString('');
@@ -1143,6 +1147,9 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       loading = true;
       error = null;
       discussion = null;
+      attachmentOperation++;
+      attachmentBusy = false;
+      attachmentMessage = '';
     });
     try {
       final body = await api.getPublic(
@@ -1165,6 +1172,63 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         loading = false;
         error = '讨论暂时不能读取，请重试。';
       });
+    }
+  }
+
+  void showAttachmentError(String message) {
+    setState(() => attachmentMessage = message);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> openAttachment(int postNumber, PublicAttachment attachment) async {
+    if (attachmentBusy || loading) return;
+    final api = widget.api;
+    if (api == null) {
+      showAttachmentError('离线演示不含附件文件，请连接网站后查看。');
+      return;
+    }
+    final operation = ++attachmentOperation;
+    final epoch = requestEpoch;
+    bool current() => mounted && operation == attachmentOperation && epoch == requestEpoch &&
+        identical(widget.api, api) && (observedRoute == null || observedRoute!.isCurrent);
+    setState(() { attachmentBusy = true; attachmentMessage = '正在核对附件…'; });
+    try {
+      final fresh = await api.getPublic('/api/v1/discussions/${widget.topicId}?postNumber=$postNumber');
+      if (!current()) return;
+      final topic = fresh['topic'];
+      final posts = fresh['posts'];
+      if (topic is! Map || topic['id'] != widget.topicId || fresh['targetState'] != 'visible' ||
+          fresh['targetPostNumber'] != postNumber || posts is! List) {
+        showAttachmentError('附件已撤下或无法核对，请刷新后重试。');
+        return;
+      }
+      final matchingPosts = posts.whereType<Map>().where((post) =>
+          post['topicId'] == widget.topicId && post['postNumber'] == postNumber);
+      final currentAttachments = matchingPosts.isEmpty ? <PublicAttachment>[] : publicAttachments(matchingPosts.first['attachments']);
+      if (!currentAttachments.any((item) => item.id == attachment.id &&
+          item.mediaType == attachment.mediaType && item.path == attachment.path)) {
+        showAttachmentError('附件已撤下或不可用，请刷新后重试。');
+        return;
+      }
+      final bytes = await api.getPublicAttachment(attachment.path, attachment.mediaType);
+      if (!current()) return;
+      if (attachment.mediaType == 'image/png') {
+        setState(() { attachmentBusy = false; attachmentMessage = ''; });
+        if (!mounted) return;
+        await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => Scaffold(
+          appBar: AppBar(title: Text(attachment.name)),
+          body: Center(child: InteractiveViewer(child: Image.memory(bytes,
+            key: const Key('attachment-preview-image'),
+            errorBuilder: (_, error, stack) => const Text('图片无法预览，请返回讨论。')))),
+        )));
+      } else {
+        await const MethodChannel('community/attachments').invokeMethod<void>('openPublicPdf', {'bytes': bytes});
+        if (current()) setState(() => attachmentMessage = '已请求打开 PDF，返回后可继续阅读。');
+      }
+    } catch (_) {
+      if (current()) showAttachmentError('附件无法打开，请检查网络或查看器后重试。');
+    } finally {
+      if (mounted && operation == attachmentOperation) setState(() => attachmentBusy = false);
     }
   }
 
@@ -1211,6 +1275,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         children: [
           if (loading) const ListTile(title: Text('正在读取网站讨论…')),
           if (error != null) ListTile(title: Text(error!)),
+          if (attachmentMessage.isNotEmpty) ListTile(title: Text(attachmentMessage)),
           if (target != null && widget.postNumber > 1)
             ListTile(
               key: Key('post-${widget.postNumber}'),
@@ -1336,7 +1401,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
                     : '没有第 ${widget.postNumber} 楼。',
               ),
             ),
-          for (final post in posts)
+          for (final post in posts) ...[
             ListTile(
               key: Key(post['postNumber'] == widget.postNumber && widget.postNumber > 1
                   ? 'thread-post-${post['postNumber']}'
@@ -1359,6 +1424,15 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
                 postNumber: post['postNumber'] as int?,
               ),
             ),
+            for (final attachment in publicAttachments(post['attachments']))
+              ListTile(
+                key: Key('attachment-${attachment.id}'),
+                title: Text('查看附件：${attachment.name}'),
+                subtitle: Text(attachmentBusy ? '正在核对附件…' : '第 ${post['postNumber']} 楼'),
+                leading: Icon(attachment.mediaType == 'image/png' ? Icons.image_outlined : Icons.picture_as_pdf_outlined),
+                onTap: attachmentBusy ? null : () => openAttachment(post['postNumber'] as int, attachment),
+              ),
+          ],
         ],
       ),
     ));
