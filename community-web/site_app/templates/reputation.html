@@ -10,6 +10,7 @@
   <section>
     <p>{{ entry.createdAt }}，分值 {{ entry.pointsDelta }}，申诉 {{ entry.appealState }}</p>
     <p>{{ entry.reason }}</p>
+    {% if entry.reviewReason %}<p>复核理由：{{ entry.reviewReason }}</p>{% endif %}
     {% if entry.appealState == "none" %}
     <form class="stack" method="post" action="/account/appeals">
       <input type="hidden" name="decisionId" value="{{ entry.decisionId }}">

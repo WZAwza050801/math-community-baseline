@@ -2411,7 +2411,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             key: Key('reputation-${entry['decisionId']}'),
             title: Text('${entry['pointsDelta']} · ${entry['reason']}'),
             subtitle: Text(
-              '申诉 ${entry['appealState']} · ${entry['topicId']}/${entry['postNumber']}',
+              '申诉 ${entry['appealState']} · ${entry['topicId']}/${entry['postNumber']}'
+              '${entry['reviewReason'] is String && (entry['reviewReason'] as String).isNotEmpty ? '\n复核理由：${entry['reviewReason']}' : ''}',
             ),
             onTap: () {
               appealDecisionId.text = entry['decisionId'] as String? ?? '';

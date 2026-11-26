@@ -29,6 +29,7 @@
       {% if viewer %}
       <a href="/account">{{ viewer.nickname }}</a>
       {% if "staff" in viewer.roles %}<a href="/staff/topics">审核</a>{% endif %}
+      {% if viewer.moderationUI | default(false) %}<a href="/staff/moderation">举报与申诉</a>{% endif %}
       {% else %}
       <a href="/login">登录</a>
       <a href="/register">注册</a>

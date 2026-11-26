@@ -1,9 +1,205 @@
 import re
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
 
 from site_app.main import create_app
+
+
+def test_staff_moderation_ui_report_and_independent_appeal(client):
+    def login_as(email):
+        client.post('/logout', follow_redirects=False)
+        response = client.post('/login', data={'email': email, 'password': 'fixture-password'}, follow_redirects=False)
+        assert response.status_code == 303
+
+    assert client.get('/staff/moderation').status_code in (401, 403)
+    login_as('lin.an@campus.example')
+    assert client.get('/staff/moderation').status_code == 403
+    submitted = client.post('/discussions/102/report', data={
+        'postNumber': '2', 'ruleCode': 'abuse', 'note': '私有举报 <脚本>', 'intentId': 'html-mod-report-01'
+    }, follow_redirects=False)
+    assert submitted.status_code == 303
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        report_id = conn.execute("SELECT id FROM reports WHERE intent_id = 'html-mod-report-01'").fetchone()[0]
+
+    login_as('s1@campus.example')
+    queue = client.get('/staff/moderation')
+    assert queue.status_code == 200
+    assert 'href="/staff/moderation"' in client.get('/staff/topics').text
+    assert queue.headers['cache-control'] == 'private, no-store'
+    assert '私有举报 &lt;脚本&gt;' in queue.text
+    assert f'/staff/reports/{report_id}/decision' in queue.text
+    csrf = re.search(r'name="csrf" value="([^"]+)"', queue.text).group(1)
+    decision_data = {'action': 'uphold', 'pointsDelta': '-3', 'reason': '私有处理理由',
+                     'expectedVersion': '1', 'intentId': 'html-mod-decision-01', 'csrf': csrf}
+    bad_csrf = client.post(f'/staff/reports/{report_id}/decision', data={**decision_data, 'csrf': 'bad'})
+    assert bad_csrf.status_code == 403
+    assert bad_csrf.headers['cache-control'] == 'private, no-store'
+    decision = client.post(f'/staff/reports/{report_id}/decision', data=decision_data, follow_redirects=False)
+    replay = client.post(f'/staff/reports/{report_id}/decision', data=decision_data, follow_redirects=False)
+    assert decision.status_code == replay.status_code == 303
+
+    login_as('lin.an@campus.example')
+    assert client.post('/discussions/102/report', data={
+        'postNumber': '4', 'ruleCode': 'spam', 'note': '另一项处理', 'intentId': 'html-mod-report-02'
+    }, follow_redirects=False).status_code == 303
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        second_report = conn.execute("SELECT id FROM reports WHERE intent_id = 'html-mod-report-02'").fetchone()[0]
+    login_as('s1@campus.example')
+    second_queue = client.get('/staff/moderation')
+    second_csrf = re.search(r'name="csrf" value="([^"]+)"', second_queue.text).group(1)
+    assert client.post(f'/staff/reports/{second_report}/decision', data={
+        'action': 'uphold', 'pointsDelta': '-2', 'reason': '第二项保留', 'expectedVersion': '1',
+        'intentId': 'html-mod-decision-02', 'csrf': second_csrf
+    }, follow_redirects=False).status_code == 303
+
+    login_as('qiao.bei@outside.example')
+    reputation = client.get('/api/v1/me/reputation').json()
+    assert reputation['netPoints'] == 5
+    decision_id = next(entry['decisionId'] for entry in reputation['entries'] if entry['reason'] == '私有处理理由')
+    for reason in ('请独立复核 <证据>', '重复申请'):
+        assert client.post('/account/appeals', data={'decisionId': decision_id, 'reason': reason}, follow_redirects=False).status_code == 303
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        appeal_id, count = conn.execute('SELECT MIN(id), COUNT(*) FROM appeals WHERE decision_id = ?', (decision_id,)).fetchone()
+    assert count == 1
+
+    login_as('s1@campus.example')
+    queue = client.get('/staff/moderation')
+    assert '请独立复核 &lt;证据&gt;' in queue.text
+    assert '原处理人不能复核' in queue.text
+    csrf = re.search(r'name="csrf" value="([^"]+)"', queue.text).group(1)
+    review_data = {'outcome': 'reverse', 'reason': '复核撤销 <证据>', 'expectedVersion': '1',
+                   'intentId': 'html-mod-appeal-01', 'csrf': csrf}
+    denied = client.post(f'/staff/appeals/{appeal_id}/decision', data=review_data)
+    assert denied.status_code == 403
+
+    login_as('s2@campus.example')
+    queue = client.get('/staff/moderation')
+    assert f'/staff/appeals/{appeal_id}/decision' in queue.text
+    csrf = re.search(r'name="csrf" value="([^"]+)"', queue.text).group(1)
+    review_data['csrf'] = csrf
+    reviews = [review_data, {**review_data, 'intentId': 'html-mod-appeal-02'}]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        statuses = list(pool.map(lambda body: client.post(f'/staff/appeals/{appeal_id}/decision', data=body, follow_redirects=False).status_code, reviews))
+    assert sorted(statuses) == [303, 409]
+    winner = reviews[statuses.index(303)]
+    assert client.post(f'/staff/appeals/{appeal_id}/decision', data=winner, follow_redirects=False).status_code == 303
+    conflict = client.post(f'/staff/appeals/{appeal_id}/decision', data={**review_data, 'intentId': 'html-mod-appeal-03'})
+    assert conflict.status_code == 409
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM ledger WHERE decision_id = ? AND kind = 'reversal'", (decision_id,)).fetchone()[0] == 1
+
+    login_as('qiao.bei@outside.example')
+    after = client.get('/api/v1/me/reputation').json()
+    assert after['netPoints'] == 8
+    assert any(entry['reason'] == '第二项保留' for entry in after['entries'])
+    reviewed = next(entry for entry in after['entries'] if entry['decisionId'] == decision_id)
+    assert reviewed['reviewReason'] == '复核撤销 <证据>'
+    assert reviewed['reviewedAt']
+    assert '复核撤销 &lt;证据&gt;' in client.get('/account/reputation').text
+    assert client.get('/staff/moderation').status_code == 403
+    assert '私有处理理由' not in client.get('/api/v1/users/qiao-bei').text
+    assert '复核撤销' not in client.get('/api/v1/users/qiao-bei').text
+    login_as('lin.an@campus.example')
+    assert '复核撤销' not in client.get('/api/v1/me/reputation').text
+    assert client.get('/api/v1/staff/users/qiao-bei/reputation').status_code == 403
+    login_as('s2@campus.example')
+    staff_view = client.get('/api/v1/staff/users/qiao-bei/reputation')
+    assert staff_view.headers['cache-control'] == 'private, no-store'
+    assert '复核撤销' in staff_view.text
+
+
+def test_legacy_appeals_schema_migration_preserves_existing_records(tmp_path):
+    from site_app.db import init_db
+
+    db_path = tmp_path / 'old-community.sqlite'
+    with sqlite3.connect(db_path) as conn:
+        conn.execute('''CREATE TABLE appeals (id TEXT PRIMARY KEY, decision_id TEXT NOT NULL UNIQUE,
+            appellant_id TEXT NOT NULL, reason TEXT NOT NULL, state TEXT NOT NULL, version INTEGER NOT NULL,
+            reviewer_id TEXT, outcome TEXT, created_at TEXT NOT NULL)''')
+        conn.execute("INSERT INTO appeals VALUES ('old', 'decision', 'user', '原申诉', 'closed', 2, 'reviewer', 'reverse', '2026-01-01')")
+    init_db(db_path)
+    init_db(db_path)
+    with sqlite3.connect(db_path) as conn:
+        row = conn.execute("SELECT reason, outcome, review_reason, reviewed_at FROM appeals WHERE id = 'old'").fetchone()
+    assert row == ('原申诉', 'reverse', None, None)
+
+
+def test_staff_navigation_stays_compatible_with_older_running_server():
+    from site_app.writes import _pages
+
+    html = _pages.get_template('staff.html').render(
+        viewer={'nickname': '旧站务', 'roles': ['staff']}, items=[], message='',
+        query='', scope='all', intent='legacy-intent',
+    )
+    assert '/staff/moderation' not in html
+
+
+def test_staff_moderation_rejects_bad_input_and_serializes_competing_decisions(client):
+    client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'})
+    client.post('/discussions/102/report', data={
+        'postNumber': '2', 'ruleCode': 'spam', 'note': '隔离举报', 'intentId': 'html-mod-race-report'
+    }, follow_redirects=False)
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        report_id = conn.execute("SELECT id FROM reports WHERE intent_id = 'html-mod-race-report'").fetchone()[0]
+    forbidden = client.post(f'/staff/reports/{report_id}/decision', data={})
+    assert forbidden.status_code == 403
+    client.post('/logout', follow_redirects=False)
+    client.post('/login', data={'email': 's1@campus.example', 'password': 'fixture-password'})
+    queue = client.get('/staff/moderation')
+    csrf = re.search(r'name="csrf" value="([^"]+)"', queue.text).group(1)
+    data = {'action': 'uphold', 'pointsDelta': 'invalid', 'reason': '保留理由 <样例>',
+            'expectedVersion': '1', 'intentId': 'html-mod-invalid-01', 'csrf': csrf}
+    invalid = client.post(f'/staff/reports/{report_id}/decision', data=data)
+    assert invalid.status_code == 422
+    assert invalid.headers['cache-control'] == 'private, no-store'
+    assert '保留理由 &lt;样例&gt;' in invalid.text
+    fractional = client.post(f'/staff/reports/{report_id}/decision', json={**data, 'pointsDelta': -3, 'expectedVersion': 1.5})
+    assert fractional.status_code == 422
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        assert conn.execute('SELECT COUNT(*) FROM decisions WHERE report_id = ?', (report_id,)).fetchone()[0] == 0
+
+    actions = [
+        {**data, 'action': 'uphold', 'pointsDelta': '-3', 'reason': '成立', 'intentId': 'html-mod-race-uphold'},
+        {**data, 'action': 'close', 'pointsDelta': '0', 'reason': '关闭', 'intentId': 'html-mod-race-close'},
+    ]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        statuses = list(pool.map(lambda body: client.post(f'/staff/reports/{report_id}/decision', data=body, follow_redirects=False).status_code, actions))
+    assert sorted(statuses) == [303, 409]
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        decisions = conn.execute('SELECT id, action, points_delta FROM decisions WHERE report_id = ?', (report_id,)).fetchall()
+        assert len(decisions) == 1
+        decision_id, action, points = decisions[0]
+        ledger = conn.execute('SELECT delta FROM ledger WHERE decision_id = ?', (decision_id,)).fetchall()
+        assert ledger == ([(-3,)] if action == 'uphold' else [])
+        assert points == (-3 if action == 'uphold' else 0)
+
+
+def test_closing_a_report_does_not_deduct_points(client):
+    client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'})
+    client.post('/discussions/102/report', data={
+        'postNumber': '2', 'ruleCode': 'spam', 'note': '合成报告', 'intentId': 'html-mod-close-report'
+    }, follow_redirects=False)
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        report_id = conn.execute("SELECT id FROM reports WHERE intent_id = 'html-mod-close-report'").fetchone()[0]
+    client.post('/logout', follow_redirects=False)
+    client.post('/login', data={'email': 's1@campus.example', 'password': 'fixture-password'})
+    queue = client.get('/staff/moderation')
+    csrf = re.search(r'name="csrf" value="([^"]+)"', queue.text).group(1)
+    closed = client.post(f'/staff/reports/{report_id}/decision', data={
+        'action': 'close', 'pointsDelta': '-99', 'reason': '不成立', 'expectedVersion': '1',
+        'intentId': 'html-mod-close-decision', 'csrf': csrf
+    }, follow_redirects=False)
+    assert closed.status_code == 303
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        decision = conn.execute('SELECT id, points_delta FROM decisions WHERE report_id = ?', (report_id,)).fetchone()
+        assert decision[1] == 0
+        assert conn.execute('SELECT COUNT(*) FROM ledger WHERE decision_id = ?', (decision[0],)).fetchone()[0] == 0
+    client.post('/logout', follow_redirects=False)
+    client.post('/login', data={'email': 'qiao.bei@outside.example', 'password': 'fixture-password'})
+    assert client.get('/api/v1/me/reputation').json()['netPoints'] == 10
 
 
 def test_hidden_post_is_not_called_public(client):

@@ -3,6 +3,7 @@
 {% block body %}
 <article class="reading">
   <h1>主题审核</h1>
+  {% if viewer.moderationUI | default(false) %}<p><a href="/staff/moderation">处理举报与申诉</a></p>{% endif %}
   {% if message %}<p class="state error">{{ message }}</p>{% endif %}
   {% for topic in items %}
   <section>

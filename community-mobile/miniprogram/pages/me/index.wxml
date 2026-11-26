@@ -53,6 +53,7 @@
       <view class="row" wx:for="{{entries}}" wx:key="decisionId" data-id="{{item.decisionId}}" bindtap="useDecision">
         <view>{{item.pointsDelta}} · {{item.reason}}</view>
         <view class="meta">申诉 {{item.appealState}} · {{item.topicId}}/{{item.postNumber}}</view>
+        <view wx:if="{{item.reviewReason}}" class="meta">复核理由：{{item.reviewReason}}</view>
       </view>
     </view>
     <view class="field">

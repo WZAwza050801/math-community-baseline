@@ -1083,6 +1083,32 @@ void main() {
     expect(state.reputationEntries.single['reason'], 'B 的理由');
   });
 
+  testWidgets('private reputation shows the appeal review reason', (tester) async {
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+        if (path == '/api/v1/me/reputation') {
+          return {'netPoints': 10, 'publicTrustLevel': '普通', 'entries': [
+            {'decisionId': 'dec-reviewed', 'reason': '原处理', 'pointsDelta': -3,
+             'appealState': 'reversed', 'topicId': 102, 'postNumber': 2, 'reviewReason': '复核撤销理由'}
+          ]};
+        }
+        return {};
+      });
+    api.token = 'session-a';
+    api.user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(of: find.byType(AccountTab), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('load-reputation')), 400, scrollable: scroll);
+    await tester.tap(find.byKey(const Key('load-reputation')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('reputation-dec-reviewed')), 200, scrollable: scroll);
+    expect(find.textContaining('复核理由：复核撤销理由'), findsOneWidget);
+  });
+
   testWidgets('switching and logging out clears private account data', (tester) async {
     final api = CommunityApi(
       origin: 'http://127.0.0.1',

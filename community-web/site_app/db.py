@@ -262,6 +262,8 @@ CREATE TABLE IF NOT EXISTS appeals (
   version INTEGER NOT NULL,
   reviewer_id TEXT,
   outcome TEXT,
+  review_reason TEXT,
+  reviewed_at TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -345,6 +347,11 @@ def init_db(path: Path) -> None:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
         if columns and "closed" not in columns:
             conn.execute("ALTER TABLE users ADD COLUMN closed INTEGER NOT NULL DEFAULT 0")
+        appeal_columns = {row["name"] for row in conn.execute("PRAGMA table_info(appeals)")}
+        if "review_reason" not in appeal_columns:
+            conn.execute("ALTER TABLE appeals ADD COLUMN review_reason TEXT")
+        if "reviewed_at" not in appeal_columns:
+            conn.execute("ALTER TABLE appeals ADD COLUMN reviewed_at TEXT")
         probe = conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'fts_probe'"
         ).fetchone()[0]

@@ -36,6 +36,8 @@ kind = topic | reply | revision | report
 
 `GET /api/v1/sources/{id}` 也提供原始 `href` 和经过安全检查的 `safeHref`。来源表没有单独说明字段时，`note` 为“来源说明未提供。”，不推断资料是否为合成来源；演示夹具整体仍是合成数据。站内自引用地址保留为文本，不作为打开原文的链接。
 
+`GET /api/v1/me/reputation` 的本人风评条目可含 `reviewReason` 与 `reviewedAt`，用于展示申诉复核理由和时间；两者只出现在本人或有权限站务的私有响应中。历史复核没有保存理由的记录保持空值，不推测或补造。
+
 ## 搜索结果
 
 `GET /api/v1/search` 返回 `items` 与 `nextCursor`。讨论结果的 `id` 是十进制字符串；新闻结果的 `id` 是内部标识，`slug` 才是新闻页面地址的一部分，两者可能不同。客户端用原查询和游标读取下一页，并在结果页重新显示时重新核查公开状态；旧响应缺少新闻 `slug` 时，可从其 `publicUrl` 的新闻路径提取，不能假定 `id` 就是 `slug`。

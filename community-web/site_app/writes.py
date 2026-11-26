@@ -898,6 +898,114 @@ def install(app: FastAPI) -> None:
             return _html(request, "staff.html", {"message": exc.message, "items": [], "intent": _new_intent()}, status=exc.status)
         return RedirectResponse("/staff/topics", status_code=303)
 
+    @app.get("/staff/moderation")
+    def moderation_page(request: Request):
+        return _moderation_page(request)
+
+    @app.post("/staff/reports/{report_id}/decision")
+    async def moderation_report_form(request: Request, report_id: str):
+        form = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "staff")
+            try:
+                _check_staff_csrf(user, form)
+            except ApiError as exc:
+                return _private_error(request, exc)
+            try:
+                expected = _form_integer(form.get("expectedVersion"), "版本")
+                points = _form_integer(form.get("pointsDelta"), "分值") if form.get("action") == "uphold" else 0
+                payload = {"reportId": report_id, "action": form.get("action"), "pointsDelta": points,
+                           "reason": form.get("reason", ""), "expectedVersion": expected, "intentId": form.get("intentId", "")}
+                _run(conn, lambda: _decide(conn, user, payload))
+            except ApiError as exc:
+                return _moderation_page(request, message=exc.message, status=exc.status,
+                                        draft={**form, "kind": "report", "id": report_id})
+        return RedirectResponse("/staff/moderation", status_code=303)
+
+    @app.post("/staff/appeals/{appeal_id}/decision")
+    async def moderation_appeal_form(request: Request, appeal_id: str):
+        form = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "staff")
+            try:
+                _check_staff_csrf(user, form)
+            except ApiError as exc:
+                return _private_error(request, exc)
+            try:
+                expected = _form_integer(form.get("expectedVersion"), "版本")
+                payload = {"outcome": form.get("outcome"), "reason": form.get("reason", ""),
+                           "expectedVersion": expected, "intentId": form.get("intentId", "")}
+                _run(conn, lambda: _review_appeal(conn, user, appeal_id, payload))
+            except ApiError as exc:
+                return _moderation_page(request, message=exc.message, status=exc.status,
+                                        draft={**form, "kind": "appeal", "id": appeal_id})
+        return RedirectResponse("/staff/moderation", status_code=303)
+
+
+def _check_staff_csrf(user, form: dict) -> None:
+    supplied = str(form.get("csrf", "")).encode("utf-8", errors="replace")
+    if not secrets.compare_digest(supplied, user["csrf"].encode("utf-8")):
+        raise ApiError(403, "forbidden", "页面已失效，请重新打开后再试。")
+
+
+def _private_error(request: Request, exc: ApiError):
+    response = _html(request, "error.html", {"message": exc.message}, status=exc.status)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def _form_integer(value, name: str) -> int:
+    text = str(value).strip()
+    if not re.fullmatch(r"-?[0-9]+", text):
+        raise ApiError(422, "invalid_field", f"{name}必须是整数。")
+    try:
+        number = int(text)
+    except (TypeError, ValueError):
+        raise ApiError(422, "invalid_field", f"{name}必须是整数。") from None
+    if not -(2**63) <= number < 2**63:
+        raise ApiError(422, "invalid_field", f"{name}超出范围。")
+    return number
+
+
+def _moderation_page(request: Request, *, message: str = "", status: int = 200, draft: dict | None = None):
+    with _db(request) as conn:
+        user = _require_user(conn, request)
+        _require_role(user, "staff")
+        reports = [dict(row) for row in conn.execute(
+            """
+            SELECT r.id, r.topic_id, r.post_number, r.rule_code, r.note, r.version, r.created_at,
+                   reporter.handle AS reporter, subject.handle AS subject, t.title AS topic_title,
+                   p.state AS post_state, t.state AS topic_state, t.visibility AS topic_visibility
+            FROM reports r
+            LEFT JOIN users reporter ON reporter.forum_user_id = r.reporter_id
+            LEFT JOIN posts p ON p.topic_id = r.topic_id AND p.post_number = r.post_number
+            LEFT JOIN users subject ON subject.forum_user_id = p.author_id
+            LEFT JOIN topics t ON t.id = r.topic_id
+            WHERE r.state = 'open' ORDER BY r.created_at, r.id
+            """
+        )]
+        appeals = [dict(row) for row in conn.execute(
+            """
+            SELECT a.id, a.reason AS appeal_reason, a.version, a.created_at, d.actor_id,
+                   d.reason AS decision_reason, d.points_delta, d.rule_code,
+                   actor.handle AS actor, subject.handle AS subject, r.topic_id, r.post_number
+            FROM appeals a JOIN decisions d ON d.id = a.decision_id
+            LEFT JOIN users actor ON actor.forum_user_id = d.actor_id
+            LEFT JOIN users subject ON subject.forum_user_id = a.appellant_id
+            LEFT JOIN reports r ON r.id = d.report_id
+            WHERE a.state = 'open' ORDER BY a.created_at, a.id
+            """
+        )]
+        for row in reports + appeals:
+            row["intent"] = _new_intent()
+        csrf, staff_id = user["csrf"], user["forum_user_id"]
+    response = _html(request, "moderation.html", {"reports": reports, "appeals": appeals,
+                     "csrf": csrf, "staffId": staff_id, "message": message, "draft": draft or {}}, status=status)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
 
 def _run(conn: sqlite3.Connection, work):
     conn.execute("BEGIN IMMEDIATE")
@@ -1368,10 +1476,10 @@ def _review_appeal(conn, user, appeal_id: str, payload: dict) -> dict:
         raise ApiError(409, "version_conflict", "这件申诉已经有了结果。")
     changed = conn.execute(
         """
-        UPDATE appeals SET state = 'closed', outcome = ?, reviewer_id = ?, version = version + 1
+        UPDATE appeals SET state = 'closed', outcome = ?, reviewer_id = ?, review_reason = ?, reviewed_at = ?, version = version + 1
         WHERE id = ? AND state = 'open' AND version = ?
         """,
-        (outcome, user["forum_user_id"], appeal_id, appeal["version"]),
+        (outcome, user["forum_user_id"], reason, _now(), appeal_id, appeal["version"]),
     ).rowcount
     if changed != 1:
         raise ApiError(409, "version_conflict", "这件申诉已经有了结果。")
@@ -1869,9 +1977,10 @@ def _reputation(conn, user, *, include_private: bool) -> dict:
     rows = conn.execute(
         """
         SELECT d.id, d.reason, d.points_delta, d.appeal_state, d.restriction_kind, d.created_at,
-               r.topic_id, r.post_number
+               r.topic_id, r.post_number, a.review_reason, a.reviewed_at
         FROM decisions d
         LEFT JOIN reports r ON r.id = d.report_id
+        LEFT JOIN appeals a ON a.decision_id = d.id
         WHERE d.subject_user_id = ?
         ORDER BY d.created_at, d.id
         """,
@@ -1887,6 +1996,8 @@ def _reputation(conn, user, *, include_private: bool) -> dict:
             "createdAt": row["created_at"],
             "topicId": row["topic_id"],
             "postNumber": row["post_number"],
+            "reviewReason": row["review_reason"],
+            "reviewedAt": row["reviewed_at"],
         }
         for row in rows
     ]
@@ -2013,11 +2124,13 @@ def viewer_context(conn, request: Request):
     user = _optional_user(conn, request)
     if user is None:
         return None
+    roles = json.loads(user["roles"])
     return {
         "nickname": user["nickname"],
         "handle": user["handle"],
-        "roles": json.loads(user["roles"]),
+        "roles": roles,
         "emailVerified": bool(user["email_verified"]),
+        "moderationUI": "staff" in roles,
     }
 
 
