@@ -492,6 +492,117 @@ void main() {
     expect(find.byKey(const Key('hit-Q-A')), findsOneWidget);
   });
 
+  testWidgets('search handles new queries, pagination and server news and discussion ids', (tester) async {
+    final old = Completer<Map<String, dynamic>>();
+    final paths = <String>[];
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) {
+        paths.add(path);
+        if (path == '/api/v1/home') return Future.value({'news': [], 'topTopics': []});
+        if (path == '/api/v1/search?q=old') return old.future;
+        if (path == '/api/v1/search?q=new') {
+          return Future.value({'items': [
+            {'kind': 'news', 'id': 'news-database-id', 'slug': 'independent-slug', 'title': '新新闻'},
+            {'kind': 'discussion', 'id': '101', 'title': '新讨论'}
+          ], 'nextCursor': 'cursor-1'});
+        }
+        if (path == '/api/v1/search?q=new&cursor=cursor-1') {
+          return Future.value({'items': [
+            {'kind': 'problem', 'id': 'Q-B', 'title': '下一页问题'}
+          ], 'nextCursor': null});
+        }
+        if (path == '/api/v1/news/independent-slug') {
+          return Future.value({'slug': 'independent-slug', 'title': '新新闻详情', 'summary': '', 'problemUids': []});
+        }
+        if (path == '/api/v1/discussions/101?postNumber=1') {
+          return Future.value({...bundle.discussion(102)!, 'targetPostNumber': 1, 'targetState': 'visible'});
+        }
+        throw ApiException(404, '没有这个公开内容。');
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('search-box')), 'old');
+    await tester.tap(find.byKey(const Key('run-search')));
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('search-box')), 'new');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('run-search')));
+    await tester.pumpAndSettle();
+    old.complete({'items': [{'kind': 'problem', 'id': 'OLD', 'title': '旧结果'}]});
+    await tester.pumpAndSettle();
+    expect(find.text('旧结果'), findsNothing);
+    expect(find.text('新新闻'), findsOneWidget);
+    tester.testTextInput.hide();
+    await tester.pumpAndSettle();
+    final searchScroll = find.descendant(of: find.byType(SearchPage), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('load-more-search')), 200, scrollable: searchScroll);
+    await tester.tap(find.byKey(const Key('load-more-search')));
+    await tester.pumpAndSettle();
+    expect(find.text('下一页问题'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('hit-news-database-id')));
+    await tester.pumpAndSettle();
+    expect(find.text('新新闻详情'), findsOneWidget);
+    Navigator.of(tester.element(find.byType(NewsPage))).pop();
+    await tester.pumpAndSettle();
+    expect(paths.where((path) => path == '/api/v1/search?q=new').length, 2);
+    await tester.tap(find.byKey(const Key('hit-101')));
+    await tester.pumpAndSettle();
+    expect(paths, contains('/api/v1/news/independent-slug'));
+    expect(paths, contains('/api/v1/discussions/101?postNumber=1'));
+  });
+
+  testWidgets('older search results open the news URL slug instead of its id', (tester) async {
+    final paths = <String>[];
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        paths.add(path);
+        if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+        if (path == '/api/v1/search?q=news') {
+          return {'items': [
+            {'kind': 'news', 'id': 'database-id', 'publicUrl': 'http://127.0.0.1/news/real-slug', 'title': '旧接口新闻'}
+          ]};
+        }
+        if (path == '/api/v1/news/real-slug') return {'title': '新闻正文', 'summary': '', 'problemUids': []};
+        throw ApiException(404, '没有这个公开内容。');
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('search-box')), 'news');
+    await tester.tap(find.byKey(const Key('run-search')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('hit-database-id')));
+    await tester.pumpAndSettle();
+    expect(find.text('新闻正文'), findsOneWidget);
+    expect(paths, contains('/api/v1/news/real-slug'));
+  });
+
+  testWidgets('search can continue after an empty filtered page', (tester) async {
+    final api = CommunityApi(origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+        if (path == '/api/v1/search?q=test') return {'items': [], 'nextCursor': 'next-1'};
+        if (path == '/api/v1/search?q=test&cursor=next-1') {
+          return {'items': [{'kind': 'problem', 'id': 'Q-A', 'title': '下一页结果'}], 'nextCursor': null};
+        }
+        throw ApiException(404, '没有这个公开内容。');
+      });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-search')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('search-box')), 'test');
+    await tester.tap(find.byKey(const Key('run-search')));
+    await tester.pumpAndSettle();
+    expect(find.text('本页没有公开结果，可继续加载。'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('load-more-search')));
+    await tester.pumpAndSettle();
+    expect(find.text('下一页结果'), findsOneWidget);
+  });
+
   testWidgets('restores a pending proof intent only for its account', (
     tester,
   ) async {

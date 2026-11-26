@@ -149,6 +149,16 @@ def test_public_source_api(client):
     assert client.get("/api/v1/sources/unknown-source").status_code == 404
 
 
+def test_search_news_exposes_slug_separately_from_database_id(client):
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute("UPDATE news SET slug = ? WHERE id = ?", ('independent-news-slug', 'news-demo-01'))
+        conn.commit()
+    result = client.get('/api/v1/search', params={'q': '数论'}).json()
+    news = next(item for item in result['items'] if item['kind'] == 'news' and item['id'] == 'news-demo-01')
+    assert news['slug'] == 'independent-news-slug'
+    assert client.get('/api/v1/news/' + news['slug']).status_code == 200
+
+
 def test_source_navigation_keeps_real_problem_and_visited_floor(client):
     discussion = client.get('/discussions/102', params={'postNumber': 4}).text
     assert 'href="/problems/Q-A?topicId=102&amp;postNumber=4"' in discussion
@@ -265,6 +275,19 @@ def test_w14_search_and_cursor(client):
     assert {item["id"] for item in first["items"]}.isdisjoint({item["id"] for item in second["items"]})
     stale = client.get("/api/v1/discussions", params={"sort": "activity", "limit": 5, "cursor": first["nextCursor"]})
     assert stale.status_code == 409
+
+
+def test_search_cursor_skips_news_withdrawn_after_snapshot(client):
+    first = client.get('/api/v1/search', params={'q': '数论', 'limit': 1}).json()
+    assert first['items'][0]['kind'] == 'problem'
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute("UPDATE news SET state = 'withdrawn' WHERE id = 'news-demo-01'")
+        conn.commit()
+    second = client.get('/api/v1/search', params={'q': '数论', 'limit': 1, 'cursor': first['nextCursor']}).json()
+    assert second['items'] == []
+    assert second['nextCursor']
+    third = client.get('/api/v1/search', params={'q': '数论', 'limit': 1, 'cursor': second['nextCursor']}).json()
+    assert third['items'][0]['kind'] == 'discussion'
 
 
 def test_w03_seed_is_stable(tmp_path, monkeypatch):

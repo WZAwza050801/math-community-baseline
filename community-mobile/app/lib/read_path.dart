@@ -388,7 +388,7 @@ class _NewsPageState extends State<NewsPage> with RouteAware, WidgetsBindingObse
       loading = true;
     });
     try {
-      final result = await api.getPublic('/api/v1/news/${widget.slug}');
+      final result = await api.getPublic('/api/v1/news/${Uri.encodeComponent(widget.slug)}');
       if (!mounted || epoch != _readEpoch) return;
       setState(() {
         item = result;
@@ -2486,11 +2486,13 @@ class SearchPage extends StatefulWidget {
   State<SearchPage> createState() => _SearchPageState();
 }
 
-class _SearchPageState extends State<SearchPage> with RestorationMixin {
+class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<SearchPage> {
   final query = RestorableTextEditingController();
   List<Map<String, dynamic>> items = const [];
   String message = '请输入要查找的内容。';
   bool loading = false;
+  bool hasSearched = false;
+  String? nextCursor;
 
   @override
   String get restorationId => 'search-page';
@@ -2511,26 +2513,51 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin {
     super.dispose();
   }
 
+  @override
+  Future<void> reload() async {
+    if (hasSearched) await runQuery();
+  }
+
+  void editQuery(String value) {
+    _readEpoch++;
+    setState(() {
+      items = const [];
+      nextCursor = null;
+      loading = false;
+      hasSearched = false;
+      message = value.trim().isEmpty ? '请输入要查找的内容。' : '输入已变化，请重新搜索。';
+    });
+  }
+
   Future<void> runQuery() async {
     final value = query.value.text.trim();
+    final epoch = ++_readEpoch;
     if (value.isEmpty) {
       setState(() {
         items = const [];
+        nextCursor = null;
+        loading = false;
+        hasSearched = false;
         message = '请输入要查找的内容。';
       });
       return;
     }
+    hasSearched = true;
     final api = widget.api ?? CommunityScope.of(context).api;
     if (api == null) {
       final found = widget.bundle.search(value);
       setState(() {
         items = found;
+        nextCursor = null;
+        loading = false;
         message = found.isEmpty ? '没有找到公开内容。' : '';
       });
       return;
     }
     setState(() {
       loading = true;
+      items = const [];
+      nextCursor = null;
       message = '';
     });
     try {
@@ -2539,17 +2566,58 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin {
       );
       final found = ((body['items'] as List?) ?? const [])
           .cast<Map<String, dynamic>>();
+      if (!mounted || epoch != _readEpoch) return;
       setState(() {
         items = found;
+        nextCursor = body['nextCursor'] as String?;
         loading = false;
-        message = found.isEmpty ? '没有找到公开内容。' : '与网站搜索一致。';
+        message = found.isEmpty
+            ? (nextCursor == null ? '没有找到公开内容。' : '本页没有公开结果，可继续加载。')
+            : '与网站搜索一致。';
       });
     } on ApiException catch (error) {
+      if (!mounted || epoch != _readEpoch) return;
       setState(() {
         loading = false;
         items = const [];
         message = error.message;
       });
+    } catch (_) {
+      if (!mounted || epoch != _readEpoch) return;
+      setState(() {
+        loading = false;
+        items = const [];
+        message = '搜索暂时不能使用，请重试。';
+      });
+    }
+  }
+
+  Future<void> loadMore() async {
+    final cursor = nextCursor;
+    final api = widget.api ?? CommunityScope.of(context).api;
+    final value = query.value.text.trim();
+    if (cursor == null || api == null || loading || !hasSearched || value.isEmpty) return;
+    final epoch = ++_readEpoch;
+    setState(() { loading = true; message = ''; });
+    try {
+      final body = await api.getPublic('/api/v1/search?q=${Uri.encodeQueryComponent(value)}&cursor=${Uri.encodeQueryComponent(cursor)}');
+      final incoming = ((body['items'] as List?) ?? const []).cast<Map<String, dynamic>>();
+      final next = body['nextCursor'] as String?;
+      if (!mounted || epoch != _readEpoch) return;
+      setState(() {
+        final seen = items.map((item) => '${item['kind']}:${item['id']}').toSet();
+        items = [...items, ...incoming.where((item) => seen.add('${item['kind']}:${item['id']}'))];
+        nextCursor = next == cursor ? null : next;
+        message = next == cursor ? '分页状态已变化，请重新搜索。'
+            : items.isEmpty ? (next == null ? '没有找到公开内容。' : '本页没有公开结果，可继续加载。') : '';
+        loading = false;
+      });
+    } on ApiException catch (error) {
+      if (!mounted || epoch != _readEpoch) return;
+      setState(() { loading = false; message = error.message; });
+    } catch (_) {
+      if (!mounted || epoch != _readEpoch) return;
+      setState(() { loading = false; message = '加载失败，请重试。'; });
     }
   }
 
@@ -2565,6 +2633,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin {
             child: TextField(
               key: const Key('search-box'),
               controller: query.value,
+              onChanged: editQuery,
               restorationId: 'search-query',
               decoration: const InputDecoration(labelText: '搜索'),
             ),
@@ -2588,17 +2657,28 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin {
                     uid: item['id'] as String,
                     api: widget.api,
                   );
-                } else if (item['kind'] == 'discussion' && item['id'] != null) {
-                  openDiscussion(
-                    context,
-                    widget.bundle,
-                    item['id'] as int,
-                    1,
-                    api: widget.api,
-                  );
+                } else if (item['kind'] == 'discussion') {
+                  final id = int.tryParse(item['id']?.toString() ?? '');
+                  if (id != null && id > 0 && id <= 9007199254740991) {
+                    openDiscussion(context, widget.bundle, id, 1, api: widget.api);
+                  }
+                } else if (item['kind'] == 'news') {
+                  var slug = item['slug'] as String?;
+                  if (slug == null || slug.isEmpty) {
+                    final uri = Uri.tryParse(item['publicUrl'] as String? ?? '');
+                    if (uri != null && uri.pathSegments.length == 2 && uri.pathSegments.first == 'news') {
+                      slug = uri.pathSegments.last;
+                    }
+                  }
+                  if (slug != null && slug.isNotEmpty && slug != '.' && slug != '..' && !RegExp(r'[/?#]').hasMatch(slug)) {
+                    _pushRestorableRoute(context, {'type': 'news', 'slug': slug});
+                  }
                 }
               },
             ),
+          if (nextCursor != null)
+            ListTile(key: const Key('load-more-search'),
+              title: Text(loading ? '正在加载…' : '加载更多'), onTap: loading ? null : loadMore),
         ],
       ),
     );

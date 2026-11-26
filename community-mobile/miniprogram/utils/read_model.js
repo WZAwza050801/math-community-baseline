@@ -142,10 +142,12 @@ function problemView(payload, message, origin) {
 
 function searchView(payload, query, message) {
   const text = String(query || "").trim();
-  if (message) return { items: [], query: text, state: "error", message };
-  if (!text) return { items: [], query: "", state: "empty", message: "请输入要查找的内容。" };
+  if (message) return { items: [], query: text, nextCursor: null, state: "error", message };
+  if (!text) return { items: [], query: "", nextCursor: null, state: "empty", message: "请输入要查找的内容。" };
   const items = payload && payload.items ? payload.items : [];
-  return { items, query: text, state: items.length ? "ok" : "empty", message: items.length ? "" : "没有找到公开内容。" };
+  const nextCursor = payload && typeof payload.nextCursor === "string" ? payload.nextCursor : null;
+  return { items, query: text, nextCursor, state: items.length ? "ok" : "empty",
+    message: items.length ? "" : nextCursor ? "本页没有公开结果，可继续加载。" : "没有找到公开内容。" };
 }
 
 function newsDetailView(item, message) {

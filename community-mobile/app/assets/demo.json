@@ -734,6 +734,7 @@
       {
         "kind": "news",
         "id": "news-demo-01",
+        "slug": "news-demo-01",
         "title": "学院简讯：数论讨论进入第三楼",
         "snippet": "一篇合成新闻，链到永久编号 Q-A 与讨论 102 的第 3 楼。",
         "publicUrl": "http://127.0.0.1:8000/news/news-demo-01"

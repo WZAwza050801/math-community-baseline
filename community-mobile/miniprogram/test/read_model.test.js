@@ -139,6 +139,41 @@ test("live home, floor, problem and search use the same ids", async () => {
   assert.equal(news.floorPost, 3);
 });
 
+test("search page opens live news slug and string discussion id", async () => {
+  const update = 'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute("UPDATE news SET slug = ? WHERE id = ?", ("other-slug", "news-demo-01")); db.commit(); db.close()';
+  execFileSync('uv', ['run', '--locked', 'python', '-c', update, dbPath], { cwd: webRoot });
+  let definition;
+  const navigation = [];
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.Page = (page) => { definition = page; };
+  global.wx = {
+    getStorageSync() { return ''; },
+    navigateTo(options) { navigation.push(options.url); },
+    async request(options) {
+      try {
+        const response = await fetch(options.url, { method: options.method, headers: options.header });
+        options.success({ statusCode: response.status, data: await response.json() });
+      } catch (error) { options.fail(error); }
+    }
+  };
+  const modulePath = require.resolve('../pages/search/index');
+  delete require.cache[modulePath];
+  require(modulePath);
+  const page = Object.assign({}, definition, { data: { ...definition.data }, setData(value) { Object.assign(this.data, value); } });
+  page.onLoad();
+  page.onShow();
+  page.edit({ detail: { value: '数论' } });
+  await page.submit();
+  const news = page.data.items.findIndex((item) => item.kind === 'news' && item.id === 'news-demo-01');
+  const discussion = page.data.items.findIndex((item) => item.kind === 'discussion' && item.id === '101');
+  assert.notEqual(news, -1);
+  assert.notEqual(discussion, -1);
+  page.open({ currentTarget: { dataset: { index: news } } });
+  page.open({ currentTarget: { dataset: { index: discussion } } });
+  assert.deepEqual(navigation, ['/pages/news/detail?slug=other-slug', '/pages/discussion/detail?topicId=101&postNumber=1']);
+  assert.equal((await callApi(fetch, origin, { path: '/api/v1/news/other-slug' })).ok, true);
+});
+
 test("problem page reads all server pages from the isolated synthetic site", async () => {
   const seed = [
     'import sqlite3, sys',

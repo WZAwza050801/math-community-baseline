@@ -430,6 +430,7 @@ def _search_hit(conn: sqlite3.Connection, origin: str, row: sqlite3.Row) -> dict
         return {
             "kind": "news",
             "id": row["entity_id"],
+            "slug": news["slug"],
             "title": news["title"],
             "snippet": news["summary"],
             "publicUrl": f"{origin}/news/{news['slug']}",
