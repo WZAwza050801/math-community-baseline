@@ -157,6 +157,81 @@ void main() {
     await flushStorage(tester);
   });
 
+  testWidgets('lost reply survives expiry, another account and page reconstruction without reposting', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('reply-navigation-');
+    addTearDown(() => removeTempDirectory(dir));
+    final writes = <Map<String, dynamic>>[];
+    final queries = <String>[];
+    var revokeOnQuery = true;
+    final api = CommunityApi(origin: 'http://reply-expiry.example',
+      replyDraftStore: ReplyDraftStore(directory: () async => dir),
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        if (path == '/api/v1/auth/login') {
+          final account = json!['email'] == 'b' ? 'b' : 'a';
+          return {'token': 'new-session-$account', 'user': {'forumUserId': 'user-$account'}};
+        }
+        if (path == '/api/v1/discussions/102/replies') {
+          writes.add(Map.of(json!));
+          throw ApiException(503, '回执丢失');
+        }
+        if (path.startsWith('/api/v1/me/submissions/reply/')) {
+          queries.add(Uri.decodeComponent(path.split('/').last));
+          if (revokeOnQuery) {
+            revokeOnQuery = false;
+            throw ApiException(401, '会话已失效');
+          }
+          return {'found': true, 'state': 'published', 'topicId': 102, 'postNumber': 7};
+        }
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    Future<void> open() async {
+      openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+      await tester.pumpAndSettle();
+      await waitForStorage(tester);
+    }
+    Future<void> close() async {
+      Navigator.of(tester.element(find.byType(DiscussionPage))).pop();
+      await tester.pumpAndSettle();
+    }
+    Future<void> sendReply() async {
+      final scroll = find.descendant(of: find.byType(DiscussionPage),
+        matching: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first;
+      await tester.scrollUntilVisible(find.byKey(const Key('submit-quote')), 150, scrollable: scroll);
+      await tester.tap(find.byKey(const Key('submit-quote')));
+      await tester.pumpAndSettle();
+      await flushStorage(tester);
+      await tester.pumpAndSettle();
+    }
+
+    await open();
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('quote-body')), '失效后恢复的回复');
+    await sendReply();
+    expect(writes, hasLength(1));
+    final intent = writes.single['intentId'];
+    await sendReply();
+    expect(api.token, isNull);
+    expect(queries, [intent]);
+    expect(find.byKey(const Key('quote-body')), findsNothing);
+    await close();
+    await api.login('b', 'password');
+    await open();
+    expect(find.byKey(const Key('quote-body')), findsNothing);
+    await close();
+    await api.login('a', 'password');
+    await open();
+    expect(tester.widget<TextField>(find.byKey(const Key('quote-body'))).controller!.text, '失效后恢复的回复');
+    await sendReply();
+    expect(queries, [intent, intent]);
+    expect(writes, hasLength(1));
+    expect(find.text('回复已发布：第 7 楼。'), findsOneWidget);
+  });
+
   testWidgets('failed local pending save prevents posting a reply', (tester) async {
     final dir = Directory.systemTemp.createTempSync('reply-navigation-');
     addTearDown(() => removeTempDirectory(dir));

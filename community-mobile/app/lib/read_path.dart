@@ -576,7 +576,17 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   CommunityApi? get replyApi => widget.api ?? CommunityScope.of(context).api;
 
   void onSessionInvalidated() {
-    if (mounted) setState(() => replyMessage = '登录已失效，请重新登录后恢复回复草稿。');
+    if (!mounted) return;
+    setState(() {
+      if (replyDiskLoading) {
+        replyDiskEpoch++;
+        replyDiskLoading = false;
+        replyDiskKey = null;
+        replyDiskStore = null;
+        replyDiskRevision = null;
+      }
+      replyMessage = '登录已失效，请重新登录后恢复回复草稿。';
+    });
   }
 
   void bindSession(CommunityApi? api) {

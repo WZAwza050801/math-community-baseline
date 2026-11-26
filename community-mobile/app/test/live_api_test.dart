@@ -64,12 +64,32 @@ void main() {
         intentId: 'app-quote-intent-01',
       ));
       expect(quote['state'], 'published');
+      // Model an accepted reply whose response was lost before the session expired.
+      final staleToken = questioner.token;
+      final staleUser = questioner.user;
+      await _within(questioner.logout());
+      questioner.token = staleToken;
+      questioner.user = staleUser;
+      await expectLater(
+        _within(questioner.submissionStatus(kind: 'reply', intentId: 'app-quote-intent-01')),
+        throwsA(isA<ApiException>().having((error) => error.status, 'status', 401)),
+      );
+      expect(questioner.token, isNull);
+      await _within(questioner.login('qiao.bei@outside.example', 'fixture-password'));
       final quoteStatus = await _within(questioner.submissionStatus(
         kind: 'reply',
         intentId: 'app-quote-intent-01',
       ));
       expect(quoteStatus['found'], isTrue);
       expect(quoteStatus['postNumber'], quote['postNumber']);
+      final quoteRetry = await _within(questioner.quoteFloor(
+        topicId: 102,
+        postNumber: 3,
+        excerpt: '仍需紧性假设',
+        sourceMarkdown: '这一步是否还需要紧性假设？',
+        intentId: 'app-quote-intent-01',
+      ));
+      expect(quoteRetry['postNumber'], quote['postNumber']);
       final floor = await _within(questioner.getPublic('/api/v1/discussions/102?postNumber=3'));
       final posts = (floor['posts'] as List).cast<Map<String, dynamic>>();
       final reply = posts.firstWhere((post) => post['postNumber'] == quote['postNumber']);
