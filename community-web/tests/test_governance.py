@@ -276,6 +276,45 @@ def test_w37_revision_submission_status_is_private_and_current(client):
     assert current["version"] == 4
 
 
+def test_w38_my_posts_returns_only_the_authors_returned_draft_body(client):
+    author = login(client, "lin.an@campus.example")
+    created = client.post(
+        "/api/v1/discussions",
+        headers=author,
+        json={
+            "communityId": "number-theory",
+            "title": "我的退回稿正文",
+            "sourceMarkdown": "这是只给作者修订的正文。",
+            "intentId": "my-post-source-01",
+        },
+    )
+    topic_id = created.json()["topicId"]
+    staff = login(client, "s1@campus.example")
+    client.post(
+        f"/api/v1/staff/topics/{topic_id}/decision",
+        headers=staff,
+        json={
+            "action": "return",
+            "reason": "请补上引理的适用条件。",
+            "expectedVersion": 1,
+            "intentId": "my-post-return-01",
+        },
+    )
+
+    mine = client.get("/api/v1/me/posts", headers=author)
+    assert mine.status_code == 200
+    assert mine.headers["cache-control"] == "private, no-store"
+    topic = next(item for item in mine.json()["topics"] if item["topicId"] == topic_id)
+    assert topic["state"] == "needs_revision"
+    assert topic["reviewReason"] == "请补上引理的适用条件。"
+    assert topic["sourceMarkdown"] == "这是只给作者修订的正文。"
+
+    other = login(client, "qiao.bei@outside.example")
+    other_posts = client.get("/api/v1/me/posts", headers=other)
+    assert all(item["topicId"] != topic_id for item in other_posts.json()["topics"])
+    assert "这是只给作者修订的正文。" not in other_posts.text
+
+
 def test_w20_quote_and_like(client):
     author = login(client, "qiao.bei@outside.example")
     body = {

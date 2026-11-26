@@ -167,6 +167,113 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 2)));
 
+  test('app reads and resubmits a returned draft across staff review', () async {
+    final port = await _freePort();
+    final origin = 'http://127.0.0.1:$port';
+    final db = File('${Directory.systemTemp.path}/community-app-revision-$port.sqlite');
+    if (db.existsSync()) db.deleteSync();
+    final web = Directory('../../community-web').absolute.path;
+    final process = await Process.start(
+      'uv',
+      ['run', 'uvicorn', 'site_app.main:app', '--host', '127.0.0.1', '--port', '$port'],
+      workingDirectory: web,
+      environment: {
+        ...Platform.environment,
+        'SITE_ENV': 'test',
+        'DEMO_FIXTURES': '1',
+        'COMMUNITY_DB': db.path,
+        'SESSION_SECRET': 'isolation-secret-app-revision',
+        'PUBLIC_ORIGIN': origin,
+      },
+    );
+    final serverLog = StringBuffer();
+    process.stdout.listen((bytes) => serverLog.write(utf8.decode(bytes, allowMalformed: true)));
+    process.stderr.listen((bytes) => serverLog.write(utf8.decode(bytes, allowMalformed: true)));
+    try {
+      await _within(_waitLive(origin));
+      final author = CommunityApi(origin: origin);
+      await _within(author.login('lin.an@campus.example', 'fixture-password'));
+      final originalBody = '原稿保留公式：\$x^2+y^2\$。';
+      final created = await _within(author.createProof(
+        title: '退回稿跨端修订验收',
+        sourceMarkdown: originalBody,
+        intentId: 'app-revision-topic-01',
+      ));
+      final topicId = created['topicId'] as int;
+      final reviewer = CommunityApi(origin: origin);
+      await _within(reviewer.login('s1@campus.example', 'fixture-password'));
+      await _within(_authorizedPost(origin, reviewer.token!,
+        '/api/v1/staff/topics/$topicId/decision', {
+          'action': 'return',
+          'reason': '请补充证明中使用的关键假设。',
+          'expectedVersion': 1,
+          'intentId': 'app-revision-return-01',
+        }));
+
+      final mine = await _within(author.getMyPosts());
+      final returned = (mine['topics'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((topic) => topic['topicId'] == topicId);
+      expect(returned['state'], 'needs_revision');
+      expect(returned['reviewReason'], '请补充证明中使用的关键假设。');
+      expect(returned['sourceMarkdown'], originalBody);
+      final reader = CommunityApi(origin: origin);
+      await _within(reader.login('qiao.bei@outside.example', 'fixture-password'));
+      final hidden = await _within(reader.getMyPosts());
+      expect((hidden['topics'] as List).any(
+        (topic) => (topic as Map<String, dynamic>)['topicId'] == topicId,
+      ), isFalse);
+      final problemBefore = await _within(reader.getPublic('/api/v1/problems/Q-A'));
+      expect(problemBefore['overallStatus'], 'pending_verification');
+
+      final revised = await _within(author.reviseTopic(
+        topicId: topicId,
+        expectedVersion: returned['version'] as int,
+        sourceMarkdown: '补充紧性假设后的修订稿。',
+        intentId: 'app-revision-submit-01',
+      ));
+      expect(revised['state'], 'pending');
+      final status = await _within(author.submissionStatus(
+        kind: 'revision',
+        intentId: 'app-revision-submit-01',
+      ));
+      expect(status['state'], 'pending');
+      expect(status.containsKey('sourceMarkdown'), isFalse);
+
+      final secondReviewer = CommunityApi(origin: origin);
+      await _within(secondReviewer.login('s2@campus.example', 'fixture-password'));
+      await _within(_authorizedPost(origin, secondReviewer.token!,
+        '/api/v1/staff/topics/$topicId/decision', {
+          'action': 'approve',
+          'reason': '修订稿通过合成审核。',
+          'expectedVersion': 3,
+          'intentId': 'app-revision-approve-01',
+        }));
+      final publishedMine = await _within(author.getMyPosts());
+      final published = (publishedMine['topics'] as List)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((topic) => topic['topicId'] == topicId);
+      expect(published['state'], 'published');
+      expect(published['sourceMarkdown'], isNull);
+      final problemAfter = await _within(reader.getPublic('/api/v1/problems/Q-A'));
+      expect(problemAfter['overallStatus'], 'pending_verification');
+    } catch (error) {
+      final text = serverLog.toString();
+      final tail = text.length <= 1200 ? text : text.substring(text.length - 1200);
+      throw TestFailure('$error\n$tail');
+    } finally {
+      await Process.run('taskkill', ['/PID', '${process.pid}', '/T', '/F']);
+      for (var attempt = 0; attempt < 10; attempt += 1) {
+        try {
+          if (db.existsSync()) db.deleteSync();
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
   test('block stays personal and closure revokes both app sessions once', () async {
     final port = await _freePort();
     final origin = 'http://127.0.0.1:$port';
@@ -288,6 +395,31 @@ void main() {
 
 List<int> _topicIds(Map<String, dynamic> feed) {
   return (feed['items'] as List).map((item) => (item as Map<String, dynamic>)['id'] as int).toList();
+}
+
+Future<Map<String, dynamic>> _authorizedPost(
+  String origin,
+  String token,
+  String path,
+  Map<String, dynamic> body,
+) async {
+  final client = HttpClient();
+  try {
+    final request = await client.postUrl(Uri.parse('$origin$path'));
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    request.headers.contentType = ContentType.json;
+    request.write(jsonEncode(body));
+    final response = await request.close();
+    final text = await utf8.decodeStream(response);
+    final result = jsonDecode(text) as Map<String, dynamic>;
+    if (response.statusCode >= 400) {
+      throw ApiException(response.statusCode, result.toString());
+    }
+    return result;
+  } finally {
+    client.close();
+  }
 }
 
 Future<T> _within<T>(Future<T> future) {

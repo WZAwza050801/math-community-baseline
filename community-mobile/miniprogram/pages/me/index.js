@@ -1,4 +1,4 @@
-const { appealBody, closureBody, logoutSession, publicUserView } = require("../../utils/client");
+const { appealBody, closureBody, logoutSession, publicUserView, rememberDraft } = require("../../utils/client");
 const { loadSession, saveSession, request } = require("../../utils/net");
 
 Page({
@@ -123,8 +123,21 @@ Page({
   },
   revise(event) {
     const topic = event.currentTarget.dataset;
+    const topicId = Number(topic.id);
+    const returned = this.data.topics.find((item) => Number(item.topicId) === topicId);
+    if (!returned) {
+      this.setData({ message: "这份退回稿已不在本人发布列表中，请刷新后重试。" });
+      return;
+    }
+    const session = rememberDraft(loadSession(), "revise", {
+      topicId,
+      expectedVersion: Number(topic.version),
+      sourceMarkdown: returned.sourceMarkdown || "",
+      submissionPending: false
+    });
+    saveSession(session);
     wx.navigateTo({
-      url: `/pages/composer/index?mode=revise&topicId=${topic.id}&expectedVersion=${topic.version}`
+      url: `/pages/composer/index?mode=revise&topicId=${topicId}&expectedVersion=${Number(topic.version)}`
     });
   },
   editNickname(event) {

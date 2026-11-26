@@ -220,6 +220,136 @@ void main() {
     );
   });
 
+  testWidgets('loads a returned draft and recovers an uncertain revision', (
+    tester,
+  ) async {
+    final revisionRequests = <Map<String, dynamic>>[];
+    final statusQueries = <String>[];
+    final paths = <String>[];
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        paths.add(path);
+        if (path == '/api/v1/home') {
+          return {
+            'news': bundle.news,
+            'topTopics': bundle.topTopics,
+            'topicsState': 'ok',
+          };
+        }
+        if (path == '/api/v1/auth/login') {
+          return {
+            'token': 'session-a',
+            'user': {
+              'forumUserId': 'user-a',
+              'handle': 'lin-an',
+              'nickname': '林安',
+            },
+          };
+        }
+        if (path == '/api/v1/me/notifications') return {'items': <Object>[]};
+        if (path == '/api/v1/me/posts') {
+          return {
+            'topics': [
+              {
+                'topicId': 221,
+                'title': '退回的证明',
+                'state': revisionRequests.isEmpty ? 'needs_revision' : 'pending',
+                'version': revisionRequests.isEmpty ? 2 : 3,
+                'reviewReason': '请补充关键假设。',
+                'sourceMarkdown': '原稿含有公式 \$x^2+y^2\$。',
+              },
+            ],
+            'replies': <Object>[],
+          };
+        }
+        if (path.startsWith('/api/v1/discussions/221/revisions')) {
+          revisionRequests.add(Map<String, dynamic>.from(json!));
+          throw ApiException(503, '服务器已保存修订，但响应丢失。');
+        }
+        if (path.startsWith('/api/v1/me/submissions/revision/')) {
+          statusQueries.add('$path $token');
+          return {
+            'found': true,
+            'kind': 'revision',
+            'topicId': 221,
+            'postNumber': 1,
+            'state': 'pending',
+            'version': 3,
+            'submissionId': 'topic-221',
+          };
+        }
+        return {};
+      },
+    );
+
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('login-button')));
+    await tester.pumpAndSettle();
+    expect(api.token, 'session-a');
+    expect(find.byKey(const Key('load-my-posts')), findsOneWidget);
+    expect(paths, contains('/api/v1/me/posts'));
+    expect(find.text('退回的证明'), findsOneWidget);
+    final accountScroll = find.descendant(
+      of: find.byType(AccountTab),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('revise-topic-221')),
+      300,
+      scrollable: accountScroll,
+    );
+    expect(find.text('请补充关键假设。'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('revise-topic-221')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('revision-body')),
+      300,
+      scrollable: accountScroll,
+    );
+
+    expect(
+      tester.widget<TextField>(find.byKey(const Key('revision-body'))).controller!.text,
+      '原稿含有公式 \$x^2+y^2\$。',
+    );
+    await tester.enterText(
+      find.byKey(const Key('revision-body')),
+      '补上假设后的修订稿。',
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('submit-revision')),
+      300,
+      scrollable: accountScroll,
+    );
+    await tester.tap(find.byKey(const Key('submit-revision')));
+    await tester.pumpAndSettle();
+    expect(revisionRequests, hasLength(1));
+    final intentId = revisionRequests.single['intentId'] as String;
+    expect(revisionRequests.single['expectedVersion'], 2);
+    expect(revisionRequests.single['sourceMarkdown'], '补上假设后的修订稿。');
+
+    await tester.tap(find.byKey(const Key('submit-revision')));
+    await tester.pumpAndSettle();
+
+    expect(revisionRequests, hasLength(1));
+    expect(statusQueries, hasLength(1));
+    expect(
+      statusQueries.single,
+      contains('/api/v1/me/submissions/revision/$intentId'),
+    );
+    expect(statusQueries.single, endsWith('session-a'));
+    final accountState = tester.state(find.byType(AccountTab)) as dynamic;
+    expect(accountState.revisionWasSubmitted.value, isTrue);
+    expect(accountState.revisionResultPending.value, isFalse);
+    expect(accountState.myTopics.single['state'], 'pending');
+  });
+
   testWidgets('withdrawn discussion does not show fixture content', (
     tester,
   ) async {

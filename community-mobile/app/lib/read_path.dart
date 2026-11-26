@@ -1159,9 +1159,20 @@ class ProblemTab extends StatelessWidget {
 }
 
 int _proofIntentCounter = 0;
+int _revisionIntentCounter = 0;
 
 String _newProofIntent() =>
     'app-proof-${DateTime.now().microsecondsSinceEpoch}-${_proofIntentCounter++}';
+
+String _newRevisionIntent() =>
+    'app-revision-${DateTime.now().microsecondsSinceEpoch}-${_revisionIntentCounter++}';
+
+String _submissionStateLabel(Object? state) => switch (state) {
+  'published' => '已公开',
+  'pending' => '待审',
+  'needs_revision' => '退回待修订',
+  _ => state?.toString() ?? '状态未知',
+};
 
 String? _accountKey(Map<String, dynamic>? user) {
   final forumUserId = user?['forumUserId'];
@@ -1191,11 +1202,21 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   final proofWasSubmitted = RestorableBool(false);
   final proofResultPending = RestorableBool(false);
   final proofOwner = RestorableStringN(null);
+  final revisionBody = RestorableTextEditingController();
+  final revisionTopicId = RestorableInt(-1);
+  final revisionExpectedVersion = RestorableInt(0);
+  final revisionIntent = RestorableString(_newRevisionIntent());
+  final revisionWasSubmitted = RestorableBool(false);
+  final revisionResultPending = RestorableBool(false);
+  final revisionOwner = RestorableStringN(null);
   final appealDecisionId = TextEditingController();
   final appealReason = TextEditingController();
   String message = '发表证明需要验证邮箱。';
   bool publishingProof = false;
+  bool publishingRevision = false;
   bool campusBadgeVisible = false;
+  bool loadingMyPosts = false;
+  List<Map<String, dynamic>> myTopics = const [];
   List<Map<String, dynamic>> notifications = const [];
   List<Map<String, dynamic>> reputationEntries = const [];
   int? netPoints;
@@ -1212,9 +1233,19 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     registerForRestoration(proofWasSubmitted, 'proof-submitted');
     registerForRestoration(proofResultPending, 'proof-result-pending');
     registerForRestoration(proofOwner, 'proof-owner');
+    registerForRestoration(revisionBody, 'revision-body');
+    registerForRestoration(revisionTopicId, 'revision-topic-id');
+    registerForRestoration(revisionExpectedVersion, 'revision-version');
+    registerForRestoration(revisionIntent, 'revision-intent');
+    registerForRestoration(revisionWasSubmitted, 'revision-submitted');
+    registerForRestoration(revisionResultPending, 'revision-result-pending');
+    registerForRestoration(revisionOwner, 'revision-owner');
     final owner = _accountKey(widget.api?.user);
     if (owner != null && proofOwner.value == null) {
       proofOwner.value = owner;
+    }
+    if (owner != null && revisionOwner.value == null) {
+      revisionOwner.value = owner;
     }
   }
 
@@ -1223,12 +1254,24 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   bool get canUseProofDraft =>
       currentAccountKey != null && currentAccountKey == proofOwner.value;
 
+  bool get canUseRevisionDraft =>
+      currentAccountKey != null && currentAccountKey == revisionOwner.value;
+
   void clearProofDraft() {
     title.value.clear();
     body.value.clear();
     proofIntent.value = _newProofIntent();
     proofWasSubmitted.value = false;
     proofResultPending.value = false;
+  }
+
+  void clearRevisionDraft() {
+    revisionBody.value.clear();
+    revisionTopicId.value = -1;
+    revisionExpectedVersion.value = 0;
+    revisionIntent.value = _newRevisionIntent();
+    revisionWasSubmitted.value = false;
+    revisionResultPending.value = false;
   }
 
   @override
@@ -1248,6 +1291,13 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     proofWasSubmitted.dispose();
     proofResultPending.dispose();
     proofOwner.dispose();
+    revisionBody.dispose();
+    revisionTopicId.dispose();
+    revisionExpectedVersion.dispose();
+    revisionIntent.dispose();
+    revisionWasSubmitted.dispose();
+    revisionResultPending.dispose();
+    revisionOwner.dispose();
     super.dispose();
   }
 
@@ -1268,16 +1318,21 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         '、',
       );
       setState(() {
-        if (proofOwner.value != null && proofOwner.value != accountKey) {
+        if ((proofOwner.value != null && proofOwner.value != accountKey) ||
+            (revisionOwner.value != null && revisionOwner.value != accountKey)) {
           clearProofDraft();
+          clearRevisionDraft();
+          myTopics = const [];
         }
         proofOwner.value = accountKey;
+        revisionOwner.value = accountKey;
         campusBadgeVisible = user['campusBadgeVisible'] == true;
         message = proofResultPending.value
             ? '上次证明提交结果未确认，重试前会先查询。'
             : '${user['handle']} ${user['forumUserId']}';
       });
       await loadNotifications();
+      await loadMyPosts(showMessage: false);
     } on ApiException catch (error) {
       setState(() => message = error.message);
     }
@@ -1323,6 +1378,143 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       });
     } on ApiException catch (error) {
       setState(() => message = error.message);
+    }
+  }
+
+  Future<void> loadMyPosts({bool showMessage = true}) async {
+    final api = widget.api;
+    if (api == null || api.token == null) {
+      if (showMessage) setState(() => message = '请先登录。');
+      return;
+    }
+    setState(() => loadingMyPosts = true);
+    try {
+      final result = await api.getMyPosts();
+      if (!mounted) return;
+      final topics = ((result['topics'] as List?) ?? const [])
+          .cast<Map<String, dynamic>>();
+      setState(() {
+        myTopics = topics;
+        loadingMyPosts = false;
+        if (showMessage) {
+          message = topics.isEmpty ? '还没有发布主题。' : '本人发布 ${topics.length} 条';
+        }
+      });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        loadingMyPosts = false;
+        if (showMessage) message = error.message;
+      });
+    }
+  }
+
+  void openRevision(Map<String, dynamic> topic) {
+    if (revisionResultPending.value || publishingRevision) {
+      setState(() => message = '请先确认上一次修订结果，再切换稿件。');
+      return;
+    }
+    final sourceMarkdown = topic['sourceMarkdown'] as String?;
+    final topicId = topic['topicId'] as int?;
+    final version = topic['version'] as int?;
+    if (sourceMarkdown == null || topicId == null || version == null) {
+      setState(() => message = '暂时无法读取这份退回稿，请刷新本人发布列表。');
+      return;
+    }
+    setState(() {
+      revisionBody.value.text = sourceMarkdown;
+      revisionTopicId.value = topicId;
+      revisionExpectedVersion.value = version;
+      revisionIntent.value = _newRevisionIntent();
+      revisionWasSubmitted.value = false;
+      revisionResultPending.value = false;
+      revisionOwner.value = currentAccountKey;
+      message = '已载入退回稿。补充内容后重新提交审核。';
+    });
+  }
+
+  Future<void> submitRevision() async {
+    if (publishingRevision || revisionWasSubmitted.value) return;
+    final api = widget.api;
+    final topicId = revisionTopicId.value;
+    if (api == null || api.token == null || !canUseRevisionDraft) {
+      setState(() => message = '请先登录后再修订退回稿。');
+      return;
+    }
+    if (topicId < 0 || revisionExpectedVersion.value < 1) {
+      setState(() => message = '请从本人发布列表选择一份退回稿。');
+      return;
+    }
+
+    final recoveringUnknown = revisionResultPending.value;
+    var checkingStatus = recoveringUnknown;
+    var statusNotFound = false;
+    setState(() {
+      publishingRevision = true;
+      revisionResultPending.value = true;
+      message = '正在提交修订…';
+    });
+    try {
+      if (recoveringUnknown) {
+        final status = await api.submissionStatus(
+          kind: 'revision',
+          intentId: revisionIntent.value,
+        );
+        checkingStatus = false;
+        if (status['found'] == true) {
+          if (!mounted) return;
+          final state = status['state'];
+          setState(() {
+            revisionWasSubmitted.value = true;
+            revisionResultPending.value = false;
+            message = '主题 ${status['topicId']} 当前状态：${_submissionStateLabel(state)}。';
+          });
+          await loadMyPosts(showMessage: false);
+          return;
+        }
+        if (status['found'] != false) {
+          throw const FormatException('修订状态无法识别。');
+        }
+        statusNotFound = true;
+      }
+
+      final result = await api.reviseTopic(
+        topicId: topicId,
+        expectedVersion: revisionExpectedVersion.value,
+        sourceMarkdown: revisionBody.value.text.trim(),
+        intentId: revisionIntent.value,
+      );
+      if (!mounted) return;
+      setState(() {
+        revisionWasSubmitted.value = true;
+        revisionResultPending.value = false;
+        message = '主题 ${result['topicId']} ${_submissionStateLabel(result['state'])}。';
+      });
+      await loadMyPosts(showMessage: false);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      final versionConflict = recoveringUnknown &&
+          statusNotFound &&
+          error.status == 409 &&
+          error.code == 'version_conflict';
+      setState(() {
+        if (versionConflict ||
+            (!checkingStatus &&
+                error.status >= 400 &&
+                error.status < 500 &&
+                error.status != 409)) {
+          revisionResultPending.value = false;
+        }
+        message = versionConflict
+            ? '稿件版本已变化。请刷新本人发布列表后重新打开修订。'
+            : error.message;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => message = '修订结果尚未确认。保持内容不变后重试。');
+      }
+    } finally {
+      if (mounted) setState(() => publishingRevision = false);
     }
   }
 
@@ -1428,7 +1620,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       await api.logout();
       setState(() {
         clearProofDraft();
+        clearRevisionDraft();
         proofOwner.value = null;
+        revisionOwner.value = null;
+        myTopics = const [];
         message = '已退出这一台设备，社区账号还在。';
       });
     } on ApiException catch (error) {
@@ -1472,7 +1667,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       );
       setState(() {
         clearProofDraft();
+        clearRevisionDraft();
         proofOwner.value = null;
+        revisionOwner.value = null;
+        myTopics = const [];
         message = '注销回执 ${result['closureId']}。网页、小程序和 App 的登录都已失效。';
       });
     } on ApiException catch (error) {
@@ -1578,6 +1776,68 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
               proofOwner.value == null ? '登录后可编辑和发表证明。' : '重新登录后恢复该账号的证明草稿。',
             ),
           ),
+        if (widget.api?.token != null) ...[
+          ListTile(
+            key: const Key('load-my-posts'),
+            title: Text(loadingMyPosts ? '正在读取我的发布…' : '刷新我的发布'),
+            onTap: loadingMyPosts ? null : () => loadMyPosts(),
+          ),
+          if (myTopics.isEmpty)
+            const ListTile(
+              key: Key('my-posts-empty'),
+              title: Text('还没有发布主题。'),
+            )
+          else
+            for (final topic in myTopics) ...[
+              ListTile(
+                key: Key('my-topic-${topic['topicId']}'),
+                title: Text(topic['title'] as String? ?? '未命名主题'),
+                subtitle: Text(
+                  _submissionStateLabel(topic['state']) +
+                      ((topic['reviewReason'] as String?) == null
+                          ? ''
+                          : ' · 退回理由：${topic['reviewReason']}'),
+                ),
+              ),
+              if (topic['state'] == 'needs_revision')
+                ListTile(
+                  key: Key('revise-topic-${topic['topicId']}'),
+                  title: const Text('修订退回稿'),
+                  subtitle: Text(topic['reviewReason'] as String? ?? ''),
+                  onTap: () => openRevision(topic),
+                ),
+            ],
+        ],
+        if (canUseRevisionDraft && revisionTopicId.value >= 0) ...[
+          if (revisionResultPending.value)
+            const ListTile(
+              key: Key('revision-pending'),
+              title: Text('修订结果未确认。重试前会先查询。'),
+            ),
+          TextField(
+            key: const Key('revision-body'),
+            controller: revisionBody.value,
+            enabled: !publishingRevision &&
+                !revisionResultPending.value &&
+                !revisionWasSubmitted.value,
+            decoration: const InputDecoration(labelText: '退回稿修订正文'),
+          ),
+          ListTile(
+            key: const Key('submit-revision'),
+            title: Text(
+              publishingRevision
+                  ? '提交修订中…'
+                  : revisionWasSubmitted.value
+                  ? '已重交，等待审核'
+                  : revisionResultPending.value
+                  ? '确认 / 重试修订'
+                  : '重新提交修订稿',
+            ),
+            onTap: publishingRevision || revisionWasSubmitted.value
+                ? null
+                : submitRevision,
+          ),
+        ],
         TextField(
           key: const Key('profile-nickname'),
           controller: nickname,

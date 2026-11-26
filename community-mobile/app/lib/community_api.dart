@@ -77,6 +77,23 @@ class CommunityApi {
     );
   }
 
+  Future<Map<String, dynamic>> getMyPosts() {
+    return getMine('/api/v1/me/posts');
+  }
+
+  Future<Map<String, dynamic>> reviseTopic({
+    required int topicId,
+    required int expectedVersion,
+    required String sourceMarkdown,
+    required String intentId,
+  }) {
+    return _send('POST', '/api/v1/discussions/$topicId/revisions', {
+      'sourceMarkdown': sourceMarkdown,
+      'expectedVersion': expectedVersion,
+      'intentId': intentId,
+    }, token);
+  }
+
   Future<Map<String, dynamic>> quoteFloor({
     required int topicId,
     required int postNumber,
@@ -236,7 +253,8 @@ class CommunityApi {
       if (response.statusCode >= 400) {
         final error = decoded['error'];
         final message = error is Map ? error['message'] as String? : null;
-        throw ApiException(response.statusCode, message ?? '请求失败');
+        final code = error is Map ? error['code'] as String? : null;
+        throw ApiException(response.statusCode, message ?? '请求失败', code: code);
       }
       return decoded;
     } finally {
@@ -246,8 +264,9 @@ class CommunityApi {
 }
 
 class ApiException implements Exception {
-  ApiException(this.status, this.message);
+  ApiException(this.status, this.message, {this.code});
 
   final int status;
   final String message;
+  final String? code;
 }

@@ -131,7 +131,8 @@ def install(app: FastAPI) -> None:
     def my_posts(request: Request):
         with _db(request) as conn:
             user = _require_user(conn, request)
-            return _my_posts(conn, user)
+            body = _my_posts(conn, user)
+        return JSONResponse(body, headers={"Cache-Control": "private, no-store"})
 
     @app.get("/api/v1/me/submissions/{kind}/{intent_id}")
     def my_submission(kind: str, intent_id: str, request: Request):
@@ -1728,8 +1729,11 @@ def _topic_label(state: str, visibility: str) -> str:
 def _my_posts(conn, user) -> dict:
     topics = conn.execute(
         """
-        SELECT id, title, state, visibility, version, review_reason
-        FROM topics WHERE author_id = ? ORDER BY id
+        SELECT t.id, t.title, t.state, t.visibility, t.version, t.review_reason,
+               p.source_markdown
+        FROM topics t
+        LEFT JOIN posts p ON p.topic_id = t.id AND p.post_number = 1
+        WHERE t.author_id = ? ORDER BY t.id
         """,
         (user["forum_user_id"],),
     ).fetchall()
@@ -1750,6 +1754,7 @@ def _my_posts(conn, user) -> dict:
                 "publiclyListed": row["state"] == "published" and row["visibility"] == "public",
                 "version": row["version"],
                 "reviewReason": row["review_reason"],
+                "sourceMarkdown": row["source_markdown"] if row["state"] == "needs_revision" else None,
             }
             for row in topics
         ],
