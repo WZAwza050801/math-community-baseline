@@ -503,6 +503,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin {
       setState(() => replyMessage = '请填写回复内容。');
       return;
     }
+    final requestToken = api!.token;
+    final requestOwner = replyOwner.value;
     final recovering = replyPending.value;
     var checkingStatus = recovering;
     setState(() {
@@ -513,15 +515,20 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin {
     try {
       Map<String, dynamic>? result;
       if (recovering) {
-        final status = await api!.submissionStatus(kind: 'reply', intentId: replyIntent.value);
+        final status = await api.submissionStatus(kind: 'reply', intentId: replyIntent.value);
         checkingStatus = false;
+        if (!mounted) return;
+        if (api.token != requestToken || _accountKey(api.user) != requestOwner) {
+          setState(() => replyMessage = '登录状态已变化，请使用原账号确认回复结果。');
+          return;
+        }
         if (status['found'] == true) {
           result = status;
         } else if (status['found'] != false) {
           throw const FormatException('回复状态无法识别。');
         }
       }
-      result ??= await api!.quoteFloor(
+      result ??= await api.quoteFloor(
         topicId: widget.topicId,
         postNumber: widget.postNumber,
         excerpt: replyExcerpt.value,
@@ -529,6 +536,10 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin {
         intentId: replyIntent.value,
       );
       if (!mounted) return;
+      if (api.token != requestToken || _accountKey(api.user) != requestOwner) {
+        setState(() => replyMessage = '登录状态已变化，请使用原账号确认回复结果。');
+        return;
+      }
       setState(() {
         replyPending.value = false;
         replySubmitted.value = true;

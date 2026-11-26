@@ -578,6 +578,77 @@ void main() {
     expect(find.text('回复已提交，等待审核。'), findsOneWidget);
   });
 
+  testWidgets('restored reply cannot replay under a different account', (
+    tester,
+  ) async {
+    final pendingStatus = Completer<Map<String, dynamic>>();
+    final writes = <Map<String, dynamic>>[];
+    var statusRequests = 0;
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') {
+          return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        }
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        if (path.startsWith('/api/v1/me/submissions/reply/')) {
+          statusRequests++;
+          return pendingStatus.future;
+        }
+        if (path == '/api/v1/discussions/102/replies') {
+          writes.add({...json!, 'requestToken': token});
+          if (writes.length == 1) throw ApiException(503, '回复结果未知。');
+          return {'state': 'published', 'postNumber': 12};
+        }
+        return {};
+      },
+    )
+      ..token = 'session-a'
+      ..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('quote-body')), '只属于用户 A 的草稿');
+    await tester.ensureVisible(find.byKey(const Key('submit-quote')));
+    await tester.tap(find.byKey(const Key('submit-quote')));
+    await tester.pumpAndSettle();
+    expect(writes, hasLength(1));
+    final intent = writes.single['intentId'];
+
+    await tester.restartAndRestore();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('quote-body'))).controller!.text, '只属于用户 A 的草稿');
+    expect(tester.widget<TextField>(find.byKey(const Key('quote-body'))).enabled, isFalse);
+    await tester.ensureVisible(find.byKey(const Key('submit-quote')));
+    await tester.tap(find.byKey(const Key('submit-quote')));
+    await tester.pump();
+    expect(statusRequests, 1);
+    api.token = 'session-b';
+    api.user = {'forumUserId': 'user-b'};
+    pendingStatus.complete({'found': false});
+    await tester.pumpAndSettle();
+    expect(writes, hasLength(1));
+    expect(find.byKey(const Key('quote-body')), findsNothing);
+
+    api.token = 'session-a';
+    api.user = {'forumUserId': 'user-a'};
+    tester.element(find.byType(DiscussionPage)).markNeedsBuild();
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(DiscussionPage)) as dynamic;
+    expect(state.replyBody.value.text, '只属于用户 A 的草稿');
+    expect(state.replyPending.value, isTrue);
+    expect(state.replyIntent.value, intent);
+    await state.submitReply();
+    await tester.pumpAndSettle();
+    expect(writes, hasLength(2));
+    expect(writes[1]['requestToken'], 'session-a');
+    expect(writes[1]['intentId'], intent);
+    expect(writes[1]['sourceMarkdown'], '只属于用户 A 的草稿');
+  });
+
   testWidgets('withdrawn live news does not show fixture content', (
     tester,
   ) async {
