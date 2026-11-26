@@ -10,6 +10,7 @@
     <view wx:if="{{hasSuspendedDrafts}}" class="row" bindtap="discardSuspendedDrafts">清除本机待恢复草稿</view>
     <view class="meta">{{handle}} · {{emailVerified ? '邮箱已验证' : '邮箱未验证'}}</view>
     <view class="meta">公开身份：{{publicView}}</view>
+    <view class="row" bindtap="openPublicProfile">查看我的公开资料</view>
     <view wx:if="{{reputationState === 'ready'}}" class="meta">本人风评 {{trust}} · {{netPoints}}</view>
     <view class="row" bindtap="compose">发表证明</view>
     <view class="row" bindtap="submitNews">投稿新闻</view>

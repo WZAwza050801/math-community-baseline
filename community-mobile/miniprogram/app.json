@@ -9,6 +9,7 @@
     "pages/problems/detail",
     "pages/discussion/detail",
     "pages/source/index",
+    "pages/user/index",
     "pages/me/index",
     "pages/search/index",
     "pages/auth/index",

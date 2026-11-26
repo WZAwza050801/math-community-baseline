@@ -163,6 +163,12 @@ Page({
   login() {
     wx.navigateTo({ url: "/pages/auth/index" });
   },
+  openPublicProfile() {
+    const context = this.privateContext();
+    const handle = context && context.session.user && context.session.user.handle;
+    if (typeof handle !== "string" || !/^[a-z0-9-]{3,32}$/.test(handle)) return;
+    wx.navigateTo({ url: `/pages/user/index?handle=${encodeURIComponent(handle)}` });
+  },
   privateContext() {
     const session = loadSession();
     const server = origin();

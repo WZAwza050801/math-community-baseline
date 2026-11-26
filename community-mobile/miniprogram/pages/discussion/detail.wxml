@@ -12,7 +12,7 @@
       <view wx:for="{{problemUids}}" wx:for-item="uid" wx:key="*this" class="row" data-uid="{{uid}}" bindtap="openProblem">查看相关问题 {{uid}}</view>
     </block>
     <view class="floor" wx:for="{{posts}}" wx:for-item="post" wx:key="postId" id="post-{{post.postNumber}}">
-      <view class="author">{{post.author.nickname}}</view>
+      <view class="author" data-number="{{post.postNumber}}" bindtap="openAuthor">{{post.author.nickname}}<view class="meta">查看资料</view></view>
       <view class="body">
         <view>第 {{post.postNumber}} 楼</view>
         <block wx:for="{{post.contentBlocks}}" wx:for-item="content" wx:for-index="contentIndex" wx:key="index">

@@ -72,6 +72,60 @@ test("account sections load independently against the isolated site", async () =
   assert.equal(page.data.profileState, 'ready');
 });
 
+test("visitor sees only published contributions and rechecks a withdrawn topic on return", async () => {
+  const author = await login("lin.an@campus.example");
+  const staff = await login("s1@campus.example");
+  const makeTopic = (title, intentId) => as(author, "/api/v1/discussions", { method: "POST", json: proofBody({
+    communityId: "number-theory", title, sourceMarkdown: "隔离验收正文。", intentId
+  }) });
+  const pending = await makeTopic("仅本人可见的待审主题", "profile-pending-01");
+  const published = await makeTopic("公开资料验收主题", "profile-public-01");
+  assert.equal(pending.status, 200);
+  assert.equal(published.status, 200);
+  const approved = await as(staff, `/api/v1/staff/topics/${published.body.topicId}/decision`, {
+    method: "POST", json: { action: "approve", expectedVersion: 1, reason: "隔离测试", intentId: "profile-approve-01" }
+  });
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+
+  let definition;
+  const navigation = [];
+  global.Page = (page) => { definition = page; };
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.getCurrentPages = () => [{}, {}];
+  global.wx = {
+    getStorageSync: () => "",
+    request(options) {
+      fetch(options.url, { method: options.method, headers: options.header })
+        .then(async (response) => options.success({ statusCode: response.status, data: await response.json() }))
+        .catch(() => options.fail({ errMsg: "network unavailable" }));
+    },
+    navigateTo({ url }) { navigation.push(url); },
+    navigateBack() {}, switchTab() {}
+  };
+  const modulePath = require.resolve("../pages/user/index");
+  delete require.cache[modulePath];
+  require(modulePath);
+  const page = Object.assign({}, definition, {
+    data: { ...definition.data },
+    setData(next) { Object.assign(this.data, next); }
+  });
+  await page.onLoad({ handle: "lin-an" });
+  page.onShow();
+  assert.equal(page.data.state, "ready");
+  assert.equal(page.data.profile.contributions.some((item) => item.topicId === published.body.topicId), true);
+  assert.equal(page.data.profile.contributions.some((item) => item.topicId === pending.body.topicId), false);
+  assert.doesNotMatch(JSON.stringify(page.data.profile), /lin\.an@|netPoints|pointsDelta/);
+  page.openContribution({ currentTarget: { dataset: { id: published.body.topicId } } });
+  assert.equal(navigation[0], `/pages/discussion/detail?topicId=${published.body.topicId}&postNumber=1`);
+  page.onHide();
+  // Only this test's temporary SQLite is changed to model a later withdrawal.
+  execFileSync("uv", ["run", "--locked", "python", "-c",
+    "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"UPDATE topics SET state='withdrawn' WHERE id=?\", (int(sys.argv[2]),)); c.commit(); c.close()",
+    dbPath, String(published.body.topicId)], { cwd: webRoot, stdio: "pipe" });
+  await page.onShow();
+  assert.equal(page.data.profile.contributions.some((item) => item.topicId === published.body.topicId), false);
+});
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer();

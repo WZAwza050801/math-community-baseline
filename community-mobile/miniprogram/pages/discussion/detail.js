@@ -80,6 +80,14 @@ Page({
     if (!visible || !(this.data.problemUids || []).includes(uid)) return;
     wx.navigateTo({ url: `/pages/problems/detail?uid=${encodeURIComponent(uid)}&topicId=${this.topicId}&postNumber=${this.postNumber}` });
   },
+  openAuthor(event) {
+    if (!this.readVisible || this.data.readLoading || this.data.targetState !== "visible") return;
+    const number = positiveId(event.currentTarget.dataset.number);
+    const post = (this.data.posts || []).find((item) => Number(item.postNumber) === number);
+    const handle = post && post.author && post.author.handle;
+    if (typeof handle !== "string" || !/^[a-z0-9-]{3,32}$/.test(handle)) return;
+    wx.navigateTo({ url: `/pages/user/index?handle=${encodeURIComponent(handle)}` });
+  },
   question(event) {
     const number = event.currentTarget.dataset.number;
     const excerpt = encodeURIComponent(event.currentTarget.dataset.excerpt || "");
