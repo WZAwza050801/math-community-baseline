@@ -1268,9 +1268,13 @@ class ProblemTab extends StatelessWidget {
 int _proofIntentCounter = 0;
 int _revisionIntentCounter = 0;
 int _replyIntentCounter = 0;
+int _reportIntentCounter = 0;
 
 String _newReplyIntent() =>
     'app-reply-${DateTime.now().microsecondsSinceEpoch}-${_replyIntentCounter++}';
+
+String _newReportIntent() =>
+    'app-report-${DateTime.now().microsecondsSinceEpoch}-${_reportIntentCounter++}';
 
 String _newProofIntent() =>
     'app-proof-${DateTime.now().microsecondsSinceEpoch}-${_proofIntentCounter++}';
@@ -2344,28 +2348,133 @@ Future<void> _reportFloor(
   int postNumber,
 ) async {
   final api = CommunityScope.of(context).api;
-  if (api == null || api.token == null) {
+  if (api == null || api.token == null || _accountKey(api.user) == null) {
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('请先登录。')));
     return;
   }
-  try {
-    final result = await api.reportFloor(
-      topicId: topicId,
-      postNumber: postNumber,
-      note: '这是行为问题，不是数学质疑。',
-      intentId: 'app-floor-report-$topicId-$postNumber',
-    );
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已受理 ${result['reportId']}。风评没有因此变化。')),
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _ReportDialog(api: api, topicId: topicId, postNumber: postNumber),
+  );
+}
+
+class _ReportDialog extends StatefulWidget {
+  const _ReportDialog({required this.api, required this.topicId, required this.postNumber});
+
+  final CommunityApi api;
+  final int topicId;
+  final int postNumber;
+
+  @override
+  State<_ReportDialog> createState() => _ReportDialogState();
+}
+
+class _ReportDialogState extends State<_ReportDialog> {
+  final note = TextEditingController();
+  final intent = _newReportIntent();
+  late final String? owner = _accountKey(widget.api.user);
+  late final String? token = widget.api.token;
+  String? rule;
+  String message = '';
+  bool sending = false;
+  bool pending = false;
+  bool submitted = false;
+
+  @override
+  void dispose() {
+    note.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    if (sending || submitted) return;
+    if (widget.api.token != token || _accountKey(widget.api.user) != owner) {
+      setState(() => message = '登录状态已变化，请重新打开举报。');
+      return;
+    }
+    if (rule == null || note.text.trim().isEmpty) {
+      setState(() => message = '请选择举报原因并填写说明。');
+      return;
+    }
+    setState(() {
+      sending = true;
+      pending = true;
+      message = '正在提交举报…';
+    });
+    try {
+      final result = await widget.api.reportFloor(
+        topicId: widget.topicId,
+        postNumber: widget.postNumber,
+        ruleCode: rule!,
+        note: note.text.trim(),
+        intentId: intent,
       );
+      if (!mounted) return;
+      if (widget.api.token != token || _accountKey(widget.api.user) != owner) {
+        setState(() => message = '登录状态已变化，请使用原账号确认举报结果。');
+        return;
+      }
+      setState(() {
+        pending = false;
+        submitted = true;
+        message = '已受理 ${result['reportId']}。风评没有因此变化。';
+      });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        if (error.status >= 400 && error.status < 500 && error.status != 409) pending = false;
+        message = pending ? '${error.message} 请保持内容不变后重试。' : error.message;
+      });
+    } catch (_) {
+      if (mounted) setState(() => message = '举报结果尚未确认，请保持内容不变后重试。');
+    } finally {
+      if (mounted) setState(() => sending = false);
     }
-  } on ApiException catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.message)));
-    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !sending,
+      child: AlertDialog(
+        title: Text('举报第 ${widget.postNumber} 楼'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('举报进入站务队列。数学上的质疑请使用引用回复。'),
+            DropdownButton<String>(
+              key: const Key('report-rule'),
+              value: rule,
+              hint: const Text('选择举报原因'),
+              isExpanded: true,
+              items: const [
+                DropdownMenuItem(value: 'abuse', child: Text('辱骂或人身攻击')),
+                DropdownMenuItem(value: 'spam', child: Text('垃圾信息')),
+                DropdownMenuItem(value: 'unverified-batch', child: Text('未核实的批量内容')),
+              ],
+              onChanged: sending || pending || submitted ? null : (value) => setState(() => rule = value),
+            ),
+            TextField(
+              key: const Key('report-note'),
+              controller: note,
+              enabled: !sending && !pending && !submitted,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: '举报说明'),
+            ),
+            if (message.isNotEmpty) Text(message),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: sending ? null : () => Navigator.pop(context), child: const Text('关闭')),
+          TextButton(
+            key: const Key('submit-report'),
+            onPressed: sending || submitted ? null : submit,
+            child: Text(sending ? '提交中…' : pending ? '重试举报' : submitted ? '已提交' : '提交举报'),
+          ),
+        ],
+      ),
+    );
   }
 }
 

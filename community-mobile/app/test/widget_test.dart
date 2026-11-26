@@ -818,6 +818,46 @@ void main() {
     expect(writes[1]['sourceMarkdown'], '只属于用户 A 的草稿');
   });
 
+  testWidgets('uncertain report retries the same content and intent', (tester) async {
+    final reports = <Map<String, dynamic>>[];
+    final api = CommunityApi(
+      origin: 'http://127.0.0.1',
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        if (path == '/api/v1/reports') {
+          reports.add(Map<String, dynamic>.from(json!));
+          if (reports.length == 1) throw ApiException(503, '响应丢失。');
+          return {'reportId': 'rep-1', 'state': 'open', 'pointsChanged': false};
+        }
+        return {};
+      },
+    )
+      ..token = 'session-a'
+      ..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('report-floor')));
+    await tester.tap(find.byKey(const Key('report-floor')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('report-rule')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('垃圾信息').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('report-note')), '这是一条广告。');
+    await tester.tap(find.byKey(const Key('submit-report')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('report-note'))).enabled, isFalse);
+    expect(find.text('重试举报'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('submit-report')));
+    await tester.pumpAndSettle();
+    expect(reports, hasLength(2));
+    expect(reports[1], reports[0]);
+    expect(find.text('已受理 rep-1。风评没有因此变化。'), findsOneWidget);
+  });
+
   testWidgets('withdrawn live news does not show fixture content', (
     tester,
   ) async {
@@ -1020,6 +1060,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final calls = <String>[];
+    Map<String, dynamic>? reportPayload;
     final api = CommunityApi(
       origin: 'http://127.0.0.1',
       send: (method, path, json, token) async {
@@ -1052,6 +1093,7 @@ void main() {
           return {'liked': true, 'likeCount': 1};
         }
         if (path == '/api/v1/reports') {
+          reportPayload = json;
           return {
             'reportId': 'rep-widget',
             'pointsChanged': false,
@@ -1094,6 +1136,7 @@ void main() {
       },
     );
     api.token = 'session-token';
+    api.user = {'forumUserId': 'user-a'};
     await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
     await tester.pumpAndSettle();
     expect(calls, contains('GET /api/v1/home'));
@@ -1110,6 +1153,21 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('report-floor')));
     await tester.tap(find.byKey(const Key('report-floor')));
+    await tester.pumpAndSettle();
+    expect(calls, isNot(contains('POST /api/v1/reports')));
+    await tester.tap(find.byKey(const Key('submit-report')));
+    await tester.pumpAndSettle();
+    expect(find.text('请选择举报原因并填写说明。'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('report-rule')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('垃圾信息').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('report-note')), '重复张贴无关广告。');
+    await tester.tap(find.byKey(const Key('submit-report')));
+    await tester.pumpAndSettle();
+    expect(reportPayload!['ruleCode'], 'spam');
+    expect(reportPayload!['note'], '重复张贴无关广告。');
+    await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('block-author')));
     await tester.tap(find.byKey(const Key('block-author')));
