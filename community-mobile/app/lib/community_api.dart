@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:community_app/report_store.dart';
+import 'package:community_app/reply_draft_store.dart';
 
 typedef ApiSend = Future<Map<String, dynamic>> Function(
   String method,
@@ -11,13 +12,14 @@ typedef ApiSend = Future<Map<String, dynamic>> Function(
 );
 
 class CommunityApi {
-  CommunityApi({required this.origin, ApiSend? send, ReportStore? reportStore,
+  CommunityApi({required this.origin, ApiSend? send, ReportStore? reportStore, this.replyDraftStore,
       Duration requestTimeout = const Duration(seconds: 12)})
       : reportStore = reportStore ?? ReportStore(),
         _send = send ?? ((method, path, json, token) => _httpSend(origin, method, path, json, token, requestTimeout));
 
   final String origin;
   final ReportStore reportStore;
+  final ReplyDraftStore? replyDraftStore;
   final ApiSend _send;
   String? token;
   Map<String, dynamic>? user;

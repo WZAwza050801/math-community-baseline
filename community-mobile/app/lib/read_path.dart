@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
@@ -516,6 +517,16 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   bool replySyncScheduled = false;
   bool replySyncError = false;
   int replyOperation = 0;
+  String? replyDiskKey;
+  Object? replyDiskStore;
+  bool replyDiskLoading = false;
+  bool replyDiskScheduled = false;
+  bool replyDiskApplying = false;
+  bool allowReplyPop = false;
+  int replyDiskWrites = 0;
+  Object? replyDiskError;
+  int replyDiskEpoch = 0;
+  Future<String?>? replyDiskRevision;
   String replyMessage = '';
 
   @override
@@ -532,12 +543,14 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     registerForRestoration(replyOpen, 'open');
     registerForRestoration(replyPending, 'pending');
     registerForRestoration(replySubmitted, 'submitted');
+    replyBody.value.addListener(onReplyBodyChanged);
   }
 
   @override
   void dispose() {
     _communityRouteObserver.unsubscribe(this);
     WidgetsBinding.instance.removeObserver(this);
+    replyBody.value.removeListener(onReplyBodyChanged);
     replyBody.dispose();
     replyExcerpt.dispose();
     replyIntent.dispose();
@@ -551,6 +564,205 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   }
 
   CommunityApi? get replyApi => widget.api ?? CommunityScope.of(context).api;
+
+  String replyStorageKey(CommunityApi api, String owner) =>
+      jsonEncode([api.origin, owner, widget.topicId, widget.postNumber]);
+
+  bool replyStorageReady(CommunityApi? api, String? owner) {
+    if (api?.replyDraftStore == null) return true;
+    return owner != null && replyDiskKey == replyStorageKey(api!, owner) &&
+        identical(replyDiskStore, api.replyDraftStore) && !replyDiskLoading && replyDiskError == null;
+  }
+
+  void onReplyBodyChanged() {
+    if (replyDiskApplying || !replyOpen.value || replyPending.value || replySubmitted.value) return;
+    saveReplyToDisk();
+  }
+
+  Future<bool> saveReplyToDisk() async {
+    final api = replyApi;
+    final owner = replyOwner.value;
+    final store = api?.replyDraftStore;
+    if (store == null) return true;
+    if (owner == null || !replyOpen.value || !replyStorageReady(api, owner) ||
+        api!.token == null || _accountKey(api.user) != owner || api.origin != replyOrigin.value ||
+        replyDiskRevision == null) {
+      return false;
+    }
+    final key = replyStorageKey(api, owner);
+    setState(() => replyDiskWrites++);
+    final future = store.save(api.origin, owner, widget.topicId, widget.postNumber, {
+      'body': replyBody.value.text, 'excerpt': replyExcerpt.value,
+      'intent': replyIntent.value, 'pending': replyPending.value,
+      'submitted': replySubmitted.value,
+    }, expected: replyDiskRevision!);
+    replyDiskRevision = future;
+    try {
+      await future;
+      return true;
+    } catch (error) {
+      if (mounted && replyDiskKey == key && identical(replyDiskStore, store)) {
+        setState(() {
+          replyDiskError = error;
+          replyMessage = '回复未能安全保存，请检查本机存储后重试。';
+        });
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => replyDiskWrites--);
+    }
+  }
+
+  Widget guardReplyBack(Widget child) {
+    final hasUnsavedReply = replyDiskError != null && replyOpen.value;
+    return PopScope<void>(
+      canPop: allowReplyPop || (replyDiskWrites == 0 && !hasUnsavedReply),
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || !mounted) return;
+        if (replyDiskWrites > 0) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('正在保存回复，请稍候再返回。')));
+          return;
+        }
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('回复尚未保存'),
+            content: const Text('离开可能丢失当前回复。你可以先复制内容或重试保存。'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('继续编辑')),
+              TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('仍要离开')),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+        setState(() => allowReplyPop = true);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) Navigator.of(context).maybePop();
+        });
+      },
+      child: child,
+    );
+  }
+
+  void scheduleReplyDiskLoad(CommunityApi api, String owner) {
+    final store = api.replyDraftStore;
+    if (store == null || replyDiskScheduled) return;
+    replyDiskScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      replyDiskScheduled = false;
+      if (!mounted || !identical(replyApi, api) || api.token == null ||
+          _accountKey(api.user) != owner || replyOwner.value != owner || replyOrigin.value != api.origin) {
+        return;
+      }
+      final key = replyStorageKey(api, owner);
+      if (replyDiskKey == key && identical(replyDiskStore, store)) return;
+      final epoch = ++replyDiskEpoch;
+      setState(() {
+        replyDiskKey = key;
+        replyDiskStore = store;
+        replyDiskLoading = true;
+        replyDiskError = null;
+        replyDiskRevision = null;
+      });
+      store.load(api.origin, owner, widget.topicId, widget.postNumber).then((snapshot) {
+        if (!mounted || epoch != replyDiskEpoch || !identical(replyApi, api) ||
+            api.token == null || _accountKey(api.user) != owner ||
+            replyOwner.value != owner || replyOrigin.value != api.origin) {
+          return;
+        }
+        final record = snapshot.data;
+        if (record != null && replyOpen.value && replyIntent.value != record['intent']) {
+          setState(() {
+            replyDiskLoading = false;
+            replyDiskError = StateError('回复草稿有冲突');
+            replyMessage = '本机存在另一份回复草稿，原记录已保留。';
+          });
+          return;
+        }
+        setState(() {
+          replyDiskRevision = Future.value(snapshot.revision);
+          replyDiskLoading = false;
+          if (record != null && (!replyOpen.value || record['pending'] == true || record['submitted'] == true)) {
+            replyDiskApplying = true;
+            replyBody.value.text = record['body'] as String;
+            replyDiskApplying = false;
+            replyExcerpt.value = record['excerpt'] as String;
+            replyIntent.value = record['intent'] as String;
+            replyPending.value = record['pending'] as bool;
+            replySubmitted.value = record['submitted'] as bool;
+            replyOpen.value = true;
+          }
+        });
+        if (replyOpen.value && (record == null || (record['intent'] == replyIntent.value &&
+            record['pending'] != true && record['submitted'] != true))) {
+          saveReplyToDisk();
+        }
+      }, onError: (Object error, StackTrace stack) {
+        if (!mounted || epoch != replyDiskEpoch || !identical(replyApi, api) ||
+            api.token == null || _accountKey(api.user) != owner) {
+          return;
+        }
+        setState(() {
+          replyDiskLoading = false;
+          replyDiskError = error;
+          replyMessage = '本机回复草稿无法读取，原记录已保留。';
+        });
+      });
+    });
+  }
+
+  Future<void> discardDiskReply() async {
+    final api = replyApi;
+    final store = api?.replyDraftStore;
+    final owner = _accountKey(api?.user);
+    final token = api?.token;
+    if (api == null || store == null || owner == null || token == null) return;
+    final intent = replyIntent.value;
+    final body = replyBody.value.text;
+    final epoch = replyDiskEpoch;
+    try {
+      final fingerprint = await store.fingerprint(api.origin, owner, widget.topicId, widget.postNumber);
+      if (!mounted || fingerprint == null || !identical(replyApi, api) ||
+          api.token != token || _accountKey(api.user) != owner || replyDiskEpoch != epoch) {
+        return;
+      }
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('清除此楼的本机回复？'),
+          content: const Text('清除后无法恢复这份本机记录；如回复已提交，请先确认服务器上的结果。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+            TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('确认清除')),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true || !identical(replyApi, api) || api.token != token ||
+          _accountKey(api.user) != owner || replyDiskEpoch != epoch || replyIntent.value != intent ||
+          replyBody.value.text != body) {
+        return;
+      }
+      final removed = await store.discard(api.origin, owner, widget.topicId, widget.postNumber,
+          expected: Future.value(fingerprint));
+      if (!mounted || !identical(replyApi, api) || api.token != token ||
+          _accountKey(api.user) != owner || replyDiskEpoch != epoch) {
+        return;
+      }
+      setState(() {
+        if (removed) {
+          replyDiskKey = null;
+          replyDiskError = null;
+          replyMessage = '本机记录已清除，正在重新读取。';
+        } else {
+          replyMessage = '本机记录已变化，请重新检查后再清除。';
+        }
+      });
+    } catch (_) {
+      if (mounted && identical(replyApi, api) && api.token == token && _accountKey(api.user) == owner) {
+        setState(() => replyMessage = '本机回复记录未能清除，请检查应用存储。');
+      }
+    }
+  }
 
   List<Map<String, dynamic>>? readReplyDrafts() {
     try {
@@ -596,7 +808,9 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     final record = index < 0 ? null : records.removeAt(index);
     replyOperation++;
     submittingReply = false;
+    replyDiskApplying = true;
     replyBody.value.text = record?['body'] as String? ?? '';
+    replyDiskApplying = false;
     replyExcerpt.value = record?['excerpt'] as String? ?? '';
     replyIntent.value = record?['intent'] as String? ?? _newReplyIntent();
     replyOwner.value = owner;
@@ -628,6 +842,10 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     final token = api?.token;
     final snapshot = savedReplyDrafts.value;
     if (api == null || owner == null || token == null) return;
+    if (!replyStorageReady(api, owner)) {
+      setState(() => replyMessage = '请等待本机回复读取完成，或先解决存储错误。');
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -640,7 +858,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       ),
     );
     if (!mounted || confirmed != true || !identical(replyApi, api) ||
-        api.token != token || _accountKey(api.user) != owner || savedReplyDrafts.value != snapshot) {
+        api.token != token || _accountKey(api.user) != owner || savedReplyDrafts.value != snapshot ||
+        !replyStorageReady(api, owner)) {
       return;
     }
     final records = readReplyDrafts();
@@ -659,6 +878,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       replySyncError = !syncReplyDraft(api);
       replyMessage = replySyncError ? '本机回复草稿记录无法读取，原记录已保留。' : '旧版回复已恢复。';
     });
+    if (!replySyncError) saveReplyToDisk();
   }
 
   Future<void> discardSavedReplies() async {
@@ -707,6 +927,10 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       });
       return;
     }
+    if (!replyStorageReady(api, owner)) {
+      setState(() => replyMessage = '请等待本机回复读取完成，或先解决存储错误。');
+      return;
+    }
     replySyncError = false;
     if (replyPending.value) {
       setState(() => replyMessage = '请先确认上一次回复的结果。');
@@ -718,7 +942,9 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     }
     final source = target['sourceMarkdown'] as String? ?? '';
     setState(() {
+      replyDiskApplying = true;
       replyBody.value.clear();
+      replyDiskApplying = false;
       replyExcerpt.value = source.length > 80 ? source.substring(0, 80) : source;
       replyIntent.value = _newReplyIntent();
       replyOwner.value = owner;
@@ -727,6 +953,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       replySubmitted.value = false;
       replyMessage = '';
     });
+    saveReplyToDisk();
   }
 
   Future<void> submitReply() async {
@@ -734,6 +961,10 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     if (submittingReply || replySubmitted.value) return;
     if (api?.token == null || _accountKey(api?.user) != replyOwner.value || api?.origin != replyOrigin.value) {
       setState(() => replyMessage = '请使用原账号登录后继续。');
+      return;
+    }
+    if (!replyStorageReady(api, replyOwner.value)) {
+      setState(() => replyMessage = '请等待本机回复读取完成，或先解决存储错误。');
       return;
     }
     final text = replyBody.value.text.trim();
@@ -758,6 +989,19 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       replyPending.value = true;
       replyMessage = '正在提交回复…';
     });
+    final saved = await saveReplyToDisk();
+    if (!current()) {
+      if (mounted && replyOperation == operation) setState(() => submittingReply = false);
+      return;
+    }
+    if (!saved) {
+      setState(() {
+        replyPending.value = recovering;
+        submittingReply = false;
+        replyMessage = '回复未能安全保存，请检查本机存储后重试。';
+      });
+      return;
+    }
     try {
       Map<String, dynamic>? result;
       if (recovering) {
@@ -785,6 +1029,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
             ? '回复已提交，等待审核。'
             : '回复已发布：第 ${result['postNumber']} 楼。';
       });
+      saveReplyToDisk();
     } on ApiException catch (error) {
       if (!current()) return;
       setState(() {
@@ -793,6 +1038,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         }
         replyMessage = error.message;
       });
+      saveReplyToDisk();
     } catch (_) {
       if (current()) setState(() => replyMessage = '回复结果尚未确认，请保持内容不变后重试。');
     } finally {
@@ -890,17 +1136,22 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     final origin = owner == null ? null : api!.origin;
     final replyMatches = owner != null && owner == replyOwner.value && origin == replyOrigin.value;
     if (owner != replyOwner.value || origin != replyOrigin.value) scheduleReplySync();
+    if (replyMatches && api!.replyDraftStore != null &&
+        (replyDiskKey != replyStorageKey(api, owner) || !identical(replyDiskStore, api.replyDraftStore))) {
+      scheduleReplyDiskLoad(api, owner);
+    }
+    final storageReady = replyStorageReady(api, owner);
     final hasLegacyReply = owner != null && (readReplyDrafts()?.any(
       (record) => record['owner'] == owner && record['origin'] == null,
     ) ?? false);
     final data = discussion;
     if (data == null) {
-      return Scaffold(
+      return guardReplyBack(Scaffold(
         appBar: AppBar(title: Text('讨论 ${widget.topicId}')),
         body: Center(
           child: Text(loading ? '正在读取网站讨论…' : error ?? '这个讨论已经撤下或不存在。'),
         ),
-      );
+      ));
     }
     final posts = (data['posts'] as List).cast<Map<String, dynamic>>();
     final target = posts
@@ -913,7 +1164,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     final title = data['topic'] is Map
         ? (data['topic'] as Map<String, dynamic>)['title'] as String? ?? '讨论'
         : '讨论';
-    return Scaffold(
+    return guardReplyBack(Scaffold(
       appBar: AppBar(title: Text(title)),
       body: ListView(
         restorationId: 'discussion-${widget.topicId}-${widget.postNumber}',
@@ -944,6 +1195,27 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
             ),
           if ((!replyOpen.value || !replyMatches) && replyMessage.isNotEmpty)
             ListTile(title: Text(replyMessage)),
+          if (replyMatches && !storageReady && replyDiskError == null)
+            const ListTile(title: Text('正在读取本机回复草稿…')),
+          if (replyMatches && replyDiskError != null)
+            ListTile(
+              title: Text(replyMessage.isEmpty ? '本机回复草稿无法读取，原记录已保留。' : replyMessage),
+              trailing: TextButton(
+                onPressed: () {
+                  setState(() {
+                    replyDiskKey = null;
+                    replyDiskError = null;
+                  });
+                },
+                child: const Text('重试'),
+              ),
+            ),
+          if (replyMatches && replyDiskError != null)
+            ListTile(
+              key: const Key('discard-disk-reply'),
+              title: const Text('清除此楼的本机回复记录'),
+              onTap: discardDiskReply,
+            ),
           if (replySyncError)
             ListTile(
               key: const Key('discard-saved-replies'),
@@ -956,12 +1228,13 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
               title: const Text('恢复旧版待确认回复'),
               onTap: restoreLegacyReply,
             ),
-          if (replyOpen.value && replyMatches) ...[
+          if (replyOpen.value && replyMatches && (storageReady || replyDiskError != null)) ...[
             ListTile(title: Text('引用第 ${widget.postNumber} 楼'), subtitle: Text(replyExcerpt.value)),
             TextField(
               key: const Key('quote-body'),
               controller: replyBody.value,
               enabled: !submittingReply && !replyPending.value && !replySubmitted.value,
+              readOnly: !storageReady,
               maxLines: 5,
               decoration: const InputDecoration(labelText: '回复内容'),
             ),
@@ -969,7 +1242,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
             ListTile(
               key: const Key('submit-quote'),
               title: Text(submittingReply ? '提交中…' : replySubmitted.value ? '已提交' : replyPending.value ? '确认 / 重试回复' : '提交回复'),
-              onTap: submittingReply || replySubmitted.value ? null : submitReply,
+              onTap: !storageReady || submittingReply || replySubmitted.value ? null : submitReply,
             ),
             if (replyMessage.isNotEmpty) ListTile(title: Text(replyMessage)),
           ],
@@ -1040,7 +1313,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
             ),
         ],
       ),
-    );
+    ));
   }
 }
 
@@ -2907,6 +3180,14 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         confirmation: confirmation.text.trim(),
         intentId: 'app-close-01',
       );
+      var replyDraftCleanupFailed = false;
+      if (closedOwner != null && api.replyDraftStore != null) {
+        try {
+          await api.replyDraftStore!.clearAccount(api.origin, closedOwner);
+        } catch (_) {
+          replyDraftCleanupFailed = true;
+        }
+      }
       if (!mounted || !identical(widget.api, api) || api.token != null) return;
       setState(() {
         final records = readSavedDrafts();
@@ -2929,7 +3210,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         bio.clear();
         researchAreas.clear();
         message = '注销回执 ${result['closureId']}。网页、小程序和 App 的登录都已失效。'
-            '${records == null ? '本机部分草稿记录无法读取，请检查或清除本机待恢复草稿。' : ''}';
+            '${records == null ? '本机部分草稿记录无法读取，请检查或清除本机待恢复草稿。' : ''}'
+            '${replyDraftCleanupFailed ? '本机回复草稿未能清除，请检查应用存储。' : ''}';
       });
     } on ApiException catch (error) {
       if (mounted && api.token == requestToken) setState(() => message = error.message);
