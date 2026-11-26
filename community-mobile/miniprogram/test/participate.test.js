@@ -25,6 +25,64 @@ const password = "fixture-password";
 let child;
 let origin;
 
+test("discussion attachment reads synthetic bytes and stops after floor withdrawal", async () => {
+  let definition;
+  const downloads = [];
+  const previews = [];
+  const documents = [];
+  global.Page = (value) => { definition = value; };
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.getCurrentPages = () => [{}, {}];
+  global.wx = {
+    getStorageSync: () => '',
+    request(options) {
+      fetch(options.url, { method: options.method, headers: options.header })
+        .then(async (res) => options.success({ statusCode: res.status, data: await res.json() }))
+        .catch((error) => options.fail(error));
+    },
+    downloadFile(options) {
+      fetch(options.url).then(async (res) => {
+        const bytes = Buffer.from(await res.arrayBuffer());
+        downloads.push({ status: res.status, bytes });
+        options.success({ statusCode: res.status, tempFilePath: 'wxfile://synthetic' });
+      }).catch((error) => options.fail(error));
+    },
+    previewImage(options) { previews.push(options); },
+    openDocument(options) { documents.push(options); },
+    pageScrollTo() {}
+  };
+  const modulePath = require.resolve('../pages/discussion/detail');
+  delete require.cache[modulePath];
+  require(modulePath);
+  const page = Object.assign({}, definition, {
+    data: { ...definition.data }, setData(next, done) { Object.assign(this.data, next); if (done) done(); }
+  });
+  await page.onLoad({ topicId: '102', postNumber: '3' });
+  const event = { currentTarget: { dataset: { number: 3, id: 'demo-image-1' } } };
+  await page.openAttachment(event);
+  assert.equal(downloads.length, 1);
+  assert.deepEqual(downloads[0].bytes.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  assert.equal(previews.length, 1);
+  const pdfEvent = { currentTarget: { dataset: { number: 3, id: 'demo-pdf-1' } } };
+  await page.openAttachment(pdfEvent);
+  assert.equal(downloads[1].bytes.subarray(0, 5).toString(), '%PDF-');
+  assert.equal(documents.length, 1);
+  assert.equal(documents[0].showMenu, false);
+  const setState = (state) => execFileSync('uv', ['run', '--locked', 'python', '-c',
+    'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("UPDATE posts SET state=? WHERE topic_id=102 AND post_number=3", (sys.argv[2],)); c.commit(); c.close()', dbPath, state], { cwd: webRoot });
+  try {
+    setState('withdrawn');
+    await page.openAttachment(event);
+    assert.equal(downloads.length, 2);
+    assert.equal(previews.length, 1);
+    assert.match(page.data.notice, /撤下|不可用/);
+    const direct = await fetch(`${origin}/api/v1/attachments/demo-image-1/content`);
+    assert.equal(direct.status, 404);
+  } finally {
+    setState('published');
+  }
+});
+
 test("account sections load independently against the isolated site", async () => {
   const session = await login("lin.an@campus.example");
   let definition;

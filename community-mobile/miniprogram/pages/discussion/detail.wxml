@@ -24,6 +24,7 @@
           <view wx:else class="post-text"><rich-text wx:if="{{content.nodes}}" nodes="{{content.nodes}}" /><text wx:else selectable="{{true}}">{{content.text}}</text></view>
           <button wx:for="{{content.links}}" wx:for-item="link" wx:for-index="linkIndex" wx:key="index" class="content-link" size="mini" data-number="{{post.postNumber}}" data-block="{{contentIndex}}" data-link="{{linkIndex}}" bindtap="openContentLink">{{link.actionLabel}}{{link.title}}</button>
         </block>
+        <button wx:for="{{post.attachments}}" wx:for-item="attachment" wx:key="id" size="mini" class="content-link" disabled="{{attachmentBusy}}" data-number="{{post.postNumber}}" data-id="{{attachment.id}}" bindtap="openAttachment">查看附件：{{attachment.name}}</button>
         <button size="mini" data-number="{{post.postNumber}}" bindtap="copyFloorSource">复制本楼正文</button>
       </view>
       <view class="floor-no">{{post.postNumber}}</view>

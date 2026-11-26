@@ -1,9 +1,10 @@
 const { demo, findFloor } = require("../../utils/logic");
 const { shareCard } = require("../../utils/client");
-const { loadSession, request } = require("../../utils/net");
+const { loadSession, origin, request } = require("../../utils/net");
 const { discussionView } = require("../../utils/read_model");
 const { readLifecycle } = require("../../utils/read_lifecycle");
 const { contentLink } = require("../../utils/content_links");
+const { publicAttachments } = require("../../utils/attachments");
 
 function fixtureMode() {
   const app = getApp();
@@ -17,9 +18,13 @@ function positiveId(value) {
 }
 
 Page({
-  data: { ...discussionView(null), showNewsFallback: false },
+  data: { ...discussionView(null), showNewsFallback: false, attachmentBusy: false },
   ...readLifecycle(
-    (page) => ({ title: "", posts: [], targetState: "loading", targetPostNumber: page.postNumber, problemUid: "", problemUids: [], message: "", notice: "" }),
+    (page) => {
+      page.attachmentSequence = (page.attachmentSequence || 0) + 1;
+      page.attachmentInFlight = false;
+      return { title: "", posts: [], targetState: "loading", targetPostNumber: page.postNumber, problemUid: "", problemUids: [], message: "", notice: "", attachmentBusy: false };
+    },
     { ...discussionView(null, "数据来源已变化，请重试。"), notice: "" }
   ),
   onLoad(query) {
@@ -101,6 +106,68 @@ Page({
     const post = (this.data.posts || []).find((item) => Number(item.postNumber) === number);
     if (!post || typeof post.sourceMarkdown !== 'string') return;
     wx.setClipboardData({ data: post.sourceMarkdown });
+  },
+  async openAttachment(event) {
+    if (!this.readVisible || this.data.readLoading || this.attachmentInFlight) return;
+    const number = positiveId(event.currentTarget.dataset.number);
+    const id = event.currentTarget.dataset.id;
+    const post = (this.data.posts || []).find((item) => Number(item.postNumber) === number);
+    const attachment = post && publicAttachments(post.attachments).find((item) => item.id === id);
+    if (!attachment) return;
+    if (fixtureMode()) {
+      this.setData({ notice: '离线演示不含附件文件，请连接网站后查看。' });
+      return;
+    }
+    const operation = ++this.attachmentSequence;
+    const epoch = this.readEpoch;
+    const server = origin();
+    const current = () => this.readVisible && this.readEpoch === epoch &&
+      this.attachmentSequence === operation && origin() === server && !fixtureMode();
+    this.attachmentInFlight = true;
+    this.setData({ attachmentBusy: true, notice: '正在核对附件…' });
+    try {
+      const result = await request(`/api/v1/discussions/${this.topicId}?postNumber=${number}`);
+      if (!current()) return;
+      const fresh = result.ok && result.body;
+      if (!fresh || !fresh.topic || Number(fresh.topic.id) !== this.topicId || fresh.targetState !== 'visible' ||
+          Number(fresh.targetPostNumber) !== number || !Array.isArray(fresh.posts)) {
+        this.setData({ notice: '附件不可用或无法核对，请刷新后重试。' });
+        return;
+      }
+      const currentPost = fresh.posts.find((item) => Number(item.topicId) === this.topicId && Number(item.postNumber) === number);
+      const currentAttachment = currentPost && publicAttachments(currentPost.attachments)
+        .find((item) => item.id === id && item.mediaType === attachment.mediaType);
+      if (!currentAttachment) {
+        this.setData({ notice: '附件已撤下或不可用，请刷新后重试。' });
+        return;
+      }
+      const downloaded = await new Promise((resolve, reject) => wx.downloadFile({
+        url: `${server.replace(/\/+$/, '')}${currentAttachment.contentPath}`,
+        timeout: 15000, success: resolve, fail: reject
+      }));
+      if (!current()) return;
+      if (!downloaded || downloaded.statusCode !== 200 || typeof downloaded.tempFilePath !== 'string' || !downloaded.tempFilePath) {
+        this.setData({ notice: '附件已撤下或下载失败，请刷新后重试。' });
+        return;
+      }
+      const fail = () => { if (current()) this.setData({ notice: '附件暂时无法打开，请返回后重试。' }); };
+      this.setData({ notice: '' });
+      if (currentAttachment.mediaType === 'image/png') {
+        wx.previewImage({ urls: [downloaded.tempFilePath], showmenu: false, fail });
+      } else {
+        wx.openDocument({ filePath: downloaded.tempFilePath, fileType: 'pdf', showMenu: false, fail });
+      }
+    } catch (_) {
+      if (current()) this.setData({ notice: '附件下载或预览失败，请检查网络后重试。' });
+    } finally {
+      if (this.attachmentSequence === operation) {
+        this.attachmentInFlight = false;
+        if (current()) this.setData({ attachmentBusy: false });
+        else if (this.readVisible && this.readEpoch === epoch && (origin() !== server || fixtureMode())) {
+          this.setData({ ...discussionView(null, '数据来源已变化，请重试。'), attachmentBusy: false, notice: '' });
+        }
+      }
+    }
   },
   openContentLink(event) {
     if (!this.readVisible || this.data.readLoading) return;

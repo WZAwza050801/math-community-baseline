@@ -1,6 +1,7 @@
 /** 把网站公开 JSON 收成小程序页面状态。不依赖 wx。 */
 const { renderFormula, renderInlineText } = require('./math_render');
 const { contentLink } = require('./content_links');
+const { publicAttachments } = require('./attachments');
 
 function homeView(payload, message, forced) {
   if (forced === "loading") {
@@ -45,6 +46,7 @@ function discussionView(payload, message) {
     const source = String(post.sourceMarkdown || "");
     return {
       ...post,
+      attachments: publicAttachments(post.attachments),
       excerpt: source.slice(0, 40),
       longFormula: /pmatrix|\\begin\{/.test(source),
       contentBlocks: contentBlocks(source, mathBudget, post.blocks)
