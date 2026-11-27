@@ -23,6 +23,59 @@ void main() {
     await tester.tap(find.byKey(const Key('community-number-theory'))); await tester.pumpAndSettle();
   }
 
+  testWidgets('resuming rechecks pages and restores the first visible topic', (tester) async {
+    var reads = 0;
+    int? anchorId;
+    final delayed = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return bundle.raw['home'] as Map<String, dynamic>;
+      if (path == '/api/v1/communities') return index;
+      if (path == '/api/v1/communities/number-theory') {
+        reads++;
+        if (reads == 2) return delayed.future;
+        return page([topic(102), topic(103)], cursor: 'next');
+      }
+      if (path == '/api/v1/communities/number-theory?cursor=next') {
+        return page([for (var i = 104; i < 128; i++) if (reads == 1 || i != anchorId) topic(i),
+          if (reads > 1 && anchorId != null) topic(anchorId)], pinned: []);
+      }
+      throw ApiException(404, '没有这个公开内容。');
+    });
+    await openCommunity(tester, api);
+    await tester.ensureVisible(find.byKey(const Key('community-load-more')));
+    await tester.tap(find.byKey(const Key('community-load-more'))); await tester.pumpAndSettle();
+    final scrollable = find.descendant(of: find.byType(CommunityPage), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('community-topic-121')), 180, scrollable: scrollable);
+    await tester.pumpAndSettle();
+    final viewport = tester.getRect(find.byKey(const Key('community-topic-list')));
+    final visible = <int>[];
+    for (var id = 101; id < 128; id++) {
+      final row = find.byKey(Key('community-topic-$id'));
+      if (row.evaluate().isNotEmpty && tester.getRect(row).overlaps(viewport)) visible.add(id);
+    }
+    expect(visible, isNotEmpty);
+    anchorId = visible.first;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    delayed.complete(page([topic(102), topic(103)], cursor: 'next'));
+    await tester.pumpAndSettle();
+    expect(reads, 3);
+    final anchor = find.byKey(Key('community-topic-$anchorId'));
+    expect(anchor, findsOneWidget);
+    expect(tester.getRect(anchor).overlaps(tester.getRect(find.byKey(const Key('community-topic-list')))), isTrue);
+  });
+
   testWidgets('return rechecks reordered pages and restores the first visible topic', (tester) async {
     var reads = 0;
     int? anchorId;
@@ -78,6 +131,26 @@ void main() {
     await tester.tap(find.byKey(const Key('community-topic-102'))); await tester.pumpAndSettle();
     visible = false;
     Navigator.of(tester.element(find.byType(DiscussionPage))).pop(); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-topic-102')), findsNothing);
+    expect(find.byKey(const Key('community-topic-103')), findsOneWidget);
+    expect(find.textContaining('上次阅读位置已变化'), findsOneWidget);
+  });
+
+  testWidgets('resuming after a topic is withdrawn shows only current topics', (tester) async {
+    var visible = true;
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return bundle.raw['home'] as Map<String, dynamic>;
+      if (path == '/api/v1/communities') return index;
+      if (path == '/api/v1/communities/number-theory') return page([topic(visible ? 102 : 103)], pinned: []);
+      throw ApiException(404, '没有这个公开内容。');
+    });
+    await openCommunity(tester, api);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    visible = false;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('community-topic-102')), findsNothing);
     expect(find.byKey(const Key('community-topic-103')), findsOneWidget);
     expect(find.textContaining('上次阅读位置已变化'), findsOneWidget);

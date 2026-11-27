@@ -10,6 +10,62 @@ void main() {
   final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
   Map<String, dynamic> hit(int id) => {'kind': 'discussion', 'id': '$id', 'title': '合成讨论 $id'};
 
+  testWidgets('resuming rechecks pages and restores the first visible search result', (tester) async {
+    var reads = 0;
+    int? anchorId;
+    final delayed = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+      if (path == '/api/v1/search?q=test') {
+        reads++;
+        if (reads == 2) return delayed.future;
+        return {'items': [for (var i = 100; i < 120; i++) hit(i)], 'nextCursor': 'next'};
+      }
+      if (path == '/api/v1/search?q=test&cursor=next') {
+        return {'items': [for (var i = 120; i < 140; i++) if (reads == 1 || i != anchorId) hit(i),
+          if (reads > 1 && anchorId != null) hit(anchorId)], 'nextCursor': null};
+      }
+      throw ApiException(404, '没有这个公开内容。');
+    });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-search'))); await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('search-box')), 'test');
+    await tester.tap(find.byKey(const Key('run-search'))); await tester.pumpAndSettle();
+    tester.testTextInput.hide(); await tester.pumpAndSettle();
+    final scrollable = find.descendant(of: find.byType(SearchPage), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('load-more-search')), 400, scrollable: scrollable);
+    await tester.tap(find.byKey(const Key('load-more-search'))); await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('hit-132')), 180, scrollable: scrollable);
+    await tester.pumpAndSettle();
+    final viewport = tester.getRect(scrollable);
+    final visible = <int>[];
+    for (var id = 100; id < 140; id++) {
+      final row = find.byKey(Key('hit-$id'));
+      if (row.evaluate().isNotEmpty && tester.getRect(row).overlaps(viewport)) visible.add(id);
+    }
+    expect(visible, isNotEmpty);
+    anchorId = visible.first;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    delayed.complete({'items': [for (var i = 100; i < 120; i++) hit(i)], 'nextCursor': 'next'});
+    await tester.pumpAndSettle();
+    expect(reads, 3);
+    final anchor = find.byKey(Key('hit-$anchorId'));
+    expect(anchor, findsOneWidget);
+    expect(tester.getRect(anchor).overlaps(tester.getRect(scrollable)), isTrue);
+  });
+
   testWidgets('return rechecks pages and restores the first visible result', (tester) async {
     var reads = 0;
     int? anchorId;
@@ -71,6 +127,28 @@ void main() {
     await tester.tap(find.byKey(const Key('hit-101'))); await tester.pumpAndSettle();
     visible = false;
     Navigator.of(tester.element(find.byType(DiscussionPage))).pop(); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('hit-101')), findsNothing);
+    expect(find.byKey(const Key('hit-102')), findsOneWidget);
+    expect(find.textContaining('上次阅读位置已变化'), findsOneWidget);
+  });
+
+  testWidgets('resuming after withdrawal shows only current search results', (tester) async {
+    var visible = true;
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+      if (path == '/api/v1/search?q=test') return {'items': [hit(visible ? 101 : 102)], 'nextCursor': null};
+      throw ApiException(404, '没有这个公开内容。');
+    });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-search'))); await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('search-box')), 'test');
+    await tester.tap(find.byKey(const Key('run-search'))); await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    visible = false;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('hit-101')), findsNothing);
     expect(find.byKey(const Key('hit-102')), findsOneWidget);
     expect(find.textContaining('上次阅读位置已变化'), findsOneWidget);
