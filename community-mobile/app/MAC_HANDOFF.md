@@ -4,6 +4,8 @@
 
 L117 共用“我的”页面增加个人流、屏蔽名单与解除入口；需在 Mac 从本地快照实际提交恢复后，用隔离站和 iOS 模拟器验证登录、刷新、换号及撤下返回。Windows Flutter 和 Android 的回执不代表 iOS 已验。
 
+L118 共用“我的”增加本人举报记录，仅显示处理进度及编号/楼层；Mac 应用隔离合成账号验证换号清理、撤下楼层和 iOS 界面。Windows 测试不代表 iOS 已验。
+
 ## 获取同一份源码
 
 Windows 日常工作目录 `D:\数学研究平台开发\community-web` 和 `community-mobile` 没有 Git 元数据；独立 Git 快照在 `D:\数学研究平台开发\community-local-baseline`，与原目录不会自动同步。它当前仅保存在本机，没有远端，也没有推送。Mac 开工前记录要交接的实际 commit，并从同一快照取代码；不要把根工作目录误当成该 commit 的检出。

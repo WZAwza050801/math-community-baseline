@@ -51,7 +51,8 @@ function emptyPrivate() {
     closurePassword: "", confirmation: "", publicView: "", message: "", hasSuspendedDrafts: false, hasLegacyDrafts: false,
     postsState: "loading", reputationState: "loading", notificationsState: "loading", profileState: "loading", openingNotice: "",
     hasRevisionDraft: false, revisionDraftPending: false,
-    feedItems: [], blockedUsers: [], feedState: "loading", blocksState: "loading", changingBlock: false
+    feedItems: [], blockedUsers: [], feedState: "loading", blocksState: "loading", changingBlock: false,
+    myReports: [], reportsState: "loading"
   };
 }
 
@@ -84,6 +85,7 @@ Page({
     hasRevisionDraft: false,
     revisionDraftPending: false,
     feedItems: [], blockedUsers: [], feedState: "loading", blocksState: "loading", changingBlock: false,
+    myReports: [], reportsState: "loading",
     postsState: "loading",
     reputationState: "loading",
     notificationsState: "loading",
@@ -98,6 +100,7 @@ Page({
     this.setData({ devToolsVisible: visible, devPort: match ? match[1] : '8000', devStatus: '' });
     this.refresh();
     this.refreshSafety();
+    this.refreshReports();
   },
   editDemoPort(event) {
     if (!isLocalDevtools()) return;
@@ -142,6 +145,7 @@ Page({
   },
   onHide() {
     this.noticeVisible = false;
+    this.reportsEpoch = (this.reportsEpoch || 0) + 1;
     this.safetyEpoch = (this.safetyEpoch || 0) + 1;
     this.safetyOperation = (this.safetyOperation || 0) + 1;
     this.revisionDialog = null;
@@ -151,6 +155,7 @@ Page({
   },
   onUnload() {
     this.noticeVisible = false;
+    this.reportsEpoch = (this.reportsEpoch || 0) + 1;
     this.safetyEpoch = (this.safetyEpoch || 0) + 1;
     this.safetyOperation = (this.safetyOperation || 0) + 1;
     this.revisionDialog = null;
@@ -411,6 +416,38 @@ Page({
         : { blockedUsers: valid ? items : [], blocksState: valid ? "ready" : "error" });
     };
     await Promise.all([load("/api/v1/me/feed", "feed"), load("/api/v1/me/blocks", "blocks")]);
+  },
+  async refreshReports() {
+    if (this.noticeVisible === false || !this.data.signedIn) return;
+    let context;
+    try { context = this.privateContext(); } catch (_) {
+      this.setData({ myReports: [], reportsState: "error" }); return;
+    }
+    if (!context) return;
+    const epoch = this.reportsEpoch = (this.reportsEpoch || 0) + 1;
+    this.setData({ myReports: [], reportsState: "loading" });
+    try {
+      const result = await request("/api/v1/me/reports");
+      if (this.noticeVisible === false || this.reportsEpoch !== epoch || !this.privateCurrent(context)) return;
+      if (result.status === 401) { this.expirePrivateSession(context); return; }
+      const items = result.body && result.body.items;
+      const valid = result.ok && Array.isArray(items) && items.every((item) => item &&
+        typeof item.reportId === "string" && /^rep-[a-z0-9-]{1,80}$/.test(item.reportId) &&
+        Number.isSafeInteger(item.topicId) && item.topicId > 0 && Number.isSafeInteger(item.postNumber) && item.postNumber > 0 &&
+        ["processing", "processed", "unknown"].includes(item.status));
+      this.setData({ myReports: valid ? items.map((item) => ({ reportId: item.reportId, topicId: item.topicId,
+        postNumber: item.postNumber, status: item.status,
+        statusLabel: item.status === "processing" ? "处理中" : item.status === "processed" ? "已处理" : "状态待核对" })) : [],
+        reportsState: valid ? "ready" : "error" });
+    } catch (_) {
+      if (this.noticeVisible !== false && this.reportsEpoch === epoch) this.setData({ myReports: [], reportsState: "error" });
+    }
+  },
+  openReport(event) {
+    if (this.noticeVisible === false || !this.privateContext() || this.data.reportsState !== "ready") return;
+    const item = this.data.myReports.find((report) => report.reportId === event.currentTarget.dataset.id);
+    if (!item) return;
+    wx.navigateTo({ url: `/pages/discussion/detail?topicId=${item.topicId}&postNumber=${item.postNumber}` });
   },
   openFeedTopic(event) {
     if (this.noticeVisible === false || !this.privateContext() || this.data.feedState !== "ready") return;

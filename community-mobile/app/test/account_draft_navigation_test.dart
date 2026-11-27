@@ -134,6 +134,39 @@ void main() {
     expect(find.text('林安 · lin-an'), findsNothing);
   });
 
+  testWidgets('my reports show generic status and recheck their original floor', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    final paths = <String>[];
+    final api = CommunityApi(origin: 'http://test.example',
+      accountDraftStore: AccountDraftStore(ReplyDraftStore(directory: () async => dir)),
+      send: (method, path, json, token) async {
+        paths.add(path);
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/me/reports') {
+          return {'items': [{'reportId':'rep-1234','topicId':102,'postNumber':3,'status':'processing','note':'多余隐私'},
+            {'reportId':'rep-5678','topicId':103,'postNumber':2,'status':'processed'}]};
+        }
+        if (path.startsWith('/api/v1/discussions/102')) {
+          throw ApiException(404, '原楼层已撤下或不可见');
+        }
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.text('我的')); await tester.pumpAndSettle(); await waitAccountDisk(tester);
+    final scroll = find.descendant(of: find.byType(AccountTab), matching: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('load-my-reports')), 200, scrollable: scroll);
+    await tapCentered(tester, const Key('load-my-reports')); await tester.pumpAndSettle();
+    final account = tester.state(find.byType(AccountTab)) as dynamic;
+    expect(account.myReports.first.containsKey('note'), isFalse);
+    expect(find.textContaining('处理中'), findsOneWidget);
+    expect(find.textContaining('已处理'), findsOneWidget);
+    await tapCentered(tester, const Key('my-report-rep-1234')); await tester.pumpAndSettle();
+    expect(paths, contains('/api/v1/discussions/102?postNumber=3'));
+    expect(find.text('原楼层已撤下或不可见'), findsOneWidget);
+  });
+
   testWidgets('proof draft survives switching bottom tabs', (tester) async {
     final dir = Directory.systemTemp.createTempSync('account-draft-test-');
     addTearDown(() => cleanupTemp(dir));

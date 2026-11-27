@@ -46,6 +46,17 @@
       <view wx:if="{{!revisionDraftPending}}" class="row" bindtap="discardRevision">放弃这份修订草稿</view>
     </view>
     <view class="panel">
+      <view class="hot-title">我的举报</view>
+      <view class="meta">举报受理不代表成立，也不会自动改变风评。</view>
+      <view wx:if="{{reportsState === 'loading'}}" class="empty">正在读取举报记录…</view>
+      <view wx:elif="{{reportsState === 'error'}}" class="state" bindtap="refreshReports">举报记录读取失败，点击重试。</view>
+      <view wx:elif="{{!myReports.length}}" class="empty">还没有举报记录。</view>
+      <view wx:if="{{reportsState === 'ready'}}" class="row" wx:for="{{myReports}}" wx:key="reportId" data-id="{{item.reportId}}" bindtap="openReport">
+        <view>举报 {{item.reportId}} · {{item.statusLabel}}</view>
+        <view class="meta">讨论 {{item.topicId}} · 第 {{item.postNumber}} 楼</view>
+      </view>
+    </view>
+    <view class="panel">
       <view class="hot-title">资料设置</view>
       <view wx:if="{{profileState === 'loading'}}" class="empty">正在读取资料…</view>
       <view wx:elif="{{profileState === 'error'}}" class="state" bindtap="refresh">资料读取失败，点击重试。已输入的内容会保留。</view>

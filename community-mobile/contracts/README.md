@@ -101,3 +101,7 @@ kind = topic | reply | revision | report
 ## 本人个人流与屏蔽名单
 
 `GET /api/v1/me/feed` 仅返回当前账号可见且未屏蔽作者的公开主题；`GET /api/v1/me/blocks` 仅返回当前账号的 `{handle, nickname}` 名单。两者均禁止缓存。`PUT`/`DELETE /api/v1/me/blocks/{handle}` 的回执包含该用户名和最终屏蔽布尔状态；客户端应在操作后重读，回执不明确时不得假称成功。屏蔽不隐藏公开讨论，也不更改对方风评。
+
+## 本人举报记录
+
+`GET /api/v1/me/reports` 需当前账号认证，仅返回本人的 `{items: [{reportId, topicId, postNumber, status}]}`，`status` 为 `processing`、`processed` 或 `unknown`；已成立与已关闭都只表示 `processed`。不返回举报说明、举报类别、站务理由、处理结果或扣分。成功与认证失败响应均 `Cache-Control: private, no-store`。关联楼层只是定位线索，打开时仍须由公开讨论接口核验可见性。

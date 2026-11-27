@@ -2936,6 +2936,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   int notificationsRequestId = 0;
   int reputationRequestId = 0;
   int safetyRequestId = 0;
+  int reportsRequestId = 0;
   int proofOperation = 0;
   int revisionOperation = 0;
   List<Map<String, dynamic>> myTopics = const [];
@@ -2946,6 +2947,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   List<Map<String, dynamic>> blockedUsers = const [];
   String safetyFeedState = 'idle';
   String blockedUsersState = 'idle';
+  List<Map<String, dynamic>> myReports = const [];
+  String myReportsState = 'idle';
   int? netPoints;
   String? trustLevel;
 
@@ -3475,6 +3478,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     notificationsRequestId++;
     reputationRequestId++;
     safetyRequestId++;
+    reportsRequestId++;
     openingNotification = false;
     savingProfile = false;
     changingBlock = false;
@@ -3492,6 +3496,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     blockedUsers = const [];
     safetyFeedState = 'idle';
     blockedUsersState = 'idle';
+    myReports = const [];
+    myReportsState = 'idle';
     netPoints = null;
     trustLevel = null;
     appealDecisionId.clear();
@@ -4169,6 +4175,46 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     }
   }
 
+  Future<void> loadReports() async {
+    final api = widget.api;
+    final token = api?.token;
+    final owner = _accountKey(api?.user);
+    if (api == null || token == null || owner == null) return;
+    final epoch = privateOperationEpoch;
+    final requestId = ++reportsRequestId;
+    bool current() => reportsRequestId == requestId && currentPrivateSession(api, token, owner, epoch);
+    setState(() { myReports = const []; myReportsState = 'loading'; });
+    try {
+      final result = await api.getMine('/api/v1/me/reports');
+      final items = result['items'];
+      if (items is! List || items.any((item) => item is! Map<String, dynamic> ||
+          item['reportId'] is! String || !RegExp(r'^rep-[a-z0-9-]{1,80}$').hasMatch(item['reportId'] as String) ||
+          item['topicId'] is! int || (item['topicId'] as int) < 1 || item['postNumber'] is! int ||
+          (item['postNumber'] as int) < 1 || !['processing', 'processed', 'unknown'].contains(item['status']))) {
+        throw const FormatException('举报记录格式无效');
+      }
+      if (!current()) return;
+      setState(() {
+        myReports = items.cast<Map<String, dynamic>>().map((item) => <String, dynamic>{
+          'reportId': item['reportId'], 'topicId': item['topicId'],
+          'postNumber': item['postNumber'], 'status': item['status'],
+        }).toList();
+        myReportsState = 'ready';
+      });
+    } catch (_) {
+      if (current()) setState(() { myReports = const []; myReportsState = 'error'; });
+    }
+  }
+
+  void openMyReport(Map<String, dynamic> item) {
+    if (widget.api?.token == null || myReportsState != 'ready' ||
+        !myReports.any((report) => identical(report, item))) {
+      return;
+    }
+    openDiscussion(context, CommunityScope.of(context).bundle,
+        item['topicId'] as int, item['postNumber'] as int, api: widget.api);
+  }
+
   Future<void> loadSafety() async {
     final api = widget.api;
     final token = api?.token;
@@ -4695,6 +4741,17 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
           onTap: submittingAppeal ? null : submitAppeal,
         ),
         if (widget.api?.token != null) ...[
+          ListTile(key: const Key('load-my-reports'), title: const Text('查看我的举报'),
+            subtitle: const Text('受理不代表举报成立，也不会自动改变风评。'), onTap: loadReports),
+          if (myReportsState == 'loading') const ListTile(title: Text('正在读取举报记录…')),
+          if (myReportsState == 'error') const ListTile(title: Text('举报记录读取失败，请重试。')),
+          if (myReportsState == 'ready' && myReports.isEmpty) const ListTile(title: Text('还没有举报记录。')),
+          if (myReportsState == 'ready')
+            for (final item in myReports)
+              ListTile(key: Key('my-report-${item['reportId']}'),
+                title: Text('举报 ${item['reportId']} · ${item['status'] == 'processing' ? '处理中' : item['status'] == 'processed' ? '已处理' : '状态待核对'}'),
+                subtitle: Text('讨论 ${item['topicId']} · 第 ${item['postNumber']} 楼'),
+                onTap: () => openMyReport(item)),
           ListTile(
             key: const Key('refresh-safety'),
             title: const Text('查看个人流与屏蔽名单'),

@@ -63,6 +63,10 @@ void main() {
       expect(source['id'], 'source-01');
       expect(source['problemUid'], problem['problemUid']);
 
+      final reports = await api.getMine('/api/v1/me/reports');
+      expect((reports['items'] as List).any((item) => item['topicId'] == 102 &&
+          item['postNumber'] == 2 && item['status'] == 'processed'), isTrue);
+      expect(reports.toString(), isNot(contains('联合验收合成举报')));
       final mine = await api.getMine('/api/v1/me/posts');
       final miniPost = (mine['topics'] as List)
           .cast<Map<String, dynamic>>()

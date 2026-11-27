@@ -149,6 +149,27 @@ void main() {
     expect(find.textContaining('私人名单'), findsNothing);
   });
 
+  testWidgets('old report list cannot appear after account changes', (tester) async {
+    final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
+    final reports = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/me/reports') return reports.future;
+      if (path == '/api/v1/auth/login') return {'token':'session-b','user':{'forumUserId':'b','handle':'bob'}};
+      if (path == '/api/v1/me/posts') return {'topics': [], 'replies': []};
+      if (path == '/api/v1/me/notifications') return {'items': []};
+      return {};
+    })..token = 'session-a'..user = {'forumUserId':'a','handle':'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.text('我的')); await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    final pending = state.loadReports() as Future<void>;
+    await tester.pump(); await state.login(); await tester.pump();
+    reports.complete({'items':[{'reportId':'rep-old','topicId':102,'postNumber':3,'status':'processing'}]});
+    await pending; await tester.pump();
+    expect(state.myReports, isEmpty); expect(find.textContaining('rep-old'), findsNothing);
+  });
+
   testWidgets('same account login preserves entered appeal text', (tester) async {
     final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
     final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {

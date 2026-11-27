@@ -516,6 +516,33 @@ def test_report_submission_status_is_private_and_only_confirms_receipt(client):
     assert client.get(path).status_code == 401
 
 
+@pytest.mark.parametrize("action,points", [("close", 0), ("uphold", -1)])
+def test_my_reports_exposes_only_own_generic_processing_status(client, action, points):
+    reporter = login(client, "lin.an@campus.example")
+    other = login(client, "qiao.bei@outside.example")
+    staff = login(client, "s1@campus.example")
+    created = client.post("/api/v1/reports", headers=reporter, json={
+        "topicId": 102, "postNumber": 2, "ruleCode": "abuse", "note": "仅站务可看的备注", "intentId": "l118-report-01"})
+    assert created.status_code == 200
+    report_id = created.json()["reportId"]
+    response = client.get("/api/v1/me/reports", headers=reporter)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.json() == {"items": [{"reportId": report_id, "topicId": 102, "postNumber": 2, "status": "processing"}]}
+    assert "备注" not in response.text and "abuse" not in response.text
+    assert client.get("/api/v1/me/reports", headers=other).json() == {"items": []}
+    decision = client.post("/api/v1/staff/decisions", headers=staff, json={"reportId": report_id,
+        "action": action, "pointsDelta": points, "reason": "站务私密理由", "expectedVersion": 1, "intentId": "l118-decision-01"})
+    assert decision.status_code == 200, decision.text
+    result = client.get("/api/v1/me/reports", headers=reporter)
+    assert result.json()["items"][0]["status"] == "processed"
+    assert "站务私密理由" not in result.text and action not in result.text
+    client.cookies.clear()
+    unauthenticated = client.get("/api/v1/me/reports")
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.headers["cache-control"] == "private, no-store"
+
+
 def test_report_rejects_nonpublic_topic_or_community(client):
     reporter = login(client, 'lin.an@campus.example')
     db_path = client.app.state.settings.db_path

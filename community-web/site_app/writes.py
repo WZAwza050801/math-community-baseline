@@ -301,6 +301,16 @@ def install(app: FastAPI) -> None:
             body = _reputation(conn, subject, include_private=True)
         return JSONResponse(body, headers={"Cache-Control": "private, no-store"})
 
+    @app.get("/api/v1/me/reports")
+    def my_report_list(request: Request):
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                items = _my_report_receipts(conn, user)
+        except ApiError as exc:
+            return JSONResponse(exc.body(), status_code=exc.status, headers={"Cache-Control": "private, no-store"})
+        return JSONResponse({"items": items}, headers={"Cache-Control": "private, no-store"})
+
     @app.put("/api/v1/me/blocks/{handle}")
     def block_user(handle: str, request: Request):
         with _db(request) as conn:
@@ -1000,6 +1010,18 @@ def install(app: FastAPI) -> None:
         response.headers["Cache-Control"] = "private, no-store"
         return response
 
+    @app.get("/account/reports")
+    def my_reports_page(request: Request):
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                items = _my_report_receipts(conn, user)
+        except ApiError as exc:
+            return _private_error(request, exc)
+        response = _html(request, "reports.html", {"items": items})
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
     @app.get("/account/reports/{report_id}")
     def report_receipt(request: Request, report_id: str):
         try:
@@ -1600,6 +1622,16 @@ def _like(conn, user, topic_id: int, post_number: int, payload: dict) -> dict:
         (topic_id, post_number),
     ).fetchone()[0]
     return {"liked": desired, "likeCount": count}
+
+
+def _my_report_receipts(conn, user) -> list[dict]:
+    rows = conn.execute(
+        "SELECT id, topic_id, post_number, state FROM reports WHERE reporter_id = ? ORDER BY created_at DESC, id DESC",
+        (user["forum_user_id"],),
+    ).fetchall()
+    states = {"open": "processing", "upheld": "processed", "closed": "processed"}
+    return [{"reportId": row["id"], "topicId": row["topic_id"], "postNumber": row["post_number"],
+             "status": states.get(row["state"], "unknown")} for row in rows]
 
 
 def _report(conn, user, payload: dict) -> dict:

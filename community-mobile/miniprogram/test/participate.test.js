@@ -504,6 +504,33 @@ test("personal feed and block list update together against the isolated site", a
   assert.equal(page.data.blockedUsers.some(x => x.handle === 'lin-an'), false);
 });
 
+test("my reports follow private processing status on the isolated site", async () => {
+  const reporter = await login('lin.an@campus.example'), other = await login('qiao.bei@outside.example');
+  const staff = await login('s1@campus.example');
+  const made = await as(reporter, '/api/v1/reports', {method:'POST',json: reportBody({
+    topicId:102,postNumber:2,ruleCode:'abuse',note:'仅站务可见的合成说明',intentId:'l118-mini-report'})});
+  assert.equal(made.status,200);
+  let definition;
+  global.Page = value => { definition = value; };
+  global.getApp = () => ({globalData:{apiBase:origin}});
+  global.wx = {getStorageSync:()=>JSON.stringify(reporter),request(options){
+    fetch(options.url,{method:options.method,headers:options.header}).then(async response=>
+      options.success({statusCode:response.status,data:await response.json()})).catch(error=>options.fail(error));}};
+  const path=require.resolve('../pages/me/index');delete require.cache[path];require(path);
+  const page=Object.assign({},definition,{displayOwner:`${origin}\u0000${reporter.user.forumUserId}`,noticeVisible:true,
+    data:{...definition.data,signedIn:true},setData(next){Object.assign(this.data,next)}});
+  await page.refreshReports();
+  assert.equal(page.data.myReports.find(x=>x.reportId===made.body.reportId).statusLabel,'处理中');
+  const decision=await as(staff,'/api/v1/staff/decisions',{method:'POST',json:{reportId:made.body.reportId,
+    action:'close',pointsDelta:0,reason:'仅站务处理理由',expectedVersion:1,intentId:'l118-mini-close'}});
+  assert.equal(decision.status,200);
+  await page.refreshReports();
+  assert.equal(page.data.myReports.find(x=>x.reportId===made.body.reportId).statusLabel,'已处理');
+  assert.doesNotMatch(JSON.stringify(page.data.myReports),/站务|说明|close/);
+  const unrelated=await as(other,'/api/v1/me/reports');
+  assert.equal(unrelated.body.items.some(x=>x.reportId===made.body.reportId),false);
+});
+
 test("news conflicts and duplicate sources never confirm unsent text on the isolated site", async () => {
   let stored = await login("lin.an@campus.example");
   const original = { title: "原始合成新闻", summary: "摘要", body: "原始正文", sourceName: "合成来源",

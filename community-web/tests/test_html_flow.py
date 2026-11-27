@@ -257,6 +257,12 @@ def test_report_receipt_is_private_idempotent_and_does_not_claim_validity(client
     assert first.headers['location'] == second.headers['location']
     assert first.headers['location'].startswith('/account/reports/')
     assert first.headers['cache-control'] == 'private, no-store'
+    listing = client.get('/account/reports')
+    assert listing.status_code == 200
+    assert listing.headers['cache-control'] == 'private, no-store'
+    assert '我的举报' in listing.text and '处理中' in listing.text
+    assert '私密说明' not in listing.text
+    assert first.headers['location'] in listing.text
     receipt = client.get(first.headers['location'])
     assert receipt.status_code == 200
     assert receipt.headers['cache-control'] == 'private, no-store'
@@ -278,6 +284,7 @@ def test_report_receipt_is_private_idempotent_and_does_not_claim_validity(client
     assert unauthenticated.status_code == 401
     assert unauthenticated.headers['cache-control'] == 'private, no-store'
     client.post('/login', data={'email': 'qiao.bei@outside.example', 'password': 'fixture-password'})
+    assert first.headers['location'] not in client.get('/account/reports').text
     other = client.get(first.headers['location'])
     assert other.status_code == 404
     assert other.headers['cache-control'] == 'private, no-store'
