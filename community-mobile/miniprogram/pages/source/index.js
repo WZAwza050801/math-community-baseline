@@ -8,8 +8,14 @@ function fixtureMode() {
   return Boolean(app && app.globalData && app.globalData.useFixture);
 }
 
+function positiveId(value) {
+  if (!/^\d+$/.test(String(value || ""))) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
 Page({
-  data: { source: null, state: "loading", message: "" },
+  data: { source: null, state: "loading", message: "", returnError: "" },
   ...readLifecycle(
     { source: null, state: "loading", message: "" },
     sourceView(null, "数据来源已变化，请重试。")
@@ -17,8 +23,12 @@ Page({
   onLoad(query) {
     this.initRead();
     this.id = typeof query.id === "string" ? query.id.trim() : "";
-    this.returnTopicId = Number(query.topicId) || null;
-    this.returnPostNumber = Number(query.postNumber) || null;
+    this.returnTopicId = positiveId(query.topicId);
+    this.returnPostNumber = positiveId(query.postNumber);
+    if (!this.returnTopicId || !this.returnPostNumber) {
+      this.returnTopicId = null;
+      this.returnPostNumber = null;
+    }
     this.setData({ returnPostNumber: this.returnPostNumber });
     return this.reload();
   },
@@ -55,10 +65,15 @@ Page({
         wx.navigateBack({ delta: pages.length - 1 - targetIndex });
         return;
       }
-      if (pages.length === 1) {
-        wx.redirectTo({ url: `/pages/discussion/detail?topicId=${this.returnTopicId}&postNumber=${this.returnPostNumber}` });
-        return;
-      }
+      const epoch = this.readEpoch;
+      this.setData({ returnError: "" });
+      wx.redirectTo({
+        url: `/pages/discussion/detail?topicId=${this.returnTopicId}&postNumber=${this.returnPostNumber}`,
+        fail: () => {
+          if (this.readVisible && this.readEpoch === epoch) this.setData({ returnError: "无法返回该楼，请重试。" });
+        }
+      });
+      return;
     }
     if (pages.length > 1) {
       wx.navigateBack({ delta: 1 });
