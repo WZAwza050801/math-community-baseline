@@ -2673,11 +2673,11 @@ void main() {
                 : null,
           };
         }
-        if (path.startsWith('/api/v1/discussions/')) {
-          return bundle.discussion(102)!;
-        }
         if (path.endsWith('/like')) {
           return {'liked': true, 'likeCount': 1};
+        }
+        if (path.startsWith('/api/v1/discussions/')) {
+          return bundle.discussion(102)!;
         }
         if (path == '/api/v1/reports') {
           reportPayload = json;

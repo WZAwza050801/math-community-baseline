@@ -1,5 +1,7 @@
 # Mac / iOS 交接
 
+L125 在共用讨论页加入取消赞同和请求中保护。Mac 阶段须用同一代码版本和隔离站验证 iOS 上赞同、取消、弱网重试、账号切换及离页回执；Windows 的测试和 Android 构建不是 iOS 验收。
+
 截至 2026-11-26，Windows 已通过 Flutter 共用层测试，并在 Android 35 AVD 实测核心阅读路径。iOS 构建、签名、真机、TestFlight 尚未验证，需在装有 Xcode 的 Mac 上完成。
 
 L117 共用“我的”页面增加个人流、屏蔽名单与解除入口；需在 Mac 从本地快照实际提交恢复后，用隔离站和 iOS 模拟器验证登录、刷新、换号及撤下返回。Windows Flutter 和 Android 的回执不代表 iOS 已验。

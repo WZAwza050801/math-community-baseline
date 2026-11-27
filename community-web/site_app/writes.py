@@ -235,10 +235,16 @@ def install(app: FastAPI) -> None:
 
     @app.post("/api/v1/discussions/{topic_id}/posts/{post_number}/like")
     async def like(topic_id: int, post_number: int, request: Request):
-        payload = await _body(request)
-        with _db(request) as conn:
-            user = _require_user(conn, request)
-            return _run(conn, lambda: _like(conn, user, topic_id, post_number, payload))
+        try:
+            payload = await _body(request)
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                if not request.headers.get('authorization', '').lower().startswith('bearer '):
+                    _check_staff_csrf(user, {'csrf': request.headers.get('x-csrf-token')})
+                result = _run(conn, lambda: _like(conn, user, topic_id, post_number, payload))
+        except ApiError as exc:
+            return JSONResponse(exc.body(), status_code=exc.status, headers={'Cache-Control': 'private, no-store'})
+        return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
 
     @app.get("/api/v1/staff/topics")
     def staff_topics(request: Request):
@@ -1052,13 +1058,16 @@ def install(app: FastAPI) -> None:
     @app.post("/discussions/{topic_id}/posts/{post_number}/like")
     async def like_form(topic_id: int, post_number: int, request: Request):
         payload = await _body(request)
-        desired = str(payload.get("desired", "1")).lower() in {"1", "true", "on", "yes"}
         try:
+            raw_desired = payload.get('desired', '1')
+            if raw_desired not in {'0', '1'}:
+                raise ApiError(422, 'invalid_field', '请选择赞同或取消赞同。')
             with _db(request) as conn:
                 user = _require_user(conn, request)
-                _run(conn, lambda: _like(conn, user, topic_id, post_number, {"desired": desired}))
+                _check_staff_csrf(user, {'csrf': payload.get('likeCsrf')})
+                _run(conn, lambda: _like(conn, user, topic_id, post_number, {'desired': raw_desired == '1'}))
         except ApiError as exc:
-            return _html(request, "error.html", {"message": exc.message}, status=exc.status)
+            return _private_error(request, exc)
         return RedirectResponse(f"/discussions/{topic_id}#post-{post_number}", status_code=303)
 
     @app.post("/discussions/{topic_id}/revisions")
@@ -1605,17 +1614,11 @@ def _review_topic(conn, user, topic_id: int, payload: dict) -> dict:
 
 def _like(conn, user, topic_id: int, post_number: int, payload: dict) -> dict:
     _require_verified(user)
-    post = conn.execute(
-        """
-        SELECT p.id FROM posts p
-        JOIN topics t ON t.id = p.topic_id
-        WHERE p.topic_id = ? AND p.post_number = ? AND p.state = 'published' AND t.state = 'published'
-        """,
-        (topic_id, post_number),
-    ).fetchone()
-    if post is None:
+    if not (1 <= topic_id <= 2**63 - 1 and 1 <= post_number <= 2**63 - 1) or not _public_floor(conn, topic_id, post_number):
         raise ApiError(404, "not_found", "这个楼层不能赞同。")
-    desired = bool(payload.get("desired", True))
+    desired = payload.get('desired', True)
+    if not isinstance(desired, bool):
+        raise ApiError(422, 'invalid_field', '请选择赞同或取消赞同。')
     if desired:
         conn.execute(
             "INSERT OR IGNORE INTO likes (user_id, topic_id, post_number) VALUES (?, ?, ?)",

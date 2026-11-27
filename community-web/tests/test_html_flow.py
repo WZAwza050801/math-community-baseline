@@ -618,9 +618,10 @@ def test_discussion_separates_report_block_logout_and_closure(client):
     assert "屏蔽 林安" in floor.text
     assert "赞同这一楼" in floor.text
     assert "赞同 0" in floor.text
+    like_csrf = re.search(r'name="likeCsrf" value="([^"]+)"', floor.text).group(1)
     liked = client.post(
         "/discussions/102/posts/3/like",
-        data={"desired": "1"},
+        data={"desired": "1", "likeCsrf": like_csrf},
         follow_redirects=False,
     )
     assert liked.status_code == 303

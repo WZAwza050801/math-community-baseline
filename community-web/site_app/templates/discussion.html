@@ -50,8 +50,9 @@
       </p>
       {% if viewer %}
       <form method="post" action="/discussions/{{ item.topic.id }}/posts/{{ post.postNumber }}/like">
-        <input type="hidden" name="desired" value="1">
-        <button type="submit">赞同这一楼</button>
+        <input type="hidden" name="likeCsrf" value="{{ likeCsrf }}">
+        <button type="submit" name="desired" value="1">赞同这一楼</button>
+        <button type="submit" name="desired" value="0">取消赞同</button>
       </form>
       <form class="stack" method="post" action="/discussions/{{ item.topic.id }}/report">
         <input type="hidden" name="intentId" value="{{ post.reportIntent }}">

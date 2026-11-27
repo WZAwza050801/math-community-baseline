@@ -18,12 +18,12 @@ function positiveId(value) {
 }
 
 Page({
-  data: { ...discussionView(null), showNewsFallback: false, attachmentBusy: false },
+  data: { ...discussionView(null), showNewsFallback: false, attachmentBusy: false, likeBusy: false },
   ...readLifecycle(
     (page) => {
       page.attachmentSequence = (page.attachmentSequence || 0) + 1;
       page.attachmentInFlight = false;
-      return { title: "", posts: [], targetState: "loading", targetPostNumber: page.postNumber, problemUid: "", problemUids: [], message: "", notice: "", attachmentBusy: false };
+      return { title: "", posts: [], targetState: "loading", targetPostNumber: page.postNumber, problemUid: "", problemUids: [], message: "", notice: "", attachmentBusy: false, likeBusy: Boolean(page.likeInFlight) };
     },
     { ...discussionView(null, "数据来源已变化，请重试。"), notice: "" }
   ),
@@ -210,30 +210,59 @@ Page({
     });
   },
   async likeFloor(event) {
-    const postNumber = Number(event.currentTarget.dataset.number);
+    if (!this.readVisible || this.data.readLoading || this.likeInFlight) return;
+    const postNumber = positiveId(event.currentTarget.dataset.number);
+    const action = String(event.currentTarget.dataset.desired);
+    if (!postNumber || !['0', '1'].includes(action) || !(this.data.posts || []).some(post => Number(post.postNumber) === postNumber)) return;
+    const desired = action === '1';
     const epoch = this.readEpoch;
-    if (!loadSession().user) {
+    let session;
+    try { session = loadSession(); } catch (_) {
+      this.setData({ notice: '本机登录状态暂时无法读取，请重试。' });
+      return;
+    }
+    if (!session || !session.user || !session.token) {
       wx.navigateTo({ url: "/pages/auth/index" });
       return;
     }
-    const result = await request(`/api/v1/discussions/${this.topicId}/posts/${postNumber}/like`, {
-      method: "POST",
-      json: { desired: true }
-    });
-    if (!this.readVisible || epoch !== this.readEpoch) return;
-    if (!result.ok) {
-      this.setData({ notice: (result.error && result.error.message) || "没有赞同。" });
-      return;
+    const server = origin();
+    const operation = this.likeSequence = (this.likeSequence || 0) + 1;
+    const current = () => {
+      try {
+        if (!this.readVisible || epoch !== this.readEpoch || this.likeSequence !== operation || origin() !== server) return false;
+        const next = loadSession();
+        return next && next.token === session.token && next.generation === session.generation &&
+          next.user?.forumUserId === session.user.forumUserId;
+      } catch (_) { return false; }
+    };
+    this.likeInFlight = true;
+    this.setData({ likeBusy: true, notice: '' });
+    try {
+      const result = await request(`/api/v1/discussions/${this.topicId}/posts/${postNumber}/like`, {
+        method: "POST", json: { desired }
+      });
+      if (!current()) return;
+      if (!result.ok) {
+        this.setData({ notice: result.status === 0 || result.status >= 500
+          ? '操作结果未确认，请重试相同操作。'
+          : (result.error && result.error.message) || '操作未完成，请重试。' });
+        return;
+      }
+      if (result.body?.liked !== desired || !Number.isSafeInteger(result.body?.likeCount) || result.body.likeCount < 0) {
+        this.setData({ notice: '操作结果无法核对，请重试相同操作。' });
+        return;
+      }
+      const posts = (this.data.posts || []).map((post) => Number(post.postNumber) === postNumber
+        ? { ...post, likeCount: result.body.likeCount } : post);
+      this.setData({ posts, notice: `${desired ? '已赞同' : '已取消赞同'}第 ${postNumber} 楼，当前赞同 ${result.body.likeCount}。` });
+    } catch (_) {
+      if (current()) this.setData({ notice: '操作结果未确认，请重试相同操作。' });
+    } finally {
+      if (this.likeSequence === operation) {
+        this.likeInFlight = false;
+        if (this.readVisible) this.setData({ likeBusy: false });
+      }
     }
-    const posts = (this.data.posts || []).map((post) =>
-      Number(post.postNumber) === postNumber
-        ? { ...post, likeCount: result.body.likeCount }
-        : post
-    );
-    this.setData({
-      posts,
-      notice: `第 ${postNumber} 楼赞同 ${result.body.likeCount}`
-    });
   },
   async blockAuthor(event) {
     const handle = event.currentTarget.dataset.handle;

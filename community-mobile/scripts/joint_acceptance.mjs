@@ -174,6 +174,8 @@ async function main() {
   assert.ok(webEvidence.includes('href="/discussions/102?postNumber=4#post-4"'));
 
   const mini = await loginMini(origin);
+  const likedByMini = await request(origin, mini, { method: 'POST', path: '/api/v1/discussions/102/posts/3/like', json: { desired: true } });
+  assert.deepEqual(likedByMini, { liked: true, likeCount: 1 });
   const loginAs = async (email) => loginSession(createSession(), await request(origin, null, {
     method: 'POST', path: '/api/v1/auth/login', json: { email, password: 'fixture-password' },
   }));
@@ -321,6 +323,10 @@ async function main() {
   if (flutter.error || flutter.status !== 0) {
     throw new Error(`Flutter joint test failed: ${flutter.error || `exit ${flutter.status}`}`);
   }
+
+  const afterUnlike = await request(origin, null, { path: '/api/v1/discussions/102?postNumber=3' });
+  assert.equal(afterUnlike.posts.find(post => post.postNumber === 3).likeCount, 0);
+  assert.ok((await getPage(origin, '/discussions/102?postNumber=3', null)).includes('赞同 0'));
 
   const miniAgain = await loginMini(origin);
   const flutterImageDiscussion = await request(origin, null, { path: '/api/v1/discussions/102' });

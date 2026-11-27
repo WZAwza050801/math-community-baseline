@@ -517,6 +517,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   bool attachmentBusy = false;
   int attachmentOperation = 0;
   String attachmentMessage = '';
+  bool likeBusy = false;
   ModalRoute<dynamic>? observedRoute;
   final replyBody = RestorableTextEditingController();
   final replyExcerpt = RestorableString('');
@@ -1331,6 +1332,44 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     }
   }
 
+  Future<void> setFloorLike(bool desired) async {
+    if (likeBusy || loading) return;
+    final api = replyApi;
+    final token = api?.token;
+    final owner = _accountKey(api?.user);
+    if (api == null || token == null || owner == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先登录。')));
+      return;
+    }
+    final server = api.origin;
+    final epoch = requestEpoch;
+    bool current() => mounted && epoch == requestEpoch && identical(replyApi, api) &&
+        api.token == token && _accountKey(api.user) == owner && api.origin == server;
+    setState(() => likeBusy = true);
+    try {
+      final result = await api.likeFloor(topicId: widget.topicId, postNumber: widget.postNumber, desired: desired);
+      if (!mounted || !current()) return;
+      final count = result['likeCount'];
+      if (result['liked'] != desired || count is! int || count < 0) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('操作结果无法核对，请重试相同操作。')));
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${desired ? '已赞同' : '已取消赞同'}第 ${widget.postNumber} 楼，当前赞同 $count。')));
+      await reload();
+    } on ApiException catch (error) {
+      if (mounted && current()) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+          error.status == 0 || error.status >= 500 ? '操作结果未确认，请重试相同操作。' : error.message)));
+      }
+    } catch (_) {
+      if (mounted && current()) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('操作结果未确认，请重试相同操作。')));
+      }
+    } finally {
+      if (mounted) setState(() => likeBusy = false);
+    }
+  }
+
   void showAttachmentError(String message) {
     setState(() => attachmentMessage = message);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
@@ -1553,10 +1592,12 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
               key: const Key('like-floor'),
               title: Text('赞同第 ${widget.postNumber} 楼'),
               subtitle: Text('当前赞同 ${target['likeCount'] ?? 0}'),
-              onTap: () async {
-                await _likeFloor(context, widget.topicId, widget.postNumber);
-                await reload();
-              },
+              onTap: likeBusy ? null : () => setFloorLike(true),
+              trailing: TextButton(
+                key: const Key('unlike-floor'),
+                onPressed: likeBusy ? null : () => setFloorLike(false),
+                child: const Text('取消赞同'),
+              ),
             ),
           if (target != null)
             ListTile(
@@ -5024,35 +5065,6 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
         ],
       ),
     );
-  }
-}
-
-Future<void> _likeFloor(
-  BuildContext context,
-  int topicId,
-  int postNumber,
-) async {
-  final api = CommunityScope.of(context).api;
-  if (api == null || api.token == null) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('请先登录。')));
-    return;
-  }
-  try {
-    final result = await api.likeFloor(
-      topicId: topicId,
-      postNumber: postNumber,
-    );
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('第 $postNumber 楼赞同 ${result['likeCount']}')),
-      );
-    }
-  } on ApiException catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.message)));
-    }
   }
 }
 

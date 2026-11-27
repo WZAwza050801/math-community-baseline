@@ -203,7 +203,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             post["html"] = render_blocks(post["blocks"])
             post["reportIntent"] = "floor-report-" + secrets.token_hex(4)
         response = _page(request, "discussion.html", {"item": item})
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = "private, no-store" if request.cookies.get('session') or request.headers.get('authorization') else "no-store"
         return response
 
     @app.get("/problems", response_class=HTMLResponse)
@@ -326,7 +326,7 @@ def _forum_ok(request: Request) -> bool:
 
 
 def _page(request: Request, name: str, context: dict):
-    from site_app.writes import CLOSURE_EFFECT, SUPPORT_EMAIL, viewer_context
+    from site_app.writes import CLOSURE_EFFECT, SUPPORT_EMAIL, _optional_user, viewer_context
 
     context.setdefault("query", "")
     context.setdefault("scope", "all")
@@ -334,6 +334,9 @@ def _page(request: Request, name: str, context: dict):
     context.setdefault("closureEffect", CLOSURE_EFFECT)
     with _conn(request) as conn:
         context["viewer"] = viewer_context(conn, request)
+        if name == 'discussion.html':
+            user = _optional_user(conn, request)
+            context['likeCsrf'] = user['csrf'] if user is not None else ''
     return templates.TemplateResponse(request, name, context)
 
 

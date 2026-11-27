@@ -1,5 +1,7 @@
 # 共用契约
 
+讨论楼层赞同使用 `POST /api/v1/discussions/{topicId}/posts/{postNumber}/like`，`desired` 为布尔值：`true` 赞同、`false` 取消；省略时兼容原来的赞同请求。重复相同动作幂等，只影响当前用户，返回 `liked` 和公开总数 `likeCount`，响应禁止缓存。Bearer 会话使用令牌；Cookie 会话须带 `X-CSRF-Token`。隐藏专题、讨论或楼层返回 404；传入非布尔动作返回 422。网页表单另用 CSRF 字段。三端提供两个明确动作但不显示本人当前状态；不同设备同时发送相反动作时以服务端实际处理顺序为准，不能据客户端先后推断结果。详见 `../WINDOWS_WORKLOG_L125.md`。
+
 
 讨论回复展示其引用的公开讨论、楼层及可用摘录；点击可返回原楼。若引用来源已经撤下或不可公开，刷新后显示不可用提示，不显示旧摘录。页面保持打开时的显示以最近一次读取为准；打开原楼时由服务端再次核验。
 `v1/demo.json` 由网站演示库导出，并同步到小程序 `miniprogram/fixtures/demo.json` 与 App `app/assets/demo.json`。其中 `sourceDetails` 包含该样例问题及其证据引用的站内来源，供离线演示打开对应来源。
