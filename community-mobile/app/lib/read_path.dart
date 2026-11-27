@@ -2844,8 +2844,21 @@ String _submissionStateLabel(Object? state) => switch (state) {
   'published' => '已公开',
   'pending' => '待审',
   'needs_revision' => '退回待修订',
+  'draft' => '草稿',
+  'withdrawn' => '已撤下',
   _ => state?.toString() ?? '状态未知',
 };
+
+String _myTopicStateLabel(Map<String, dynamic> topic) {
+  if (topic['state'] == 'published') {
+    return switch (topic['publiclyListed']) {
+      true => '已公开',
+      false => '未公开',
+      _ => '公开状态待核对',
+    };
+  }
+  return _submissionStateLabel(topic['state']);
+}
 
 String _replyPreview(Map<String, dynamic> reply) {
   final source = reply['sourceMarkdown'] as String? ?? '';
@@ -4427,11 +4440,16 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
                 key: Key('my-topic-${topic['topicId']}'),
                 title: Text(topic['title'] as String? ?? '未命名主题'),
                 subtitle: Text(
-                  _submissionStateLabel(topic['state']) +
+                  _myTopicStateLabel(topic) +
                       ((topic['reviewReason'] as String?) == null
                           ? ''
                           : ' · 退回理由：${topic['reviewReason']}'),
                 ),
+                onTap: topic['state'] == 'published' && topic['publiclyListed'] == true &&
+                    topic['topicId'] is int && (topic['topicId'] as int) > 0
+                    ? () => openDiscussion(context, CommunityScope.of(context).bundle,
+                        topic['topicId'] as int, 1, api: widget.api)
+                    : null,
               ),
               if (topic['state'] == 'needs_revision')
                 ListTile(

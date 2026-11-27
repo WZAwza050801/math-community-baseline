@@ -58,8 +58,9 @@
       <view wx:elif="{{!topics.length}}" class="empty">还没有主题。</view>
       <view wx:if="{{postsState === 'ready'}}" class="row" wx:for="{{topics}}" wx:key="topicId">
         <view>{{item.title}}</view>
-        <view class="meta">{{item.publiclyListed ? '已公开' : item.state}}</view>
+        <view class="meta">{{item.stateLabel}}</view>
         <view wx:if="{{item.reviewReason}}" class="meta">退回理由：{{item.reviewReason}}</view>
+        <view wx:if="{{item.state === 'published' && item.publiclyListed === true}}" data-topic="{{item.topicId}}" bindtap="openTopic">查看公开主题</view>
         <view wx:if="{{item.state === 'needs_revision'}}" data-id="{{item.topicId}}" data-version="{{item.version}}" bindtap="revise">修订后重交</view>
       </view>
     </view>

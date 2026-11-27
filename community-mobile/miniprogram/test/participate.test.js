@@ -175,6 +175,15 @@ test("visitor sees only published contributions and rechecks a withdrawn topic o
   assert.doesNotMatch(JSON.stringify(page.data.profile), /lin\.an@|netPoints|pointsDelta/);
   page.openContribution({ currentTarget: { dataset: { id: published.body.topicId } } });
   assert.equal(navigation[0], `/pages/discussion/detail?topicId=${published.body.topicId}&postNumber=1`);
+  global.wx.getStorageSync = () => JSON.stringify(author);
+  const mePath = require.resolve('../pages/me/index'); delete require.cache[mePath]; require(mePath);
+  const me = Object.assign({}, definition, { displayOwner: `${origin}\u0000${author.user.forumUserId}`,
+    noticeVisible: true, data: { ...definition.data }, setData(next) { Object.assign(this.data, next); } });
+  await me.refresh();
+  assert.equal(me.data.topics.find(t => t.topicId === published.body.topicId).stateLabel, '已公开');
+  assert.equal(me.data.topics.find(t => t.topicId === pending.body.topicId).stateLabel, '待审');
+  me.openTopic({ currentTarget: { dataset: { topic: published.body.topicId } } });
+  assert.equal(navigation[1], `/pages/discussion/detail?topicId=${published.body.topicId}&postNumber=1`);
   page.onHide();
   // Only this test's temporary SQLite is changed to model a later withdrawal.
   execFileSync("uv", ["run", "--locked", "python", "-c",
@@ -182,6 +191,20 @@ test("visitor sees only published contributions and rechecks a withdrawn topic o
     dbPath, String(published.body.topicId)], { cwd: webRoot, stdio: "pipe" });
   await page.onShow();
   assert.equal(page.data.profile.contributions.some((item) => item.topicId === published.body.topicId), false);
+  // An old list may still offer the link, but the discussion itself must recheck the server.
+  me.openTopic({ currentTarget: { dataset: { topic: published.body.topicId } } });
+  const discussionPath = require.resolve('../pages/discussion/detail'); delete require.cache[discussionPath]; require(discussionPath);
+  const discussion = Object.assign({}, definition, { data: { ...definition.data },
+    setData(next, done) { Object.assign(this.data, next); if (done) done(); } });
+  await discussion.onLoad({ topicId: String(published.body.topicId), postNumber: '1' });
+  assert.equal(discussion.data.posts.length, 0);
+  assert.notEqual(discussion.data.targetState, 'visible');
+  await me.refresh();
+  assert.equal(me.data.topics.find(t => t.topicId === published.body.topicId).stateLabel, '已撤下');
+  const count = navigation.length;
+  me.openTopic({ currentTarget: { dataset: { topic: published.body.topicId } } });
+  assert.equal(navigation.length, count);
+
 });
 
 function freePort() {

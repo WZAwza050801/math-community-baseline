@@ -154,7 +154,7 @@ test("private account display clears immediately when the server changes", async
 test("stale private actions do not send old data to a new service", async () => {
   const a = "http://127.0.0.1:8000";
   const b = "http://127.0.0.1:8001";
-  for (const action of ["closeAccount", "saveProfile", "appeal", "blockUser", "unblockUser", "revise", "openNotice", "openReply"]) {
+  for (const action of ["closeAccount", "saveProfile", "appeal", "blockUser", "unblockUser", "revise", "openNotice", "openReply", "openTopic"]) {
     const m = environment(loginSession({ token: null, user: null, generation: 0, drafts: {} },
       { token: "token-a", user: { forumUserId: "same-id" } }, a));
     const { loadSession, saveSession } = require("../utils/net");

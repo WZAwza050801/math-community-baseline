@@ -17,6 +17,13 @@ function revisionDraft(session) {
   return draft && typeof draft === "object" && Object.keys(draft).length ? draft : null;
 }
 
+function topicStateLabel(topic) {
+  if (topic.state === "published") {
+    return topic.publiclyListed === true ? "已公开" : topic.publiclyListed === false ? "未公开" : "公开状态待核对";
+  }
+  return { pending: "待审", needs_revision: "退回待修订", draft: "草稿", withdrawn: "已撤下" }[topic.state] || "状态未知";
+}
+
 function reportKeys(server, owner) {
   if (typeof wx.getStorageInfoSync !== "function") throw new Error("storage enumeration unavailable");
   const prefixes = ["pending", "draft"].map((kind) =>
@@ -191,13 +198,17 @@ Page({
     await Promise.all([
       request("/api/v1/me/posts").then((posts) => {
         if (!accept(posts)) return;
+        const valid = posts.ok && posts.body && Array.isArray(posts.body.topics) &&
+          posts.body.topics.every((item) => item && typeof item === "object") &&
+          (posts.body.replies === undefined || (Array.isArray(posts.body.replies) &&
+            posts.body.replies.every((item) => item && typeof item === "object")));
         this.setData({
-          topics: posts.ok ? posts.body.topics : [],
-          replies: posts.ok ? (posts.body.replies || []).map((item) => ({
+          topics: valid ? posts.body.topics.map((item) => ({ ...item, stateLabel: topicStateLabel(item) })) : [],
+          replies: valid ? (posts.body.replies || []).map((item) => ({
             ...item, preview: String(item.sourceMarkdown || "").replace(/\s+/g, " ").slice(0, 120)
           })) : [],
-          postsState: posts.ok ? "ready" : "error",
-          message: posts.ok ? "" : ((posts.error && posts.error.message) || "账号信息暂时不能读取。")
+          postsState: valid ? "ready" : "error",
+          message: valid ? "" : ((posts.error && posts.error.message) || "账号信息暂时不能读取。")
         });
       }),
       request("/api/v1/me/reputation").then((reputation) => {
@@ -661,6 +672,16 @@ Page({
       return;
     }
     wx.navigateTo({ url: `/pages/discussion/detail?topicId=${topicId}&postNumber=${postNumber}` });
+  },
+  openTopic(event) {
+    if (this.noticeVisible === false || !this.privateContext()) return;
+    const topicId = Number(event.currentTarget.dataset.topic);
+    const topic = this.data.topics.find((item) => item.topicId === topicId);
+    if (!Number.isSafeInteger(topicId) || topicId < 1 || !topic || topic.state !== "published" || topic.publiclyListed !== true) {
+      this.setData({ message: "主题目前不能公开查看，请刷新本人发布列表。" });
+      return;
+    }
+    wx.navigateTo({ url: `/pages/discussion/detail?topicId=${topicId}&postNumber=1` });
   },
   editReason(event) {
     this.setData({ reason: event.detail.value });
