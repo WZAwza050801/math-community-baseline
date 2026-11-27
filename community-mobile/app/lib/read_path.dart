@@ -2786,6 +2786,81 @@ class _CommunityPageState extends State<CommunityPage>
   String? moreError;
   String sort = 'activity';
   bool userScrolling = false;
+  final topicViewportKey = GlobalKey();
+  final topicScroll = ScrollController();
+  final topicKeys = <int, GlobalKey>{};
+  int pagesLoaded = 0;
+  ({int id, String slug, String sort, String? origin, int pages, double offset})? returnPosition;
+
+  GlobalKey keyForTopic(int id) => topicKeys.putIfAbsent(id, () => GlobalKey());
+
+  List<Map<String, dynamic>> currentTopics() => [
+    ...((community?['pinned'] as List?) ?? const []).cast<Map<String, dynamic>>(),
+    ...((community?['items'] as List?) ?? const []).cast<Map<String, dynamic>>(),
+  ];
+
+  void rememberTopicPosition(int selected) {
+    final viewport = topicViewportKey.currentContext?.findRenderObject();
+    var first = selected;
+    if (viewport is RenderBox && viewport.hasSize) {
+      final bounds = viewport.localToGlobal(Offset.zero) & viewport.size;
+      for (final item in currentTopics()) {
+        final id = item['id'] as int;
+        final box = topicKeys[id]?.currentContext?.findRenderObject();
+        if (box is RenderBox && box.hasSize && (box.localToGlobal(Offset.zero) & box.size).overlaps(bounds)) {
+          first = id;
+          break;
+        }
+      }
+    }
+    returnPosition = (id: first, slug: widget.slug, sort: sort, origin: widget.api?.origin,
+      pages: pagesLoaded < 1 ? 1 : pagesLoaded, offset: topicScroll.hasClients ? topicScroll.offset : 0);
+  }
+
+  void restoreTopic(int id, double offset, int epoch, {int attempt = 0}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || epoch != _readEpoch || _readRoute?.isCurrent != true || !topicScroll.hasClients) return;
+      if (attempt == 0) {
+        topicScroll.jumpTo(offset.clamp(0.0, topicScroll.position.maxScrollExtent));
+        restoreTopic(id, offset, epoch, attempt: 1);
+        return;
+      }
+      final target = topicKeys[id]?.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(target, alignment: 0, duration: Duration.zero);
+        return;
+      }
+      final topics = currentTopics();
+      final index = topics.indexWhere((item) => item['id'] == id);
+      if (index < 0 || topics.isEmpty) return;
+      if (attempt >= 12) {
+        setState(() { moreError = '已重新读取讨论，暂时无法定位上次阅读位置。'; });
+        return;
+      }
+      final max = topicScroll.position.maxScrollExtent;
+      var estimate = max * index / topics.length;
+      if (attempt > 1) {
+        final viewport = topicViewportKey.currentContext?.findRenderObject();
+        if (viewport is RenderBox && viewport.hasSize) {
+          final bounds = viewport.localToGlobal(Offset.zero) & viewport.size;
+          final visible = <int>[];
+          for (var i = 0; i < topics.length; i++) {
+            final box = topicKeys[topics[i]['id']]?.currentContext?.findRenderObject();
+            if (box is RenderBox && box.hasSize && (box.localToGlobal(Offset.zero) & box.size).overlaps(bounds)) visible.add(i);
+          }
+          if (visible.isNotEmpty && (index < visible.first || index > visible.last)) {
+            final distance = index < visible.first ? visible.first - index : index - visible.last;
+            var step = distance * (max + bounds.height) / topics.length;
+            if (step < bounds.height / 2) step = bounds.height / 2;
+            estimate = topicScroll.offset + (index < visible.first ? -step : step);
+          }
+        }
+      }
+      topicScroll.jumpTo(estimate.clamp(0.0, max));
+      restoreTopic(id, offset, epoch, attempt: attempt + 1);
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
 
   String communityPath(String order, [String? cursor]) {
     final query = <String>[];
@@ -2838,8 +2913,14 @@ class _CommunityPageState extends State<CommunityPage>
   @override
   void initState() {
     super.initState();
-    if (widget.api == null) community = fixtureCommunity();
+    if (widget.api == null) { community = fixtureCommunity(); pagesLoaded = 1; }
     reload();
+  }
+
+  @override
+  void dispose() {
+    topicScroll.dispose();
+    super.dispose();
   }
 
   @override
@@ -2847,9 +2928,12 @@ class _CommunityPageState extends State<CommunityPage>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.api != widget.api || oldWidget.slug != widget.slug) {
       _readEpoch++;
+      returnPosition = null;
+      topicKeys.clear();
       if (oldWidget.slug != widget.slug) sort = 'activity';
       if (widget.api == null) {
         community = fixtureCommunity();
+        pagesLoaded = 1;
         error = null;
         loading = false;
         loadingMore = false;
@@ -2863,9 +2947,19 @@ class _CommunityPageState extends State<CommunityPage>
   @override
   Future<void> reload() async {
     final api = widget.api;
-    if (api == null) return;
     final epoch = ++_readEpoch;
     final requestedSort = sort;
+    var position = returnPosition;
+    returnPosition = null;
+    if (position != null && (position.slug != widget.slug || position.sort != requestedSort || position.origin != api?.origin)) {
+      position = null;
+    }
+    if (api == null) {
+      if (position != null && currentTopics().any((item) => item['id'] == position!.id)) {
+        restoreTopic(position.id, position.offset, epoch);
+      }
+      return;
+    }
     setState(() {
       community = null;
       error = null;
@@ -2879,14 +2973,46 @@ class _CommunityPageState extends State<CommunityPage>
       final body = checkedCommunity(await api.getPublic(communityPath(requestedSort)), requestedSort);
       if (!mounted || epoch != _readEpoch || widget.api != api) return;
       if (body['topicsState'] != 'ok') throw ApiException(503, '专题讨论暂时不能核对，请稍后重试。');
-      final seen = <int>{};
-      final pinned = uniqueTopics(body['pinned'] as List, seen);
-      final items = uniqueTopics(body['items'] as List, seen);
+      var seen = <int>{};
+      var pinned = uniqueTopics(body['pinned'] as List, seen);
+      var items = uniqueTopics(body['items'] as List, seen);
+      var cursor = body['nextCursor'] as String?;
+      var pages = 1;
+      String? recoveryError;
+      while (position != null && ![...pinned, ...items].any((item) => item['id'] == position!.id) &&
+          cursor != null && pages < position.pages) {
+        try {
+          final next = checkedCommunity(await api.getPublic(communityPath(requestedSort, cursor)), requestedSort);
+          if (!mounted || epoch != _readEpoch || widget.api != api) return;
+          if (next['topicsState'] != 'ok') throw ApiException(503, '专题讨论暂时不可用。');
+          seen = <int>{};
+          pinned = uniqueTopics(next['pinned'] as List, seen);
+          items = [...uniqueTopics(items, seen), ...uniqueTopics(next['items'] as List, seen)];
+          pages++;
+          final nextCursor = next['nextCursor'] as String?;
+          if (nextCursor == cursor) { cursor = null; recoveryError = '专题分页异常，请刷新。'; break; }
+          cursor = nextCursor;
+        } on ApiException catch (exc) {
+          if (!mounted || epoch != _readEpoch || widget.api != api) return;
+          if ([403, 404, 503].contains(exc.status) || (exc.status == 409 && exc.code == 'snapshot_expired')) rethrow;
+          recoveryError = '暂时无法恢复上次阅读位置，请继续加载或刷新。';
+          break;
+        } catch (_) {
+          if (!mounted || epoch != _readEpoch || widget.api != api) return;
+          recoveryError = '暂时无法恢复上次阅读位置，请继续加载或刷新。';
+          break;
+        }
+      }
+      if (!mounted || epoch != _readEpoch || widget.api != api) return;
+      final foundPosition = position != null && [...pinned, ...items].any((item) => item['id'] == position!.id);
+      pagesLoaded = pages;
       setState(() {
-        community = {...body, 'pinned': pinned, 'items': items,
-          'empty': pinned.isEmpty && items.isEmpty && body['nextCursor'] == null};
+        community = {...body, 'pinned': pinned, 'items': items, 'nextCursor': cursor,
+          'empty': pinned.isEmpty && items.isEmpty && cursor == null};
+        moreError = recoveryError ?? (position != null && !foundPosition ? '上次阅读位置已变化，已显示最新讨论。' : null);
         loading = false;
       });
+      if (foundPosition) restoreTopic(position.id, position.offset, epoch);
     } on ApiException catch (exc) {
       if (!mounted || epoch != _readEpoch || widget.api != api) return;
       setState(() {
@@ -2904,6 +3030,9 @@ class _CommunityPageState extends State<CommunityPage>
 
   void selectSort(String next) {
     if (_readRoute?.isCurrent != true || next == sort || !['activity', 'new'].contains(next)) return;
+    _readEpoch++;
+    returnPosition = null;
+    topicKeys.clear();
     setState(() {
       sort = next;
       userScrolling = false;
@@ -2933,6 +3062,7 @@ class _CommunityPageState extends State<CommunityPage>
       final extra = uniqueTopics(body['items'] as List, seen);
       final repeated = body['nextCursor'] == cursor;
       final next = repeated ? null : body['nextCursor'];
+      pagesLoaded++;
       setState(() {
         community = {...current, 'pinned': pinned, 'items': [...items, ...extra],
           'nextCursor': next, 'empty': pinned.isEmpty && items.isEmpty && extra.isEmpty && next == null};
@@ -2989,15 +3119,18 @@ class _CommunityPageState extends State<CommunityPage>
         .cast<Map<String, dynamic>>();
     Widget topicTile(Map<String, dynamic> topic, {required bool isPinned}) {
       final count = topic['replyCount'] is int ? '${topic['replyCount']} 条回复' : '回复数暂不可用';
-      return ListTile(
+      return KeyedSubtree(
+        key: keyForTopic(topic['id'] as int),
+        child: ListTile(
         key: Key('community-topic-${topic['id']}'),
         title: Text(topic['title'] as String),
         subtitle: Text(isPinned ? '置顶 · $count' : count),
         onTap: () {
           if (_readRoute?.isCurrent != true || community != item || loading || error != null) return;
+          rememberTopicPosition(topic['id'] as int);
           openDiscussion(context, widget.bundle, topic['id'] as int, 1, api: widget.api);
         },
-      );
+      ));
     }
     return Scaffold(
       appBar: AppBar(title: Text(item?['name'] as String? ?? '专题')),
@@ -3012,8 +3145,11 @@ class _CommunityPageState extends State<CommunityPage>
                 ]))
           : NotificationListener<ScrollNotification>(
             onNotification: onCommunityScroll,
-            child: ListView(
+            child: KeyedSubtree(
+              key: topicViewportKey,
+              child: ListView(
               key: const Key('community-topic-list'),
+              controller: topicScroll,
               restorationId: 'community-${widget.slug}-$sort',
               children: [
           if ((item['description'] as String?)?.isNotEmpty == true &&
@@ -3036,6 +3172,7 @@ class _CommunityPageState extends State<CommunityPage>
           if (item['nextCursor'] != null && !loadingMore)
             ListTile(key: const Key('community-load-more'), title: const Text('加载更多'), onTap: loadMore),
               ],
+            ),
             ),
           )),
       ]),
