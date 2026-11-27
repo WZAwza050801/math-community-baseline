@@ -2,6 +2,7 @@ const { appealBody, closureBody, logoutSession, expireSession, publicUserView, r
   beginAccountClosure, endAccountClosure } = require("../../utils/client");
 const { loadSession, saveSession, request, origin } = require("../../utils/net");
 const { isLocalDevtools, demoPort, localOrigin } = require("../../utils/dev_environment");
+const { topicKindLabel } = require("../../utils/read_model");
 
 function sameSession(a, b) {
   return a.token === b.token && a.generation === b.generation &&
@@ -215,7 +216,7 @@ Page({
           (posts.body.replies === undefined || (Array.isArray(posts.body.replies) &&
             posts.body.replies.every((item) => item && typeof item === "object")));
         this.setData({
-          topics: valid ? posts.body.topics.map((item) => ({ ...item, stateLabel: topicStateLabel(item) })) : [],
+          topics: valid ? posts.body.topics.map((item) => ({ ...item, stateLabel: topicStateLabel(item), topicKindLabel: topicKindLabel(item.topicKind) })) : [],
           replies: valid ? (posts.body.replies || []).map((item) => ({
             ...item, preview: String(item.sourceMarkdown || "").replace(/\s+/g, " ").slice(0, 120)
           })) : [],

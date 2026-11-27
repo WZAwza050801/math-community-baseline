@@ -25,6 +25,24 @@ const topic = (id, slug = 'number-theory') => ({ id, title: `讨论 ${id}`, comm
 const response = (items = [], extras = {}) => ({ slug: 'number-theory', name: '数论', description: '合成专题',
   topicsState: 'ok', sort: 'activity', pinned: [topic(101)], items, nextCursor: null, ...extras });
 
+test('type labels follow pinned and paginated topics, and disappear when the community is withdrawn', async () => {
+  const { page, requests } = mount();
+  const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([{ ...topic(102), topicKind: 'new_question' }],
+    { pinned: [{ ...topic(101), topicKind: 'proof_attempt' }], nextCursor: 'next' }) });
+  await loaded;
+  assert.equal(page.data.pinned[0].topicKindLabel, '证明尝试');
+  assert.equal(page.data.items[0].topicKindLabel, '新问题');
+  const more = page.loadMore();
+  requests[1].success({ statusCode: 200, data: response([{ ...topic(103), topicKind: 'future_kind' }],
+    { pinned: [{ ...topic(101), topicKind: 'proof_attempt' }] }) });
+  await more;
+  assert.equal(page.data.items[1].topicKindLabel, '类型未识别');
+  const refresh = page.reload();
+  requests[2].success({ statusCode: 404, data: {} }); await refresh;
+  assert.deepEqual(page.data.items, []); assert.deepEqual(page.data.pinned, []);
+});
+
 test('loads real community, pinned and regular discussions, and opens only a listed topic', async () => {
   const { page, requests, navigations } = mount();
   const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow();

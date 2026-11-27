@@ -1,6 +1,7 @@
 const { demo } = require('../../utils/logic');
 const { origin, request } = require('../../utils/net');
 const { readLifecycle } = require('../../utils/read_lifecycle');
+const { topicKindLabel } = require('../../utils/read_model');
 
 function fixtureMode() {
   const app = getApp();
@@ -42,7 +43,8 @@ function fixtureCommunity(slug, sort) {
 }
 
 function uniqueTopics(items, seen = new Set()) {
-  return items.filter(item => !seen.has(item.id) && seen.add(item.id));
+  return items.filter(item => !seen.has(item.id) && seen.add(item.id))
+    .map(item => ({ ...item, topicKindLabel: topicKindLabel(item.topicKind) }));
 }
 function unavailable(result) {
   return [403, 404, 503].includes(result.status) ||

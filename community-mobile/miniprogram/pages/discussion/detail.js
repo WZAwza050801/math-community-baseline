@@ -24,7 +24,7 @@ Page({
       page.attachmentSequence = (page.attachmentSequence || 0) + 1;
       page.attachmentInFlight = false;
       page.likeStatusSequence = (page.likeStatusSequence || 0) + 1;
-      return { title: "", posts: [], targetState: "loading", targetPostNumber: page.postNumber, problemUid: "", problemUids: [], message: "", notice: "", attachmentBusy: false, likeBusy: Boolean(page.likeInFlight), likeStatus: 'idle' };
+      return { title: "", topicKindLabel: "", posts: [], targetState: "loading", targetPostNumber: page.postNumber, problemUid: "", problemUids: [], message: "", notice: "", attachmentBusy: false, likeBusy: Boolean(page.likeInFlight), likeStatus: 'idle' };
     },
     { ...discussionView(null, "数据来源已变化，请重试。"), notice: "" }
   ),

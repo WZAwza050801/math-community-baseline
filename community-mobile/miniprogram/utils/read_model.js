@@ -28,10 +28,19 @@ function homeView(payload, message, forced) {
   };
 }
 
+function topicKindLabel(kind) {
+  if (kind === null || kind === undefined) return "";
+  if (kind === "discussion") return "普通讨论";
+  if (kind === "proof_attempt") return "证明尝试";
+  if (kind === "new_question") return "新问题";
+  return "类型未识别";
+}
+
 function discussionView(payload, message) {
   if (!payload) {
     return {
       title: "",
+      topicKindLabel: "",
       posts: [],
       targetState: "error",
       targetPostNumber: null,
@@ -58,6 +67,7 @@ function discussionView(payload, message) {
     : [];
   return {
     title: payload.topic && payload.topic.title ? payload.topic.title : "",
+    topicKindLabel: topicKindLabel(payload.topic && payload.topic.topicKind),
     posts,
     targetState: payload.targetState || "visible",
     targetPostNumber: payload.targetPostNumber,
@@ -242,4 +252,4 @@ function previewBlocks(source, blocks) {
   return structuredBlocks(source, blocks, { remaining: 300000 });
 }
 
-module.exports = { homeView, discussionView, problemView, searchView, newsDetailView, sourceView, previewBlocks };
+module.exports = { homeView, discussionView, problemView, searchView, newsDetailView, sourceView, previewBlocks, topicKindLabel };

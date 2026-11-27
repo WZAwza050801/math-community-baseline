@@ -7,6 +7,7 @@
   </view>
   <block wx:else>
     <view class="title">{{title}}</view>
+    <view wx:if="{{topicKindLabel}}" class="meta">{{topicKindLabel}}</view>
     <view wx:if="{{targetState === 'missing'}}" class="state">没有第 {{targetPostNumber}} 楼。</view>
     <block wx:if="{{targetState === 'visible'}}">
       <view wx:for="{{problemUids}}" wx:for-item="uid" wx:key="*this" class="row" data-uid="{{uid}}" bindtap="openProblem">查看相关问题 {{uid}}</view>

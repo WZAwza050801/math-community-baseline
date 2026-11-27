@@ -272,7 +272,8 @@ test("visitor sees only published contributions and rechecks a withdrawn topic o
   const author = await login("lin.an@campus.example");
   const staff = await login("s1@campus.example");
   const makeTopic = (title, intentId) => as(author, "/api/v1/discussions", { method: "POST", json: proofBody({
-    communityId: "number-theory", title, sourceMarkdown: "隔离验收正文。", intentId
+    communityId: "number-theory", title, sourceMarkdown: "隔离验收正文。", intentId,
+    topicKind: intentId === 'profile-pending-01' ? 'new_question' : 'proof_attempt'
   }) });
   const pending = await makeTopic("仅本人可见的待审主题", "profile-pending-01");
   const published = await makeTopic("公开资料验收主题", "profile-public-01");
@@ -320,6 +321,8 @@ test("visitor sees only published contributions and rechecks a withdrawn topic o
   await me.refresh();
   assert.equal(me.data.topics.find(t => t.topicId === published.body.topicId).stateLabel, '已公开');
   assert.equal(me.data.topics.find(t => t.topicId === pending.body.topicId).stateLabel, '待审');
+  assert.equal(me.data.topics.find(t => t.topicId === published.body.topicId).topicKindLabel, '证明尝试');
+  assert.equal(me.data.topics.find(t => t.topicId === pending.body.topicId).topicKindLabel, '新问题');
   me.openTopic({ currentTarget: { dataset: { topic: published.body.topicId } } });
   assert.equal(navigation[1], `/pages/discussion/detail?topicId=${published.body.topicId}&postNumber=1`);
   page.onHide();
@@ -336,6 +339,7 @@ test("visitor sees only published contributions and rechecks a withdrawn topic o
     setData(next, done) { Object.assign(this.data, next); if (done) done(); } });
   await discussion.onLoad({ topicId: String(published.body.topicId), postNumber: '1' });
   assert.equal(discussion.data.posts.length, 0);
+  assert.equal(discussion.data.topicKindLabel, '');
   assert.notEqual(discussion.data.targetState, 'visible');
   await me.refresh();
   assert.equal(me.data.topics.find(t => t.topicId === published.body.topicId).stateLabel, '已撤下');

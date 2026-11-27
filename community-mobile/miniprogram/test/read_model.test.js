@@ -6,8 +6,20 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { callApi } = require("../utils/client");
-const { homeView, discussionView, problemView, searchView, newsDetailView, sourceView } = require("../utils/read_model");
+const { homeView, discussionView, problemView, searchView, newsDetailView, sourceView, topicKindLabel } = require("../utils/read_model");
 const demo = require("../fixtures/demo.json");
+
+test("topic types are explicit and unknown values are not guessed", () => {
+  assert.equal(topicKindLabel('discussion'), '普通讨论');
+  assert.equal(topicKindLabel('proof_attempt'), '证明尝试');
+  assert.equal(topicKindLabel('new_question'), '新问题');
+  assert.equal(topicKindLabel(null), '');
+  assert.equal(topicKindLabel(undefined), '');
+  assert.equal(topicKindLabel('future_kind'), '类型未识别');
+  assert.equal(topicKindLabel({}), '类型未识别');
+  assert.equal(discussionView({ topic: { title: '主题', topicKind: 'new_question' }, posts: [] }).topicKindLabel, '新问题');
+  assert.equal(discussionView(null).topicKindLabel, '');
+});
 
 const webRoot = path.resolve(__dirname, "../../../community-web");
 const dbPath = path.join(os.tmpdir(), `community-read-${process.pid}.sqlite`);
