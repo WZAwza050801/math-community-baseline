@@ -158,3 +158,7 @@ Flutter 主题发表不再默认挂到演示问题，关联编号可选；旧草
 ## L153（2026-11-28）
 
 Flutter 发主题支持选择和保存类型、检查服务能力和回执，保留旧待确认请求；Flutter 260 passed、2 项联合验收另跑通过，analyze 和 Android debug 构建通过。类型阅读显示、实体 Android、iOS 与本轮模拟器操作待验。详见 `WINDOWS_WORKLOG_L153.md`。
+
+## L154（2026-11-28）
+
+Flutter 专题、讨论与本人发表显示类型；撤下后不保留旧标签，未知类型不推测。Flutter 262 passed、2 项联合验收另跑通过，analyze 和 Android debug 构建通过；本轮未作设备 UI 验收。详见 `WINDOWS_WORKLOG_L154.md`。

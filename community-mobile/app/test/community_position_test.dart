@@ -23,6 +23,29 @@ void main() {
     await tester.tap(find.byKey(const Key('community-number-theory'))); await tester.pumpAndSettle();
   }
 
+  testWidgets('topic kinds are shown without guessing old records and disappear on withdrawal', (tester) async {
+    var withdrawn = false;
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return bundle.raw['home'] as Map<String, dynamic>;
+      if (path == '/api/v1/communities') return index;
+      if (path == '/api/v1/communities/number-theory') {
+        if (withdrawn) throw ApiException(404, '专题已撤下');
+        return page([{...topic(102), 'topicKind': 'new_question'}, {...topic(103), 'topicKind': 'future_kind'}, topic(104)],
+          pinned: [{...topic(101), 'topicKind': 'proof_attempt'}]);
+      }
+      throw ApiException(404, '没有这个公开内容。');
+    });
+    await openCommunity(tester, api);
+    expect((tester.widget<ListTile>(find.byKey(const Key('community-topic-101'))).subtitle as Text).data, contains('证明尝试'));
+    expect((tester.widget<ListTile>(find.byKey(const Key('community-topic-102'))).subtitle as Text).data, contains('新问题'));
+    expect((tester.widget<ListTile>(find.byKey(const Key('community-topic-103'))).subtitle as Text).data, contains('类型未识别'));
+    expect((tester.widget<ListTile>(find.byKey(const Key('community-topic-104'))).subtitle as Text).data, isNot(contains('类型')));
+    withdrawn = true;
+    await (tester.state(find.byType(CommunityPage)) as dynamic).reload(); await tester.pumpAndSettle();
+    expect(find.textContaining('证明尝试'), findsNothing);
+    expect(find.textContaining('新问题'), findsNothing);
+  });
+
   testWidgets('back to top resets the community position after process restoration', (tester) async {
     final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
       if (path == '/api/v1/home') return bundle.raw['home'] as Map<String, dynamic>;

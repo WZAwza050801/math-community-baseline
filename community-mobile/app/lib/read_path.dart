@@ -12,6 +12,14 @@ import 'package:material_ui/material_ui.dart';
 
 final RouteObserver<ModalRoute<dynamic>> _communityRouteObserver = RouteObserver<ModalRoute<dynamic>>();
 
+String _topicKindLabel(Object? kind) => switch (kind) {
+  null => '',
+  'discussion' => '普通讨论',
+  'proof_attempt' => '证明尝试',
+  'new_question' => '新问题',
+  _ => '类型未识别',
+};
+
 class CommunityApp extends StatelessWidget {
   const CommunityApp({super.key, required this.bundle, this.api});
 
@@ -1537,6 +1545,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     final title = data['topic'] is Map
         ? (data['topic'] as Map<String, dynamic>)['title'] as String? ?? '讨论'
         : '讨论';
+    final kindLabel = _topicKindLabel(data['topic'] is Map ? (data['topic'] as Map)['topicKind'] : null);
     return guardReplyBack(Scaffold(
       appBar: AppBar(title: Text(title)),
       body: ListView(
@@ -1544,6 +1553,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         children: [
           if (loading) const ListTile(title: Text('正在读取网站讨论…')),
           if (error != null) ListTile(title: Text(error!)),
+          if (!loading && error == null && targetState != 'withdrawn' && kindLabel.isNotEmpty)
+            ListTile(key: const Key('discussion-topic-kind'), title: Text(kindLabel)),
           if (attachmentMessage.isNotEmpty) ListTile(title: Text(attachmentMessage)),
           if (target != null && widget.postNumber > 1)
             ListTile(
@@ -3193,12 +3204,13 @@ class _CommunityPageState extends State<CommunityPage>
         .cast<Map<String, dynamic>>();
     Widget topicTile(Map<String, dynamic> topic, {required bool isPinned}) {
       final count = topic['replyCount'] is int ? '${topic['replyCount']} 条回复' : '回复数暂不可用';
+      final kindLabel = _topicKindLabel(topic['topicKind']);
       return KeyedSubtree(
         key: keyForTopic(topic['id'] as int),
         child: ListTile(
         key: Key('community-topic-${topic['id']}'),
         title: Text(topic['title'] as String),
-        subtitle: Text(isPinned ? '置顶 · $count' : count),
+        subtitle: Text([if (isPinned) '置顶', if (kindLabel.isNotEmpty) kindLabel, count].join(' · ')),
         onTap: () {
           if (_readRoute?.isCurrent != true || community != item || loading || error != null) return;
           rememberTopicPosition(topic['id'] as int);
@@ -5174,7 +5186,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
                 key: Key('my-topic-${topic['topicId']}'),
                 title: Text(topic['title'] as String? ?? '未命名主题'),
                 subtitle: Text(
-                  _myTopicStateLabel(topic) +
+                  (_topicKindLabel(topic['topicKind']).isEmpty ? '' : '${_topicKindLabel(topic['topicKind'])} · ') + _myTopicStateLabel(topic) +
                       ((topic['reviewReason'] as String?) == null
                           ? ''
                           : ' · 退回理由：${topic['reviewReason']}'),

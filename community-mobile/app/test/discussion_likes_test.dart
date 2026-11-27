@@ -7,6 +7,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('discussion type disappears when the topic is withdrawn', (tester) async {
+    final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
+    var withdrawn = false;
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path.startsWith('/api/v1/news/')) {
+        final item = bundle.news.firstWhere((row) => row['slug'] == 'news-demo-01');
+        return {...item, 'body': item['summary'], 'byline': '合成编辑', 'sourceUrl': 'https://example.test/source',
+          'problemUids': ['Q-A'], 'discussion': {'topicId': 102, 'postNumber': 3}};
+      }
+      if (path.startsWith('/api/v1/discussions/')) {
+        if (withdrawn) throw ApiException(404, '讨论已撤下');
+        final data = bundle.discussion(102)!;
+        return {...data, 'topic': {...data['topic'] as Map<String, dynamic>, 'topicKind': 'proof_attempt'}};
+      }
+      return {};
+    });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('news-news-demo-01'))); await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-floor'))); await tester.pumpAndSettle();
+    expect(find.text('证明尝试'), findsOneWidget);
+    withdrawn = true;
+    await (tester.state(find.byType(DiscussionPage)) as dynamic).reload(); await tester.pumpAndSettle();
+    expect(find.text('证明尝试'), findsNothing);
+    expect(find.text('讨论已撤下'), findsOneWidget);
+  });
   testWidgets('private state is shown only for its owner and an old response is ignored', (tester) async {
     final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
     final replies = <Completer<Map<String, dynamic>>>[];

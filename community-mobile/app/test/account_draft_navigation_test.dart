@@ -224,9 +224,9 @@ void main() {
         if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
         if (path == '/api/v1/me/posts') {
           return {'topics': [
-            {'topicId': 201, 'title': '公开主题', 'state': 'published', 'publiclyListed': true},
+            {'topicId': 201, 'title': '公开主题', 'state': 'published', 'publiclyListed': true, 'topicKind': 'proof_attempt'},
             {'topicId': 202, 'title': '不公开主题', 'state': 'published', 'publiclyListed': false},
-            {'topicId': 203, 'title': '待审主题', 'state': 'pending', 'publiclyListed': false},
+            {'topicId': 203, 'title': '待审主题', 'state': 'pending', 'publiclyListed': false, 'topicKind': 'new_question'},
             {'topicId': 204, 'title': '旧接口主题', 'state': 'published'}], 'replies': <Object>[]};
         }
         if (path.startsWith('/api/v1/discussions/201')) {
@@ -243,9 +243,9 @@ void main() {
     final hidden = tester.widget<ListTile>(find.byKey(const Key('my-topic-202')));
     final pending = tester.widget<ListTile>(find.byKey(const Key('my-topic-203')));
     final unknown = tester.widget<ListTile>(find.byKey(const Key('my-topic-204')));
-    expect((visible.subtitle as Text).data, '已公开');
+    expect((visible.subtitle as Text).data, '证明尝试 · 已公开');
     expect((hidden.subtitle as Text).data, '未公开');
-    expect((pending.subtitle as Text).data, '待审');
+    expect((pending.subtitle as Text).data, '新问题 · 待审');
     expect((unknown.subtitle as Text).data, '公开状态待核对');
     expect(visible.onTap, isNotNull);
     expect(hidden.onTap, isNull); expect(pending.onTap, isNull); expect(unknown.onTap, isNull);
