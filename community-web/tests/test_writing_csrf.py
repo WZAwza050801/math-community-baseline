@@ -231,3 +231,78 @@ def test_old_server_hides_report_form(client, monkeypatch):
     page = client.get('/discussions/102?postNumber=2')
     assert '当前服务尚未加载举报保护' in page.text
     assert 'name="reportCsrf"' not in page.text
+
+
+def block_csrf(page):
+    assert page.headers['cache-control'] == 'private, no-store'
+    return re.search(r'name="blockCsrf" value="([^"]+)"', page.text).group(1)
+
+
+def test_block_and_unblock_forms_reject_other_sessions(client):
+    qiao = login(client, 'qiao.bei@outside.example')
+    old = block_csrf(client.get('/discussions/102?postNumber=1'))
+    login(client, 's1@campus.example')
+    denied = client.post('/account/blocks', data={'handle': 'lin-an', 'blockCsrf': old})
+    assert denied.status_code == 403 and denied.headers['cache-control'] == 'private, no-store'
+    assert '会话已变更' in denied.text and '还没有屏蔽任何人' not in denied.text
+    assert client.get('/api/v1/me/blocks').json()['items'] == []
+    assert client.put('/api/v1/me/blocks/lin-an', headers={'Authorization': 'Bearer ' + qiao}).status_code == 200
+    s1 = login(client, 's1@campus.example')
+    assert client.put('/api/v1/me/blocks/lin-an', headers={'Authorization': 'Bearer ' + s1}).status_code == 200
+    login(client, 'qiao.bei@outside.example')
+    old_list = block_csrf(client.get('/account/blocks'))
+    login(client, 's1@campus.example')
+    denied = client.post('/account/blocks/remove', data={'handle': 'lin-an', 'blockCsrf': old_list})
+    assert denied.status_code == 403 and denied.headers['cache-control'] == 'private, no-store'
+    assert [x['handle'] for x in client.get('/api/v1/me/blocks').json()['items']] == ['lin-an']
+    login(client, 'qiao.bei@outside.example')
+    token = block_csrf(client.get('/account/blocks'))
+    assert client.post('/account/blocks/remove', data={'handle': 'lin-an', 'blockCsrf': token}, follow_redirects=False).status_code == 303
+    assert client.post('/account/blocks/remove', data={'handle': 'lin-an', 'blockCsrf': token}, follow_redirects=False).status_code == 303
+    assert client.get('/api/v1/me/blocks').json()['items'] == []
+
+
+def test_block_api_cookie_needs_csrf_bearer_remains_compatible(client):
+    token = login(client, 'qiao.bei@outside.example')
+    csrf_token = csrf(client.get('/communities/number-theory/compose'))
+    path = '/api/v1/me/blocks/lin-an'
+    denied = client.put(path)
+    assert denied.status_code == 403 and denied.headers['cache-control'] == 'private, no-store'
+    assert client.get('/api/v1/me/blocks').json()['items'] == []
+    invalid_bearer = client.put(path, headers={'Authorization': 'Bearer invalid'})
+    assert invalid_bearer.status_code == 401 and invalid_bearer.headers['cache-control'] == 'private, no-store'
+    blocked = client.put(path, headers={'X-CSRF-Token': csrf_token})
+    assert blocked.json()['blocked'] is True and blocked.headers['cache-control'] == 'private, no-store'
+    assert client.put(path, headers={'Authorization': 'Bearer ' + token}).json()['blocked'] is True
+    assert client.delete(path).status_code == 403
+    assert client.delete(path, headers={'X-CSRF-Token': 'bad'}).status_code == 403
+    assert client.delete(path, headers={'Authorization': 'Bearer ' + token}).json()['blocked'] is False
+    client.post('/logout', follow_redirects=False)
+    anonymous = client.get('/api/v1/me/blocks')
+    assert anonymous.status_code == 401 and anonymous.headers['cache-control'] == 'private, no-store'
+
+
+@pytest.mark.parametrize('page_kind', ['discussion', 'blocks'])
+def test_old_server_hides_block_forms(client, monkeypatch, page_kind):
+    import site_app.main as main
+    import site_app.writes as writes
+
+    qiao = login(client, 'qiao.bei@outside.example')
+    assert client.put('/api/v1/me/blocks/lin-an', headers={'Authorization': 'Bearer ' + qiao}).status_code == 200
+    if page_kind == 'discussion':
+        original = main._page
+        def old_process(request, name, context):
+            context.pop('blockCsrfSupported', None)
+            return original(request, name, context)
+        monkeypatch.setattr(main, '_page', old_process)
+        page = client.get('/discussions/102')
+    else:
+        original = writes._html
+        def old_process(request, name, context, status=200):
+            context.pop('blockCsrfSupported', None)
+            return original(request, name, context, status=status)
+        monkeypatch.setattr(writes, '_html', old_process)
+        page = client.get('/account/blocks')
+        assert '林安' in page.text
+    assert '当前服务尚未加载屏蔽保护' in page.text
+    assert 'name="blockCsrf"' not in page.text

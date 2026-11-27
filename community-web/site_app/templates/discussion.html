@@ -75,11 +75,16 @@
       {% else %}
       <p class="state error">当前服务尚未加载举报保护，请保存当前内容后重启本机演示。</p>
       {% endif %}
+      {% if blockCsrfSupported | default(false) and blockCsrf | default('') %}
       <form method="post" action="/account/blocks">
+        <input type="hidden" name="blockCsrf" value="{{ blockCsrf }}">
         <input type="hidden" name="handle" value="{{ post.author.handle }}">
         <input type="hidden" name="next" value="/discussions/{{ item.topic.id }}#post-{{ post.postNumber }}">
         <button type="submit">屏蔽 {{ post.author.nickname }}</button>
       </form>
+      {% else %}
+      <p class="state error">当前服务尚未加载屏蔽保护，请保存当前内容后重启本机演示。</p>
+      {% endif %}
       {% else %}
       <p><a href="/login?next=/discussions/{{ item.topic.id }}">登录后可以举报或屏蔽</a></p>
       {% endif %}

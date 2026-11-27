@@ -97,17 +97,20 @@ def install(app: FastAPI) -> None:
 
     @app.get("/api/v1/me/blocks")
     def my_blocks(request: Request):
-        with _db(request) as conn:
-            user = _require_user(conn, request)
-            rows = conn.execute(
-                """
-                SELECT u.handle, u.nickname FROM blocks b
-                JOIN users u ON u.forum_user_id = b.blocked_id
-                WHERE b.blocker_id = ?
-                ORDER BY u.handle
-                """,
-                (user["forum_user_id"],),
-            ).fetchall()
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                rows = conn.execute(
+                    """
+                    SELECT u.handle, u.nickname FROM blocks b
+                    JOIN users u ON u.forum_user_id = b.blocked_id
+                    WHERE b.blocker_id = ?
+                    ORDER BY u.handle
+                    """,
+                    (user["forum_user_id"],),
+                ).fetchall()
+        except ApiError as exc:
+            return JSONResponse(exc.body(), status_code=exc.status, headers={"Cache-Control": "private, no-store"})
         return JSONResponse({"items": [{"handle": row["handle"], "nickname": row["nickname"]} for row in rows]},
                             headers={"Cache-Control": "private, no-store"})
 
@@ -347,17 +350,24 @@ def install(app: FastAPI) -> None:
             return JSONResponse(exc.body(), status_code=exc.status, headers={"Cache-Control": "private, no-store"})
         return JSONResponse({"items": items}, headers={"Cache-Control": "private, no-store"})
 
+    def block_api(request: Request, handle: str, enabled: bool):
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                if not request.headers.get('authorization', '').lower().startswith('bearer '):
+                    _check_staff_csrf(user, {'csrf': request.headers.get('x-csrf-token')})
+                result = _run(conn, lambda: _block(conn, user, handle, enabled))
+        except ApiError as exc:
+            return JSONResponse(exc.body(), status_code=exc.status, headers={'Cache-Control': 'private, no-store'})
+        return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
+
     @app.put("/api/v1/me/blocks/{handle}")
     def block_user(handle: str, request: Request):
-        with _db(request) as conn:
-            user = _require_user(conn, request)
-            return _run(conn, lambda: _block(conn, user, handle, True))
+        return block_api(request, handle, True)
 
     @app.delete("/api/v1/me/blocks/{handle}")
     def unblock_user(handle: str, request: Request):
-        with _db(request) as conn:
-            user = _require_user(conn, request)
-            return _run(conn, lambda: _block(conn, user, handle, False))
+        return block_api(request, handle, False)
 
     @app.get("/api/v1/me/feed")
     def feed(request: Request):
@@ -726,7 +736,9 @@ def install(app: FastAPI) -> None:
         with _db(request) as conn:
             user = _optional_user(conn, request)
             if user is None:
-                return RedirectResponse("/login?next=/account/blocks", status_code=303)
+                response = RedirectResponse("/login?next=/account/blocks", status_code=303)
+                response.headers['Cache-Control'] = 'private, no-store'
+                return response
             rows = conn.execute(
                 """
                 SELECT u.handle, u.nickname FROM blocks b
@@ -736,7 +748,10 @@ def install(app: FastAPI) -> None:
                 """,
                 (user["forum_user_id"],),
             ).fetchall()
-        return _html(request, "blocks.html", {"items": [dict(row) for row in rows]})
+        response = _html(request, "blocks.html", {"items": [dict(row) for row in rows],
+                                                   "blockCsrf": user['csrf'], "blockCsrfSupported": True})
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
 
     @app.post("/account/blocks")
     async def block_form(request: Request):
@@ -746,9 +761,13 @@ def install(app: FastAPI) -> None:
         try:
             with _db(request) as conn:
                 user = _require_user(conn, request)
+                _check_staff_csrf(user, {'csrf': payload.get('blockCsrf')}, '会话已变更，请核对当前账号后再次操作。')
                 _run(conn, lambda: _block(conn, user, handle, True))
         except ApiError as exc:
-            return _html(request, "blocks.html", {"items": [], "message": exc.message}, status=exc.status)
+            response = _html(request, "blocks.html", {"items": [], "message": exc.message,
+                                                       "blockCsrfSupported": True}, status=exc.status)
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
         return RedirectResponse(nxt, status_code=303)
 
     @app.post("/account/blocks/remove")
@@ -758,9 +777,13 @@ def install(app: FastAPI) -> None:
         try:
             with _db(request) as conn:
                 user = _require_user(conn, request)
+                _check_staff_csrf(user, {'csrf': payload.get('blockCsrf')}, '会话已变更，请核对当前账号后再次操作。')
                 _run(conn, lambda: _block(conn, user, handle, False))
         except ApiError as exc:
-            return _html(request, "blocks.html", {"items": [], "message": exc.message}, status=exc.status)
+            response = _html(request, "blocks.html", {"items": [], "message": exc.message,
+                                                       "blockCsrfSupported": True}, status=exc.status)
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
         return RedirectResponse("/account/blocks", status_code=303)
 
     @app.get("/account/closure")

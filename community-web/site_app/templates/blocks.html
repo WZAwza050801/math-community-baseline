@@ -6,13 +6,17 @@
   <h1>屏蔽管理</h1>
   <p>屏蔽只影响你自己的个人流。公开讨论页仍可阅读，也不会改变对方的风评。</p>
   {% if message %}<p class="state error">{{ message }}</p>{% endif %}
+  {% if not blockCsrfSupported | default(false) %}<p class="state error">当前服务尚未加载屏蔽保护，请保存当前内容后重启本机演示。</p>{% endif %}
   {% for item in items %}
+  {% if blockCsrfSupported | default(false) and blockCsrf | default('') %}
   <form method="post" action="/account/blocks/remove">
+    <input type="hidden" name="blockCsrf" value="{{ blockCsrf }}">
     <input type="hidden" name="handle" value="{{ item.handle }}">
     <button type="submit">解除屏蔽 {{ item.nickname }}</button>
   </form>
+  {% else %}<p>{{ item.nickname }}</p>{% endif %}
   {% else %}
-  <p class="empty">还没有屏蔽任何人。</p>
+  {% if not message %}<p class="empty">还没有屏蔽任何人。</p>{% endif %}
   {% endfor %}
 </article>
 {% endblock %}

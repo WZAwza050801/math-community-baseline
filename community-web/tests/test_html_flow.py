@@ -685,7 +685,8 @@ def test_discussion_separates_report_block_logout_and_closure(client):
     assert "赞同 1" in after.text
     blocked = client.post(
         "/account/blocks",
-        data={"handle": "lin-an", "next": "/discussions/102#post-1"},
+        data={"handle": "lin-an", "next": "/discussions/102#post-1",
+              "blockCsrf": re.search(r'name="blockCsrf" value="([^"]+)"', floor.text).group(1)},
         follow_redirects=False,
     )
     assert blocked.status_code == 303
