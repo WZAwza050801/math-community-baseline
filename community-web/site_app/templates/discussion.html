@@ -31,6 +31,7 @@
     <div class="floor-author">{{ post.author.nickname }}</div>
     <div class="floor-body">
       <h2>第 {{ post.postNumber }} 楼</h2>
+      {% if post.correctionCount %}<p class="meta">已更正 {{ post.correctionCount }} 次</p>{% endif %}
       {% if post.quoteRef %}
         {% if post.quoteRef.state == 'visible' %}
         <p><a href="/discussions/{{ post.quoteRef.topicId }}?postNumber={{ post.quoteRef.postNumber }}#post-{{ post.quoteRef.postNumber }}">引用讨论 {{ post.quoteRef.topicId }} 第 {{ post.quoteRef.postNumber }} 楼</a>{% if post.quoteRef.sourceChanged %}：原楼内容已变化，请查看原楼{% elif post.quoteRef.sourceUnverified %}：原引用版本无法核对，请查看原楼{% elif post.quoteRef.excerpt %}：{{ post.quoteRef.excerpt }}{% endif %}</p>
@@ -48,6 +49,7 @@
       <p class="floor-actions">
         <a href="/discussions/{{ item.topic.id }}#post-{{ post.postNumber }}">这一楼的链接</a>
         <a href="/discussions/{{ item.topic.id }}/reply?postNumber={{ post.postNumber }}">引用此楼</a>
+        {% if correctionSupported | default(false) and viewer and viewer.handle == post.author.handle %}<a href="/discussions/{{ item.topic.id }}/posts/{{ post.postNumber }}/correct">更正这一楼</a>{% endif %}
         <span>赞同 {{ post.likeCount }}</span>
       </p>
       {% if viewer %}

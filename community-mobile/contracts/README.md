@@ -1,5 +1,7 @@
 # 共用契约
 
+L167 公开楼层新增 `version` 和 `correctionCount`，后者只统计已公开的作者更正，不包含待审或退回稿。`POST /api/v1/discussions/{topicId}/posts/{postNumber}/corrections` 接受 `sourceMarkdown`、非空 `reason`、整数 `expectedVersion`、稳定 `intentId`；只允许该公开楼层的已验证作者，在发布限制、可见性和版本检查后按首楼 `topic_premod` 或回复 `reply_premod` 即时发布或返回待审。`GET /api/v1/me/corrections` 仅本人可读，含待审/退回正文与理由；`GET /api/v1/staff/corrections` 和 `POST /api/v1/staff/corrections/{id}/decision` 仅站务可用，站务不能审核自己的更正，退回需理由。Cookie 写入需会话 CSRF，Bearer 使用现有身份规则；提交和审核可用相同请求标识重试并返回原回执，原回执不保证当前状态。更正提交不替换已有附件。详见 `../WINDOWS_WORKLOG_L167.md`。
+
 L166 问题事件新增可选 `sourceVersionState`：`valid`、`changed`、`unverified`、`unavailable`，仅对讨论形态来源输出。站内具体楼层证据使用相对链接并在录入时记录版本；旧记录不猜测版本。来源变化、版本未知或楼层不可用时，相应总体依据不可用，历史事件和来源仍保留。绝对讨论形态地址及无具体楼层的链接不作为已核验楼层依据；外部普通来源的可达性与内容仍需人工核验。真实论坛适配必须对任何正文变更递增版本，且更正流程应触发档案复核通知。详见 `../WINDOWS_WORKLOG_L166.md`。
 
 L165 公开楼层 `quoteRef` 保留原有 `state`、目标与 `excerpt`；新版服务为新建引用记录原楼版本。来源仍公开但版本变化或摘录不再属于原文时，返回 `sourceChanged: true` 和空摘录；旧记录未保存来源版本且仍可见时返回 `sourceUnverified: true` 和空摘录。两种情形都保留原楼链接，客户端不应显示同时携带的旧摘录。旧数据的原摘录留在数据库供后续核对，来源撤下时仍按原规则不可打开。旧后台不会返回这些标记，需升级后才能获得完整保护。外部论坛接入须保证其原楼版本随任何正文变更递增，否则仅能识别摘录已不在当前原文中的变化。

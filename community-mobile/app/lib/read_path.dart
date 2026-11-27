@@ -1730,6 +1730,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
               subtitle: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (post['correctionCount'] is int && (post['correctionCount'] as int) > 0)
+                    Text('已更正 ${post['correctionCount']} 次'),
                   if (post['quoteRef'] is Map)
                     _QuoteReference(
                       reference: post['quoteRef'] as Map,

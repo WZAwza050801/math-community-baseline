@@ -774,6 +774,8 @@ def _post_payload(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) -> di
         "postId": row["id"],
         "topicId": row["topic_id"],
         "postNumber": row["post_number"],
+        "version": row["version"],
+        "correctionCount": conn.execute("SELECT COUNT(*) FROM post_corrections WHERE post_id = ? AND state = 'published'", (row["id"],)).fetchone()[0],
         "author": {"handle": author["handle"], "nickname": author["nickname"]},
         "createdAt": row["created_at"],
         "sourceMarkdown": row["source_markdown"],

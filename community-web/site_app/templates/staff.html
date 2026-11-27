@@ -5,6 +5,7 @@
 {% block body %}
 <article class="reading">
   <h1>主题审核</h1>
+  {% if correctionSupported | default(false) %}<p><a href="/staff/corrections">审核楼层更正</a></p>{% endif %}
   {% if viewer.moderationUI | default(false) %}<p><a href="/staff/moderation">处理举报与申诉</a></p>{% endif %}
   {% if message %}<p class="state error">{{ message }}</p>{% endif %}
   {% if not reviewDetailsSupported | default(false) or not reviewIntegritySupported | default(false) %}

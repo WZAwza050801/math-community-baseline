@@ -394,6 +394,23 @@ CREATE TABLE IF NOT EXISTS post_versions (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS post_corrections (
+  id INTEGER PRIMARY KEY,
+  post_id INTEGER NOT NULL,
+  author_id TEXT NOT NULL,
+  source_markdown TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  expected_version INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  reviewed_at TEXT,
+  reviewer_id TEXT,
+  review_reason TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS post_corrections_pending ON post_corrections(post_id) WHERE state = 'pending';
+CREATE INDEX IF NOT EXISTS post_corrections_post_state ON post_corrections(post_id, state);
+
 CREATE TABLE IF NOT EXISTS likes (
   user_id TEXT NOT NULL,
   topic_id INTEGER NOT NULL,

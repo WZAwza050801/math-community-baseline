@@ -55,6 +55,7 @@ function discussionView(payload, message) {
     const source = String(post.sourceMarkdown || "");
     return {
       ...post,
+      correctionCount: Number.isSafeInteger(post.correctionCount) && post.correctionCount > 0 ? post.correctionCount : 0,
       quoteRef: publicQuote(post.quoteRef),
       attachments: publicAttachments(post.attachments),
       excerpt: source.slice(0, 40),

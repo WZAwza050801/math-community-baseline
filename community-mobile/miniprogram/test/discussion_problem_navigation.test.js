@@ -1,6 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const demo = require('../fixtures/demo.json');
+const { discussionView } = require('../utils/read_model');
+
+test('floor correction count is taken only from valid public data', () => {
+  const view = discussionView({posts: [
+    {postNumber: 1, correctionCount: 2}, {postNumber: 2, correctionCount: -1},
+    {postNumber: 3, correctionCount: '2'}, {postNumber: 4}
+  ]});
+  assert.deepEqual(view.posts.map(post => post.correctionCount), [2, 0, 0, 0]);
+});
 
 function mount(modulePath, response) {
   let definition;

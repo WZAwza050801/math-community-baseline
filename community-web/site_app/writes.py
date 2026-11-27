@@ -243,6 +243,42 @@ def install(app: FastAPI) -> None:
                 _check_staff_csrf(user, {"csrf": request.headers.get("x-csrf-token")})
             return _run(conn, lambda: _revise(conn, user, topic_id, payload))
 
+    @app.post('/api/v1/discussions/{topic_id}/posts/{post_number}/corrections')
+    async def correct_post(topic_id: int, post_number: int, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            if not request.headers.get('authorization', '').lower().startswith('bearer '):
+                _check_staff_csrf(user, {'csrf': request.headers.get('x-csrf-token')})
+            result = _run(conn, lambda: _correct_post(conn, user, topic_id, post_number, payload))
+        return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
+
+    @app.get('/api/v1/staff/corrections')
+    def staff_corrections(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, 'staff')
+            items = _pending_corrections(conn)
+        return JSONResponse({'items': items}, headers={'Cache-Control': 'private, no-store'})
+
+    @app.get('/api/v1/me/corrections')
+    def my_corrections(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            items = _my_corrections(conn, user)
+        return JSONResponse({'items': items}, headers={'Cache-Control': 'private, no-store'})
+
+    @app.post('/api/v1/staff/corrections/{correction_id}/decision')
+    async def review_correction(correction_id: int, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, 'staff')
+            if not request.headers.get('authorization', '').lower().startswith('bearer '):
+                _check_staff_csrf(user, {'csrf': request.headers.get('x-csrf-token')})
+            result = _run(conn, lambda: _review_correction(conn, user, correction_id, payload))
+        return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
+
     @app.post("/api/v1/discussions/{topic_id}/posts/{post_number}/like")
     async def like(topic_id: int, post_number: int, request: Request):
         try:
@@ -849,7 +885,7 @@ def install(app: FastAPI) -> None:
                 "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL",
                 (user["forum_user_id"],),
             ).fetchone()[0]
-        return _html(request, "account.html", {"unread": unread})
+        return _html(request, "account.html", {"unread": unread, "correctionSupported": True})
 
     @app.get("/account/profile")
     def profile_page(request: Request):
@@ -1156,6 +1192,47 @@ def install(app: FastAPI) -> None:
             return _private_error(request, exc)
         return RedirectResponse(f"/discussions/{topic_id}#post-{post_number}", status_code=303)
 
+    @app.get('/discussions/{topic_id}/posts/{post_number}/correct')
+    def correction_page(topic_id: int, post_number: int, request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            if not (1 <= topic_id <= 2**63 - 1 and 1 <= post_number <= 2**63 - 1):
+                raise ApiError(404, 'not_found', '没有可以更正的楼层。')
+            post = conn.execute("SELECT * FROM posts WHERE topic_id=? AND post_number=? AND state='published'", (topic_id, post_number)).fetchone()
+            if post is None or post['author_id'] != user['forum_user_id'] or _public_topic(conn, topic_id) is None:
+                raise ApiError(404, 'not_found', '没有可以更正的楼层。')
+            draft = {'sourceMarkdown': post['source_markdown'], 'expectedVersion': post['version'],
+                     'intentId': _new_intent(), 'writeCsrf': user['csrf'], 'topicId': topic_id, 'postNumber': post_number}
+        response = _html(request, 'correction.html', {'draft': draft})
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @app.post('/discussions/{topic_id}/posts/{post_number}/correct')
+    async def correction_form(topic_id: int, post_number: int, request: Request):
+        form = await _body(request)
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _check_staff_csrf(user, {'csrf': form.get('writeCsrf')}, '会话已变更，内容已保留；请核对当前账号后再次提交。')
+                payload = {'sourceMarkdown': form.get('sourceMarkdown'), 'reason': form.get('reason'),
+                           'expectedVersion': _form_integer(form.get('expectedVersion'), '版本'), 'intentId': form.get('intentId')}
+                _run(conn, lambda: _correct_post(conn, user, topic_id, post_number, payload))
+        except ApiError as exc:
+            response = _html(request, 'correction_error.html', {'message': exc.message,
+                'body': str(form.get('sourceMarkdown', '')), 'reason': str(form.get('reason', ''))}, status=exc.status)
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
+        return RedirectResponse('/account/corrections', status_code=303)
+
+    @app.get('/account/corrections')
+    def my_corrections_page(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            items = _my_corrections(conn, user)
+        response = _html(request, 'my_corrections.html', {'items': items})
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
     @app.post("/discussions/{topic_id}/revisions")
     async def revise_form(request: Request, topic_id: int):
         payload = await _body(request)
@@ -1199,10 +1276,38 @@ def install(app: FastAPI) -> None:
                     (item['id'],),
                 )]
                 items.append(item)
-        response = _html(request, "staff.html", {"items": items, "intent": _new_intent(), "csrf": user['csrf'],
+        response = _html(request, "staff.html", {"items": items, "intent": _new_intent(), "csrf": user['csrf'], "correctionSupported": True,
                                                   "reviewDetailsSupported": True, "reviewIntegritySupported": True})
         response.headers['Cache-Control'] = 'private, no-store'
         return response
+
+    @app.get('/staff/corrections')
+    def staff_correction_page(request: Request):
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, 'staff')
+            items = _pending_corrections(conn)
+            csrf = user['csrf']
+        for item in items:
+            item['bodyHtml'] = render_blocks(parse_blocks(item['sourceMarkdown']))
+            item['intentId'] = _new_intent()
+        response = _html(request, 'staff_corrections.html', {'items': items, 'csrf': csrf})
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @app.post('/staff/corrections/{correction_id}/decision')
+    async def staff_correction_form(correction_id: int, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, 'staff')
+            try:
+                _check_staff_csrf(user, payload)
+                payload.pop('csrf', None)
+                _run(conn, lambda: _review_correction(conn, user, correction_id, payload))
+            except ApiError as exc:
+                return _private_error(request, exc)
+        return RedirectResponse('/staff/corrections', status_code=303)
 
     @app.get('/staff/topics/{topic_id}/attachments/{attachment_id}')
     def staff_topic_attachment(request: Request, topic_id: int, attachment_id: str):
@@ -1666,6 +1771,125 @@ def _reply(conn, user, topic_id: int, payload: dict) -> dict:
         "submissionId": f"post-{post_id}",
     }
     _remember(conn, user["forum_user_id"], "reply", payload, body)
+    return body
+
+
+def _correct_post(conn, user, topic_id: int, post_number: int, payload: dict) -> dict:
+    stored = _replay(conn, user['forum_user_id'], 'correct-post', payload, target=('topicId', topic_id))
+    if stored:
+        if stored['postNumber'] != post_number:
+            raise ApiError(409, 'intent_conflict', '同一请求标识对应了不同楼层。')
+        return stored
+    _require_verified(user)
+    _require_posting_allowed(conn, user)
+    if not (1 <= topic_id <= 2**63 - 1 and 1 <= post_number <= 2**63 - 1):
+        raise ApiError(404, 'not_found', '没有可以更正的楼层。')
+    topic = _public_topic(conn, topic_id)
+    post = conn.execute("SELECT * FROM posts WHERE topic_id=? AND post_number=? AND state='published'", (topic_id, post_number)).fetchone()
+    if topic is None or post is None or post['author_id'] != user['forum_user_id']:
+        raise ApiError(404, 'not_found', '没有可以更正的楼层。')
+    text, reason, expected = payload.get('sourceMarkdown'), payload.get('reason'), payload.get('expectedVersion')
+    if not isinstance(text, str) or not text.strip() or len(text) > 50000 or not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+        raise ApiError(422, 'invalid_field', '请填写更正正文和理由。')
+    try:
+        text.encode('utf-8')
+        reason.encode('utf-8')
+    except UnicodeEncodeError:
+        raise ApiError(422, 'invalid_field', '正文或理由包含无效字符。')
+    if isinstance(expected, bool) or not isinstance(expected, int) or expected != post['version']:
+        raise ApiError(409, 'version_conflict', '原楼已经有新版本，请刷新后核对。')
+    if conn.execute("SELECT 1 FROM post_corrections WHERE post_id=? AND state='pending'", (post['id'],)).fetchone():
+        raise ApiError(409, 'correction_pending', '这一楼已有待审核的更正。')
+    if text.strip() == post['source_markdown']:
+        raise ApiError(422, 'invalid_field', '更正正文与原文相同。')
+    community = conn.execute('SELECT topic_premod, reply_premod FROM communities WHERE id=?', (topic['community_id'],)).fetchone()
+    premod = community['topic_premod'] if post_number == 1 else community['reply_premod']
+    created = _now()
+    row = conn.execute("INSERT INTO post_corrections (post_id,author_id,source_markdown,reason,expected_version,state,created_at) VALUES (?,?,?,?,?,'pending',?)",
+                       (post['id'], user['forum_user_id'], text.strip(), reason.strip(), expected, created))
+    correction_id = row.lastrowid
+    if not premod:
+        _publish_correction(conn, correction_id, post, reviewer_id=None)
+    body = {'correctionId': correction_id, 'topicId': topic_id, 'postNumber': post_number,
+            'state': 'pending' if premod else 'published', 'version': expected if premod else expected + 1}
+    _remember(conn, user['forum_user_id'], 'correct-post', payload, body)
+    return body
+
+
+def _publish_correction(conn, correction_id: int, post, reviewer_id: str | None, review_reason: str | None = None) -> None:
+    correction = conn.execute("SELECT * FROM post_corrections WHERE id=? AND state='pending'", (correction_id,)).fetchone()
+    if correction is None or post['state'] != 'published' or post['version'] != correction['expected_version'] or post['author_id'] != correction['author_id'] or _public_topic(conn, post['topic_id']) is None:
+        raise ApiError(409, 'version_conflict', '原楼不可用或已有新版本，请重新核对。')
+    affected = set()
+    for event in conn.execute("SELECT e.problem_uid,e.source_href FROM events e JOIN problems p ON p.problem_uid=e.problem_uid "
+                              "WHERE e.is_public=1 AND e.source_href LIKE '/discussions/%'"):
+        floor = _discussion_source_floor(conn, event['source_href'])
+        if floor and floor[:2] == (post['topic_id'], post['post_number']):
+            affected.add(event['problem_uid'])
+    previously_verified = {uid for uid in affected if derived_overall(conn, uid) == 'verified'}
+    conn.execute("INSERT INTO post_versions (post_id,source_markdown,version,created_at) VALUES (?,?,?,?)",
+                 (post['id'], post['source_markdown'], post['version'], _now()))
+    changed = conn.execute("UPDATE posts SET source_markdown=?, version=version+1 WHERE id=? AND state='published' AND version=?",
+                           (correction['source_markdown'], post['id'], post['version'])).rowcount
+    if changed != 1:
+        raise ApiError(409, 'version_conflict', '原楼已有新版本，请重新核对。')
+    conn.execute("UPDATE post_corrections SET state='published',reviewed_at=?,reviewer_id=?,review_reason=? WHERE id=? AND state='pending'",
+                 (_now(), reviewer_id, review_reason, correction_id))
+    reindex(conn)
+    for uid in affected:
+        if uid in previously_verified and derived_overall(conn, uid) != 'verified':
+            _notify_archive_change(conn, uid)
+        else:
+            for recipient in conn.execute("SELECT forum_user_id, roles FROM users WHERE closed = 0"):
+                if 'archive_editor' in set(json.loads(recipient['roles'])):
+                    _notify(conn, recipient['forum_user_id'], f'问题 {uid} 的证据来源楼层已更正，请核对档案。', None, None)
+
+
+def _pending_corrections(conn) -> list[dict]:
+    return [{'correctionId': row['id'], 'topicId': row['topic_id'], 'postNumber': row['post_number'],
+             'sourceMarkdown': row['source_markdown'], 'reason': row['reason'], 'expectedVersion': row['expected_version']}
+            for row in conn.execute("SELECT c.*,p.topic_id,p.post_number FROM post_corrections c JOIN posts p ON p.id=c.post_id WHERE c.state='pending' ORDER BY c.id")]
+
+
+def _my_corrections(conn, user) -> list[dict]:
+    return [{'correctionId': row['id'], 'topicId': row['topic_id'], 'postNumber': row['post_number'],
+             'state': row['state'], 'reason': row['reason'], 'reviewReason': row['review_reason'],
+             'sourceMarkdown': row['source_markdown'] if row['state'] in {'pending', 'returned'} else None}
+            for row in conn.execute("SELECT c.*,p.topic_id,p.post_number FROM post_corrections c JOIN posts p ON p.id=c.post_id WHERE c.author_id=? ORDER BY c.id DESC", (user['forum_user_id'],))]
+
+
+def _review_correction(conn, user, correction_id: int, payload: dict) -> dict:
+    stored = _replay(conn, user['forum_user_id'], 'review-correction', payload, target=('correctionId', correction_id))
+    if stored:
+        return stored
+    if not 1 <= correction_id <= 2**63 - 1:
+        raise ApiError(404, 'not_found', '没有这份楼层更正。')
+    action, reason = payload.get('action'), payload.get('reason', '')
+    if action not in {'approve', 'return'} or not isinstance(reason, str) or len(reason) > 500 or (action == 'return' and not reason.strip()):
+        raise ApiError(422, 'invalid_field', '请选择通过或退回；退回时请填写理由。')
+    correction = conn.execute("SELECT * FROM post_corrections WHERE id=?", (correction_id,)).fetchone()
+    if correction is None or correction['state'] != 'pending':
+        raise ApiError(409, 'version_conflict', '这份更正已经处理或不可用。')
+    if correction['author_id'] == user['forum_user_id']:
+        raise ApiError(403, 'forbidden', '不能审核自己的更正。')
+    post = conn.execute('SELECT * FROM posts WHERE id=?', (correction['post_id'],)).fetchone()
+    if post is None:
+        raise ApiError(409, 'version_conflict', '原楼不可用，请重新核对。')
+    if action == 'approve':
+        author = conn.execute('SELECT * FROM users WHERE forum_user_id=? AND closed=0', (correction['author_id'],)).fetchone()
+        if author is None:
+            raise ApiError(409, 'version_conflict', '作者账号不可用，请重新核对。')
+        _require_verified(author)
+        _require_posting_allowed(conn, author)
+        _publish_correction(conn, correction_id, post, user['forum_user_id'], reason.strip() or None)
+    else:
+        conn.execute("UPDATE post_corrections SET state='returned',reviewed_at=?,reviewer_id=?,review_reason=? WHERE id=? AND state='pending'",
+                     (_now(), user['forum_user_id'], reason.strip(), correction_id))
+    _notify(conn, correction['author_id'], '楼层更正审核有了结果。', post['topic_id'], post['post_number'])
+    body = {'correctionId': correction_id, 'topicId': post['topic_id'], 'postNumber': post['post_number'],
+            'state': 'published' if action == 'approve' else 'returned',
+            'version': post['version'] + 1 if action == 'approve' else post['version']}
+    _remember(conn, user['forum_user_id'], 'review-correction', payload, body)
     return body
 
 

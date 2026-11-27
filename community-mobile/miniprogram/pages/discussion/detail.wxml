@@ -16,6 +16,7 @@
       <view class="author" data-number="{{post.postNumber}}" bindtap="openAuthor">{{post.author.nickname}}<view class="meta">查看资料</view></view>
       <view class="body">
         <view>第 {{post.postNumber}} 楼</view>
+        <view wx:if="{{post.correctionCount}}" class="meta">已更正 {{post.correctionCount}} 次</view>
         <view wx:if="{{post.quoteRef.state === 'visible'}}" class="quote-ref" data-number="{{post.postNumber}}" bindtap="openQuote">引用讨论 {{post.quoteRef.topicId}} 第 {{post.quoteRef.postNumber}} 楼<text wx:if="{{post.quoteRef.sourceChanged}}">：原楼内容已变化，请查看原楼</text><text wx:elif="{{post.quoteRef.sourceUnverified}}">：原引用版本无法核对，请查看原楼</text><text wx:elif="{{post.quoteRef.excerpt}}">：{{post.quoteRef.excerpt}}</text></view>
         <view wx:elif="{{post.quoteRef}}" class="meta">引用来源已撤下或不可用</view>
         <block wx:for="{{post.contentBlocks}}" wx:for-item="content" wx:for-index="contentIndex" wx:key="index">

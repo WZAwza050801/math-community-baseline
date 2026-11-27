@@ -216,7 +216,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             post["html"] = render_blocks(post["blocks"])
             post["reportIntent"] = "floor-report-" + secrets.token_hex(4)
         response = _page(request, "discussion.html", {"item": item, "reportCsrfSupported": True,
-                                                        "blockCsrfSupported": True})
+                                                        "blockCsrfSupported": True, "correctionSupported": True})
         response.headers["Cache-Control"] = "private, no-store" if request.cookies.get('session') or request.headers.get('authorization') else "no-store"
         return response
 

@@ -39,6 +39,16 @@ void main() {
     expect(calls, contains('/api/v1/discussions/101?postNumber=2'));
   });
 
+  testWidgets('corrected floor shows the server correction count', (tester) async {
+    final data = discussion('visible');
+    (data['posts'] as List).first['correctionCount'] = 2;
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async => data);
+    await tester.pumpWidget(CommunityScope(bundle: bundle, api: api, child: MaterialApp(restorationScopeId: 'root', home: DiscussionPage(bundle: bundle, topicId: 102, postNumber: 12, api: api))));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.byKey(const Key('quote-12')), 400, scrollable: find.descendant(of: find.byType(ListView).first, matching: find.byType(Scrollable)).first);
+    expect(find.text('已更正 2 次'), findsOneWidget);
+  });
+
   testWidgets('withdrawn quote does not show stale excerpt or link', (tester) async {
     final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async => discussion('withdrawn'));
     await tester.pumpWidget(CommunityScope(bundle: bundle, api: api, child: MaterialApp(restorationScopeId: 'root', home: DiscussionPage(bundle: bundle, topicId: 102, postNumber: 12, api: api))));
