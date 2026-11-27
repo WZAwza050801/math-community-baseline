@@ -1,6 +1,21 @@
 <view class="wrap">
-  <view class="title">{{name}}</view>
-  <view wx:if="{{empty}}" class="empty">这个专题还没有公开主题。</view>
-  <view wx:if="{{empty}}" class="row" bindtap="back">返回专题目录</view>
-  <view wx:if="{{!empty}}" class="row" bindtap="compose">发表证明</view>
+  <view wx:if="{{state === 'loading'}}" class="meta">正在读取专题…</view>
+  <view wx:if="{{state === 'error'}}" class="state" bindtap="reload">{{message}} 点此重试。</view>
+  <block wx:if="{{state === 'ok' || state === 'empty'}}">
+    <view class="title">{{name}}</view>
+    <view class="meta">{{description}}</view>
+    <view class="row" bindtap="compose">发表证明</view>
+    <view wx:if="{{state === 'empty'}}" class="empty">这个专题还没有公开主题。</view>
+    <view wx:if="{{pinned.length}}" class="meta">置顶讨论</view>
+    <view class="panel" wx:for="{{pinned}}" wx:key="id" data-id="{{item.id}}" bindtap="openTopic">
+      <view class="row"><view class="hot-title">{{item.title}}</view><view class="meta">{{item.replyCount}} 条回复</view></view>
+    </view>
+    <view wx:if="{{items.length}}" class="meta">专题讨论</view>
+    <view class="panel" wx:for="{{items}}" wx:key="id" data-id="{{item.id}}" bindtap="openTopic">
+      <view class="row"><view class="hot-title">{{item.title}}</view><view class="meta">{{item.replyCount}} 条回复</view></view>
+    </view>
+    <view wx:if="{{loadingMore}}" class="meta">正在加载更多…</view>
+    <view wx:if="{{moreError}}" class="state">{{moreError}}</view>
+    <view wx:if="{{nextCursor && !loadingMore}}" class="row" bindtap="loadMore">加载更多</view>
+  </block>
 </view>

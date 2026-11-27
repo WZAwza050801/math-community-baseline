@@ -1,0 +1,123 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+function mount() {
+  let definition;
+  const requests = [], navigations = [];
+  const app = { globalData: { apiBase: 'http://local', useFixture: false } };
+  global.getApp = () => app;
+  global.Page = value => { definition = value; };
+  global.wx = {
+    getStorageSync: () => '',
+    request: options => requests.push(options),
+    navigateTo: options => navigations.push(options.url),
+    navigateBack: () => {}
+  };
+  const modulePath = require.resolve('../pages/community/detail');
+  delete require.cache[modulePath];
+  require(modulePath);
+  const page = Object.assign({}, definition, { data: { ...definition.data },
+    setData(value) { Object.assign(this.data, value); } });
+  return { page, requests, navigations, app };
+}
+
+const topic = (id, slug = 'number-theory') => ({ id, title: `讨论 ${id}`, communitySlug: slug, replyCount: 1 });
+const response = (items = [], extras = {}) => ({ slug: 'number-theory', name: '数论', description: '合成专题',
+  topicsState: 'ok', pinned: [topic(101)], items, nextCursor: null, ...extras });
+
+test('loads real community, pinned and regular discussions, and opens only a listed topic', async () => {
+  const { page, requests, navigations } = mount();
+  const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  assert.match(requests[0].url, /\/api\/v1\/communities\/number-theory$/);
+  requests[0].success({ statusCode: 200, data: response([topic(102)]) }); await loaded;
+  assert.equal(page.data.name, '数论'); assert.equal(page.data.state, 'ok');
+  assert.deepEqual(page.data.pinned.map(x => x.id), [101]); assert.deepEqual(page.data.items.map(x => x.id), [102]);
+  page.openTopic({ currentTarget: { dataset: { id: 999 } } }); assert.equal(navigations.length, 0);
+  page.openTopic({ currentTarget: { dataset: { id: 102 } } });
+  assert.equal(navigations[0], '/pages/discussion/detail?topicId=102&postNumber=1');
+});
+
+test('empty real community retains its correct name and allows a new proof', async () => {
+  const { page, requests, navigations } = mount();
+  const loaded = page.onLoad({ slug: 'empty-seminar' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([], { slug: 'empty-seminar', name: '空专题', pinned: [] }) }); await loaded;
+  assert.equal(page.data.state, 'empty'); assert.equal(page.data.name, '空专题');
+  page.compose(); assert.equal(navigations[0], '/pages/composer/index?mode=proof&communityId=empty-seminar');
+});
+
+test('unavailable forum, invalid result and missing community never fabricate an empty list', async () => {
+  for (const result of [
+    { statusCode: 200, data: response([], { topicsState: 'unavailable', pinned: [] }) },
+    { statusCode: 200, data: response([topic(102, 'other')]) },
+    { statusCode: 404, data: { error: { message: '专题已撤下' } } }
+  ]) {
+    const { page, requests, navigations } = mount();
+    const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow(); requests[0].success(result); await loaded;
+    assert.equal(page.data.state, 'error'); assert.deepEqual(page.data.items, []);
+    page.compose(); assert.deepEqual(navigations, []);
+  }
+});
+
+test('return and delayed responses cannot expose withdrawn or other-server discussions', async () => {
+  const { page, requests, navigations, app } = mount();
+  const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  page.onHide(); const refreshed = page.onShow();
+  requests[1].success({ statusCode: 404, data: { error: { message: '专题已撤下' } } }); await refreshed;
+  requests[0].success({ statusCode: 200, data: response([topic(102)]) }); await first;
+  assert.equal(page.data.state, 'error'); assert.deepEqual(page.data.items, []);
+  const again = page.reload(); app.globalData.apiBase = 'http://other';
+  requests[2].success({ statusCode: 200, data: response([topic(102)]) }); await again;
+  assert.equal(page.data.state, 'error'); assert.deepEqual(page.data.items, []);
+  page.openTopic({ currentTarget: { dataset: { id: 102 } } }); assert.deepEqual(navigations, []);
+});
+
+test('pagination deduplicates, stops repeated cursors and handles expired snapshots', async () => {
+  const { page, requests } = mount();
+  const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)], { nextCursor: 'next-1' }) }); await loaded;
+  const more = page.loadMore(); assert.match(requests[1].url, /cursor=next-1/);
+  requests[1].success({ statusCode: 200, data: response([topic(102), topic(103)], { nextCursor: 'next-1' }) }); await more;
+  assert.deepEqual(page.data.items.map(x => x.id), [102, 103]); assert.equal(page.data.nextCursor, null);
+  assert.match(page.data.moreError, /分页异常/);
+  const refreshed = page.reload(); requests[2].success({ statusCode: 200, data: response([topic(102)], { nextCursor: 'next-2' }) }); await refreshed;
+  const expired = page.loadMore(); requests[3].success({ statusCode: 409, data: { error: { code: 'snapshot_expired' } } }); await expired;
+  assert.equal(page.data.state, 'error'); assert.deepEqual(page.data.items, []);
+});
+
+test('a withdrawn community clears visible topics during pagination', async () => {
+  const { page, requests, navigations } = mount();
+  const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)], { nextCursor: 'next' }) }); await loaded;
+  const more = page.loadMore(); requests[1].success({ statusCode: 404, data: { error: { message: '已撤下' } } }); await more;
+  assert.equal(page.data.state, 'error'); assert.deepEqual(page.data.pinned, []); assert.deepEqual(page.data.items, []);
+  page.openTopic({ currentTarget: { dataset: { id: 102 } } }); assert.deepEqual(navigations, []);
+});
+
+test('late pagination after leaving cannot overwrite the refreshed community', async () => {
+  const { page, requests } = mount();
+  const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)], { nextCursor: 'next' }) }); await loaded;
+  const more = page.loadMore(); page.onHide(); const refreshed = page.onShow();
+  requests[2].success({ statusCode: 200, data: response([topic(104)]) }); await refreshed;
+  requests[1].success({ statusCode: 200, data: response([topic(103)]) }); await more;
+  assert.deepEqual(page.data.items.map(x => x.id), [104]);
+});
+
+test('changing server after loading prevents old discussion and compose actions', async () => {
+  const { page, requests, navigations, app } = mount();
+  const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)]) }); await loaded;
+  app.globalData.apiBase = 'http://other';
+  page.openTopic({ currentTarget: { dataset: { id: 102 } } }); page.compose();
+  assert.equal(page.data.state, 'error'); assert.deepEqual(page.data.items, []); assert.deepEqual(navigations, []);
+});
+
+test('offline fixtures retain the selected community and invalid links do not guess a default', async () => {
+  const { page, requests, navigations, app } = mount(); app.globalData.useFixture = true;
+  await page.onLoad({ slug: 'homotopy' }); page.onShow();
+  assert.equal(page.data.name, '同调与同伦'); assert.equal(page.data.state, 'ok');
+  assert.ok(page.data.items.every(item => item.communitySlug === 'homotopy')); assert.equal(requests.length, 0);
+  page.onHide(); page.compose(); assert.deepEqual(navigations, []);
+  const invalid = mount(); await invalid.page.onLoad({ slug: '../bad' });
+  assert.equal(invalid.page.data.state, 'error'); assert.equal(invalid.requests.length, 0);
+});
