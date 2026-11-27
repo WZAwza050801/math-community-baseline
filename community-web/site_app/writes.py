@@ -460,6 +460,17 @@ def install(app: FastAPI) -> None:
             result = _run(conn, lambda: _link_problem_discussion(conn, user, uid, payload))
         return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
+    @app.post("/api/v1/staff/problems/{uid}/discussion-links/{topic_id}/actions")
+    async def change_discussion_link(uid: str, topic_id: int, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "archive_editor")
+            if not request.headers.get("authorization", "").lower().startswith("bearer "):
+                raise ApiError(403, "forbidden", "请使用编辑账号的授权会话。")
+            result = _run(conn, lambda: _change_problem_discussion(conn, user, uid, topic_id, payload))
+        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+
     @app.get("/staff/problems")
     def staff_problems(request: Request):
         with _db(request) as conn:
@@ -477,8 +488,9 @@ def install(app: FastAPI) -> None:
                 return RedirectResponse(f"/login?next=/staff/problems/{uid}", status_code=303)
             item = problem_detail(conn, "", uid)
             csrf = user["csrf"]
+            link_context = _archive_link_context(conn, item["problemUid"])
         response = _html(request, "staff_problem.html", {"item": item, "intent": _new_intent(), "evidenceChainSupported": True,
-                                                          "discussionLinkSupported": True, "linkCsrf": csrf})
+                                                          "discussionLinkSupported": True, "linkCsrf": csrf, **link_context})
         response.headers["Cache-Control"] = "private, no-store"
         return response
 
@@ -499,7 +511,31 @@ def install(app: FastAPI) -> None:
             response = _html(request, "staff_problem.html", {
                 "item": item, "intent": _new_intent(), "evidenceChainSupported": True,
                 "discussionLinkSupported": True, "linkCsrf": user["csrf"],
-                "linkDraft": payload, "message": message,
+                "linkDraft": payload, "message": message, **_archive_link_context(conn, item["problemUid"]),
+            }, status=status)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.post("/staff/problems/{uid}/discussion-links/{topic_id}/actions")
+    async def staff_discussion_link_action(uid: str, topic_id: int, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "archive_editor")
+            _check_staff_csrf(user, {"csrf": payload.get("linkCsrf")})
+            try:
+                result = _run(conn, lambda: _change_problem_discussion(conn, user, uid, topic_id, payload))
+                message = "请求已处理，请查看当前关联状态。" if result["replayed"] else {
+                    "withdraw": "关联已撤回。", "restore": "关联已恢复。", "correct": "关联楼层已更正。"
+                }[payload["action"]]
+                status = 200
+            except ApiError as exc:
+                message, status = exc.message, exc.status
+            item = problem_detail(conn, "", uid)
+            response = _html(request, "staff_problem.html", {
+                "item": item, "intent": _new_intent(), "evidenceChainSupported": True,
+                "discussionLinkSupported": True, "linkCsrf": user["csrf"], "message": message,
+                "actionDraft": {**payload, "topicId": topic_id}, **_archive_link_context(conn, item["problemUid"]),
             }, status=status)
         response.headers["Cache-Control"] = "private, no-store"
         return response
@@ -522,20 +558,23 @@ def install(app: FastAPI) -> None:
                 except ApiError:
                     item = None
                 can_link = viewer is not None and "archive_editor" in set(json.loads(viewer["roles"]))
+                link_context = _archive_link_context(conn, item["problemUid"]) if can_link and item else {}
             response = _html(
                 request,
                 "staff_problem.html",
                 {"item": item, "intent": payload.get("intentId") or _new_intent(), "message": exc.message,
                  "draft": payload, "evidenceChainSupported": True, "discussionLinkSupported": can_link,
-                 "linkCsrf": viewer["csrf"] if can_link else ""},
+                 "linkCsrf": viewer["csrf"] if can_link else "", **link_context},
                 status=exc.status,
             )
             response.headers["Cache-Control"] = "private, no-store"
             return response
         can_link = "archive_editor" in set(json.loads(user["roles"]))
+        with _db(request) as conn:
+            link_context = _archive_link_context(conn, item["problemUid"]) if can_link else {}
         response = _html(request, "staff_problem.html", {"item": item, "intent": _new_intent(), "message": "已记入时间线。",
                          "evidenceChainSupported": True, "discussionLinkSupported": can_link,
-                         "linkCsrf": user["csrf"] if can_link else ""})
+                         "linkCsrf": user["csrf"] if can_link else "", **link_context})
         response.headers["Cache-Control"] = "private, no-store"
         return response
 
@@ -1850,6 +1889,10 @@ def _link_problem_discussion(conn, user, uid: str, payload: dict) -> dict:
         "SELECT post_number FROM topic_problems WHERE problem_uid = ? AND topic_id = ?", (uid, topic_id)
     ).fetchone()
     if previous is not None:
+        state = conn.execute("SELECT state FROM archive_topic_link_state WHERE problem_uid = ? AND topic_id = ?",
+                             (uid, topic_id)).fetchone()
+        if state is not None and state["state"] == "withdrawn":
+            raise ApiError(409, "link_withdrawn", "该关联已撤回，请查看处理记录后恢复或更正。")
         if previous["post_number"] != post_number:
             raise ApiError(409, "link_conflict", "该讨论已有原关联楼层，请先人工核对。")
         return {"problemUid": uid, "topicId": topic_id, "postNumber": post_number, "created": False}
@@ -1858,6 +1901,74 @@ def _link_problem_discussion(conn, user, uid: str, payload: dict) -> dict:
     conn.execute("INSERT INTO archive_editor_topic_links (problem_uid, topic_id, post_number, actor_id, created_at) "
                  "VALUES (?, ?, ?, ?, ?)", (uid, topic_id, post_number, user["forum_user_id"], _now()))
     return {"problemUid": uid, "topicId": topic_id, "postNumber": post_number, "created": True}
+
+
+def _archive_link_context(conn, uid: str) -> dict:
+    rows = conn.execute(
+        "SELECT tp.topic_id, tp.post_number, COALESCE(st.state, 'visible') AS state, "
+        "COALESCE(st.version, 1) AS version FROM topic_problems tp "
+        "LEFT JOIN archive_topic_link_state st ON st.problem_uid=tp.problem_uid AND st.topic_id=tp.topic_id "
+        "WHERE tp.problem_uid = ? ORDER BY tp.topic_id", (uid,)
+    ).fetchall()
+    history = conn.execute(
+        "SELECT topic_id, action, old_post_number, new_post_number, actor_id, reason, version, created_at "
+        "FROM archive_topic_link_changes WHERE problem_uid = ? ORDER BY id DESC LIMIT 50", (uid,)
+    ).fetchall()
+    return {"linkRows": [{**dict(row), "intent": _new_intent()} for row in rows],
+            "linkHistory": [dict(row) for row in history]}
+
+
+def _change_problem_discussion(conn, user, uid: str, topic_id: int, payload: dict) -> dict:
+    if topic_id < 1 or topic_id > 999999999999999:
+        raise ApiError(422, "invalid_field", "讨论编号无效。")
+    stored = _replay(conn, user["forum_user_id"], "archive-link-action", payload, target=("problemUid", uid))
+    if stored:
+        if stored.get("topicId") != topic_id:
+            raise ApiError(409, "intent_conflict", "同一请求标识对应了不同目标。")
+        return {**stored, "replayed": True}
+    if conn.execute("SELECT 1 FROM problems WHERE problem_uid = ?", (uid,)).fetchone() is None:
+        raise ApiError(404, "not_found", "没有这个公开问题。")
+    action = payload.get("action")
+    reason = payload.get("reason")
+    raw_version = payload.get("expectedVersion")
+    if not isinstance(action, str) or action not in {"withdraw", "restore", "correct"} or not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 500:
+        raise ApiError(422, "invalid_field", "请选择处理方式并填写不超过 500 字的原因。")
+    if isinstance(raw_version, bool) or not isinstance(raw_version, (str, int)) or not re.fullmatch(r"[0-9]{1,15}", str(raw_version)) or int(raw_version) < 1:
+        raise ApiError(422, "invalid_field", "关联版本无效，请刷新后重试。")
+    link = conn.execute("SELECT post_number FROM topic_problems WHERE problem_uid = ? AND topic_id = ?",
+                        (uid, topic_id)).fetchone()
+    if link is None:
+        raise ApiError(404, "not_found", "没有这个讨论关联。")
+    status = conn.execute("SELECT state, version FROM archive_topic_link_state WHERE problem_uid = ? AND topic_id = ?",
+                          (uid, topic_id)).fetchone()
+    state, version = (status["state"], status["version"]) if status else ("visible", 1)
+    if int(raw_version) != version or (action == "withdraw" and state != "visible") or (action != "withdraw" and state != "withdrawn"):
+        raise ApiError(409, "version_conflict", "关联状态已变化，请刷新后核对。")
+    old_number = link["post_number"]
+    new_number = old_number
+    if action == "correct":
+        raw_number = payload.get("postNumber")
+        if isinstance(raw_number, bool) or not isinstance(raw_number, (str, int)) or not re.fullmatch(r"[0-9]{1,15}", str(raw_number)) or int(raw_number) < 1:
+            raise ApiError(422, "invalid_field", "请填写有效的新楼层编号。")
+        new_number = int(raw_number)
+        if new_number == old_number:
+            raise ApiError(422, "invalid_field", "新楼层与原楼层相同，请使用恢复关联。")
+    if action != "withdraw" and not _public_floor(conn, topic_id, new_number):
+        raise ApiError(404, "not_found", "这个公开讨论楼层不可用。")
+    new_state = "withdrawn" if action == "withdraw" else "visible"
+    if action == "correct":
+        conn.execute("UPDATE topic_problems SET post_number = ? WHERE problem_uid = ? AND topic_id = ?",
+                     (new_number, uid, topic_id))
+    conn.execute("INSERT INTO archive_topic_link_state (problem_uid, topic_id, state, version) VALUES (?, ?, ?, ?) "
+                 "ON CONFLICT(problem_uid, topic_id) DO UPDATE SET state=excluded.state, version=excluded.version",
+                 (uid, topic_id, new_state, version + 1))
+    conn.execute("INSERT INTO archive_topic_link_changes (problem_uid, topic_id, action, old_post_number, new_post_number, "
+                 "actor_id, reason, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (uid, topic_id, action, old_number, new_number, user["forum_user_id"], reason.strip(), version + 1, _now()))
+    result = {"problemUid": uid, "topicId": topic_id, "postNumber": new_number,
+              "state": new_state, "version": version + 1, "replayed": False}
+    _remember(conn, user["forum_user_id"], "archive-link-action", payload, result)
+    return result
 
 
 def _add_event(conn, user, uid: str, payload: dict) -> dict:

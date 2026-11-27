@@ -214,6 +214,21 @@ async function main() {
   assert.ok(webLinked.includes('href="/discussions/101?postNumber=1#post-1"'));
   assert.ok(webLinked.includes('href="/discussions/102?postNumber=3#post-3"'));
   assert.equal(linkedProblem.overallStatus, "pending_verification");
+  const withdrawnLink = await request(origin, staff, { method: "POST",
+    path: "/api/v1/staff/problems/Q-A/discussion-links/101/actions",
+    json: { action: "withdraw", reason: "联合验收合成撤回", expectedVersion: 1, intentId: "joint-link-withdraw" } });
+  assert.equal(withdrawnLink.state, "withdrawn");
+  const hiddenProblem = await request(origin, null, { path: "/api/v1/problems/Q-A" });
+  assert.deepEqual(hiddenProblem.discussions.map((item) => [item.topicId, item.postNumber]), [[102, 3]]);
+  assert.equal(problemView(hiddenProblem).floorTopic, 102);
+  assert.ok(!(await getPage(origin, "/problems/Q-A", null)).includes('href="/discussions/101?postNumber=1#post-1"'));
+  assert.ok(!(await request(origin, null, { path: "/api/v1/discussions/101" })).problemUids.includes("Q-A"));
+  const restoredLink = await request(origin, staff, { method: "POST",
+    path: "/api/v1/staff/problems/Q-A/discussion-links/101/actions",
+    json: { action: "restore", reason: "联合验收合成恢复", expectedVersion: 2, intentId: "joint-link-restore" } });
+  assert.equal(restoredLink.state, "visible");
+  assert.deepEqual((await request(origin, null, { path: "/api/v1/problems/Q-A" })).discussions
+    .map((item) => [item.topicId, item.postNumber]), [[101, 1], [102, 3]]);
 
   const miniProof = proofBody({
     communityId: "number-theory",
@@ -327,7 +342,7 @@ async function main() {
     contentBlocks: { codeAndFormulaMatchWebsite: true },
     attachments: { floor: '102#3', ids: attachmentIds, websiteAndMiniMetadataMatch: true },
     problem: { uid: problem.problemUid, statusAfterBothWrites: afterBothWrites.overallStatus },
-    archiveDiscussionLinks: { ids: ['101#1', '102#3'], websiteAndMiniAndFlutterMatch: true },
+    archiveDiscussionLinks: { ids: ['101#1', '102#3'], withdrawalAndRestoreChecked: true, websiteAndMiniAndFlutterMatch: true },
     evidence: { basisId: basis.eventId, decisionId: conclusion.eventId, before: verified.overallStatus,
       after: afterWithdrawal.overallStatus, sameAcrossClients: true },
     source: { id: source.id, problemUid: source.problemUid },

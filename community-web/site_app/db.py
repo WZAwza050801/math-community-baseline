@@ -237,6 +237,27 @@ CREATE TABLE IF NOT EXISTS archive_editor_topic_links (
   PRIMARY KEY (problem_uid, topic_id)
 );
 
+CREATE TABLE IF NOT EXISTS archive_topic_link_state (
+  problem_uid TEXT NOT NULL,
+  topic_id INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('visible', 'withdrawn')),
+  version INTEGER NOT NULL CHECK (version >= 2),
+  PRIMARY KEY (problem_uid, topic_id)
+);
+
+CREATE TABLE IF NOT EXISTS archive_topic_link_changes (
+  id INTEGER PRIMARY KEY,
+  problem_uid TEXT NOT NULL,
+  topic_id INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  old_post_number INTEGER,
+  new_post_number INTEGER,
+  actor_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS cards (
   card_uid TEXT PRIMARY KEY,
   problem_uid TEXT,
@@ -733,6 +754,8 @@ def _clear(conn: sqlite3.Connection) -> None:
         "sessions",
         "account_closures",
         "list_snapshot",
+        "archive_topic_link_changes",
+        "archive_topic_link_state",
         "archive_editor_topic_links",
         "topic_problems",
         "attachments",

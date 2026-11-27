@@ -273,7 +273,9 @@ def problem_detail(conn: sqlite3.Connection, origin: str, uid: str) -> dict:
         event["supersededByIds"] = sorted(superseded_by.get(event["id"], []))
     links = []
     for link in conn.execute(
-        "SELECT topic_id, post_number FROM topic_problems WHERE problem_uid = ? ORDER BY topic_id",
+        "SELECT tp.topic_id, tp.post_number FROM topic_problems tp "
+        "LEFT JOIN archive_topic_link_state st ON st.problem_uid=tp.problem_uid AND st.topic_id=tp.topic_id "
+        "WHERE tp.problem_uid = ? AND COALESCE(st.state, 'visible') = 'visible' ORDER BY tp.topic_id",
         (canonical,),
     ):
         if _public_floor(conn, link["topic_id"], link["post_number"]):
@@ -711,7 +713,8 @@ def _topic_problems(conn: sqlite3.Connection, topic_id: int) -> list[str]:
         row["problem_uid"]
         for row in conn.execute(
             "SELECT tp.problem_uid FROM topic_problems tp JOIN problems p ON p.problem_uid = tp.problem_uid "
-            "WHERE tp.topic_id = ? AND (tp.post_number IS NULL OR EXISTS ("
+            "LEFT JOIN archive_topic_link_state st ON st.problem_uid=tp.problem_uid AND st.topic_id=tp.topic_id "
+            "WHERE tp.topic_id = ? AND COALESCE(st.state, 'visible') = 'visible' AND (tp.post_number IS NULL OR EXISTS ("
             "SELECT 1 FROM posts post WHERE post.topic_id=tp.topic_id "
             "AND post.post_number=tp.post_number AND post.state='published')) ORDER BY tp.problem_uid",
             (topic_id,),
