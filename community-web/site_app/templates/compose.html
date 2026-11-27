@@ -11,6 +11,7 @@
     <label>标题 <input name="title" required value="{{ title }}"></label>
     <label>关联问题编号 <input name="problemUid" value="{{ problemUid }}"></label>
     <label>正文 <textarea name="sourceMarkdown" required>{{ body }}</textarea></label>
+    {% include "image_upload.html" %}
     {% include "content_preview.html" %}
     <button type="submit">提交证明</button>
   </form>

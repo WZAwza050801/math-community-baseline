@@ -15,9 +15,11 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 
 from site_app.db import hash_password, reindex
 from site_app.errors import ApiError
+from site_app.image_uploads import MAX_UPLOAD_BYTES, normalize_png
 from site_app.read_api import _basis_source_available, _public_floor, _public_topic, derived_overall, problem_detail, problem_list
 
 _pages = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
@@ -186,6 +188,35 @@ def install(app: FastAPI) -> None:
         with _db(request) as conn:
             user = _require_user(conn, request)
             return _run(conn, lambda: _create_topic(conn, user, payload))
+
+    @app.post("/api/v1/me/attachment-drafts/{upload_intent}")
+    async def upload_attachment_draft(upload_intent: str, request: Request):
+        if request.app.state.settings.env not in {"dev", "test"}:
+            raise ApiError(404, "not_found", "本机图片上传暂不可用。")
+        if not INTENT.fullmatch(upload_intent):
+            raise ApiError(422, "invalid_field", "图片请求标识无效。")
+        with _db(request) as conn:
+            _require_image_uploader(conn, request)
+        if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "image/png":
+            raise ApiError(415, "unsupported_media", "目前只支持 PNG 图片。")
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > MAX_UPLOAD_BYTES:
+                raise ApiError(413, "image_too_large", "图片超过 2 MB，请缩小后再试。")
+            raw.extend(chunk)
+        normalized = await run_in_threadpool(normalize_png, bytes(raw))
+        digest = hashlib.sha256(raw).hexdigest()
+        with _db(request) as conn:
+            result = _run(conn, lambda: _stage_image(conn, _require_image_uploader(conn, request), upload_intent, digest, normalized))
+        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+
+    @app.delete("/api/v1/me/attachment-drafts/{attachment_id}")
+    async def delete_attachment_draft(attachment_id: str, request: Request):
+        if request.app.state.settings.env not in {"dev", "test"}:
+            raise ApiError(404, "not_found", "本机图片上传暂不可用。")
+        with _db(request) as conn:
+            result = _run(conn, lambda: _discard_staged_image(conn, _require_image_uploader(conn, request), attachment_id))
+        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
     @app.post("/api/v1/discussions/{topic_id}/replies")
     async def reply(topic_id: int, request: Request):
@@ -875,6 +906,9 @@ def install(app: FastAPI) -> None:
     @app.post("/communities/{slug}/compose")
     async def compose_form(request: Request, slug: str):
         payload = await _body(request)
+        image_id = str(payload.pop("attachmentId", ""))
+        if image_id:
+            payload["attachmentIds"] = [image_id]
         payload["communityId"] = slug
         try:
             with _db(request) as conn:
@@ -893,6 +927,7 @@ def install(app: FastAPI) -> None:
                     "title": payload.get("title", ""),
                     "problemUid": payload.get("problemUid", ""),
                     "body": payload.get("sourceMarkdown", ""),
+                    "attachmentId": image_id,
                 },
                 status=exc.status,
             )
@@ -911,7 +946,6 @@ def install(app: FastAPI) -> None:
                 raise ApiError(404, "not_found", "这个楼层不能引用。")
             excerpt = post["source_markdown"].strip().splitlines()[0][:40]
         response = _html(request, "reply.html", {"topicId": topic_id, "postNumber": postNumber, "excerpt": excerpt, "intent": _new_intent()})
-        response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.post("/discussions/{topic_id}/reply")
@@ -920,6 +954,9 @@ def install(app: FastAPI) -> None:
         post_number = int(payload.get("postNumber") or 0)
         quote = {"topicId": topic_id, "postNumber": post_number, "excerpt": payload.get("excerpt", "")}
         body = {"sourceMarkdown": payload.get("sourceMarkdown", ""), "intentId": payload.get("intentId", ""), "quoteRef": quote}
+        image_id = str(payload.get("attachmentId", ""))
+        if image_id:
+            body["attachmentIds"] = [image_id]
         try:
             with _db(request) as conn:
                 user = _require_user(conn, request)
@@ -927,7 +964,7 @@ def install(app: FastAPI) -> None:
         except ApiError as exc:
             response = _html(request, "reply.html", {"message": exc.message, "topicId": topic_id, "postNumber": post_number,
                               "excerpt": payload.get("excerpt", ""), "body": payload.get("sourceMarkdown", ""),
-                              "intent": payload.get("intentId") or _new_intent()}, status=exc.status)
+                              "intent": payload.get("intentId") or _new_intent(), "attachmentId": image_id}, status=exc.status)
             response.headers["Cache-Control"] = "private, no-store"
             return response
         return RedirectResponse(f"/discussions/{topic_id}#post-{post_number}", status_code=303)
@@ -1231,6 +1268,75 @@ def _update_profile(conn, user, payload: dict) -> dict:
     return {"ok": True, "nickname": nickname, "campusBadge": badge}
 
 
+def _require_image_uploader(conn, request: Request):
+    user = _require_user(conn, request)
+    if not request.headers.get("authorization", "").lower().startswith("bearer "):
+        _check_staff_csrf(user, {"csrf": request.headers.get("x-csrf-token")})
+    _require_verified(user)
+    _require_posting_allowed(conn, user)
+    return user
+
+
+def _stage_image(conn, user, intent: str, digest: str, content: bytes) -> dict:
+    owner = user["forum_user_id"]
+    now = _now()
+    previous = conn.execute("SELECT * FROM attachment_uploads WHERE actor_id = ? AND intent_id = ?",
+                            (owner, intent)).fetchone()
+    if previous is not None:
+        if previous["body_hash"] != digest:
+            raise ApiError(409, "intent_conflict", "同一图片请求标识对应了不同图片。")
+        if previous["consumed_topic"] is None and previous["expires_at"] <= now:
+            raise ApiError(409, "upload_expired", "图片已过期，请重新选择。")
+        return {"attachmentId": previous["id"], "expiresAt": previous["expires_at"]}
+    conn.execute("DELETE FROM attachment_uploads WHERE actor_id = ? AND consumed_topic IS NULL AND expires_at <= ?",
+                 (owner, now))
+    count = conn.execute("SELECT COUNT(*) FROM attachment_uploads WHERE actor_id = ? AND consumed_topic IS NULL",
+                         (owner,)).fetchone()[0]
+    if count >= 5:
+        raise ApiError(429, "upload_limit", "未使用的图片过多，请移除后再试。")
+    attachment_id = "img-" + secrets.token_hex(16)
+    expires = (datetime.now(timezone.utc) + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn.execute("INSERT INTO attachment_uploads (id, actor_id, intent_id, body_hash, content, created_at, expires_at) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?)", (attachment_id, owner, intent, digest, content, now, expires))
+    return {"attachmentId": attachment_id, "expiresAt": expires}
+
+
+def _discard_staged_image(conn, user, attachment_id: str) -> dict:
+    row = conn.execute("SELECT consumed_topic FROM attachment_uploads WHERE id = ? AND actor_id = ?",
+                       (attachment_id, user["forum_user_id"])).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", "没有这张待发表图片。")
+    if row["consumed_topic"] is not None:
+        raise ApiError(409, "already_attached", "图片已经用于发表，不能从这里移除。")
+    conn.execute("DELETE FROM attachment_uploads WHERE id = ? AND actor_id = ?", (attachment_id, user["forum_user_id"]))
+    return {"removed": True}
+
+
+def _pending_images(conn, user, payload: dict) -> list:
+    ids = payload.get("attachmentIds", [])
+    if not isinstance(ids, list) or len(ids) > 3 or not all(isinstance(item, str) and re.fullmatch(r"img-[0-9a-f]{32}", item) for item in ids) or len(set(ids)) != len(ids):
+        raise ApiError(422, "invalid_field", "图片列表无效，最多选择三张不同的图片。")
+    rows = []
+    for attachment_id in ids:
+        row = conn.execute("SELECT * FROM attachment_uploads WHERE id = ? AND actor_id = ?",
+                           (attachment_id, user["forum_user_id"])).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "待发表图片不存在。")
+        if row["consumed_topic"] is not None or row["expires_at"] <= _now() or row["content"] is None:
+            raise ApiError(409, "upload_unavailable", "图片已使用或过期，请重新选择。")
+        rows.append(row)
+    return rows
+
+
+def _bind_images(conn, rows: list, topic_id: int, post_number: int) -> None:
+    for row in rows:
+        conn.execute("INSERT INTO attachments (id, topic_id, post_number, name, media_type, content, state) "
+                     "VALUES (?, ?, ?, ?, 'image/png', ?, 'published')",
+                     (row["id"], topic_id, post_number, "图片-" + row["id"][-8:] + ".png", row["content"]))
+        conn.execute("UPDATE attachment_uploads SET consumed_topic = ?, consumed_post = ?, content = NULL WHERE id = ?",
+                     (topic_id, post_number, row["id"]))
+
+
 def _create_topic(conn, user, payload: dict) -> dict:
     stored = _replay(conn, user["forum_user_id"], "create-topic", payload)
     if stored:
@@ -1251,6 +1357,7 @@ def _create_topic(conn, user, payload: dict) -> dict:
         found = conn.execute("SELECT 1 FROM problems WHERE problem_uid = ?", (problem_uid,)).fetchone()
         if found is None:
             raise ApiError(422, "invalid_field", "没有这个公开问题。", {"problemUid": "问题编号不存在。"})
+    images = _pending_images(conn, user, payload)
     state = "pending" if community["topic_premod"] else "published"
     topic_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM topics").fetchone()[0]
     post_id = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM posts").fetchone()[0]
@@ -1272,6 +1379,7 @@ def _create_topic(conn, user, payload: dict) -> dict:
         """,
         (post_id, topic_id, user["forum_user_id"], markdown, state, _activity_stamp(conn), payload["intentId"]),
     )
+    _bind_images(conn, images, topic_id, 1)
     if problem_uid:
         conn.execute(
             "INSERT INTO topic_problems (problem_uid, topic_id, post_number) VALUES (?, ?, 1)",
@@ -1317,6 +1425,7 @@ def _reply(conn, user, topic_id: int, payload: dict) -> dict:
         excerpt = str(quote.get("excerpt") or target["source_markdown"][:80])
         if excerpt not in target["source_markdown"]:
             raise ApiError(422, "invalid_field", "引用片段不在原楼中。", {"excerpt": "请重新选择原文。"})
+    images = _pending_images(conn, user, payload)
     state = "pending" if topic["reply_premod"] else "published"
     stamp = _activity_stamp(conn)
     number = conn.execute(
@@ -1345,6 +1454,7 @@ def _reply(conn, user, topic_id: int, payload: dict) -> dict:
             payload["intentId"],
         ),
     )
+    _bind_images(conn, images, topic_id, number)
     if state == "published":
         conn.execute(
             """
@@ -2136,6 +2246,7 @@ def _close_account(conn, payload: dict, actor) -> dict:
         (closure_id, user["forum_user_id"], intent, _now()),
     )
     conn.execute("UPDATE users SET closed = 1 WHERE forum_user_id = ?", (user["forum_user_id"],))
+    conn.execute("DELETE FROM attachment_uploads WHERE actor_id = ?", (user["forum_user_id"],))
     conn.execute("DELETE FROM sessions WHERE forum_user_id = ?", (user["forum_user_id"],))
     row = conn.execute("SELECT * FROM account_closures WHERE id = ?", (closure_id,)).fetchone()
     return _closure_body(row, duplicate=False)
@@ -2500,7 +2611,14 @@ def _html(request: Request, name: str, context: dict, status: int = 200):
     context.setdefault("closureEffect", CLOSURE_EFFECT)
     with _db(request) as conn:
         context["viewer"] = viewer_context(conn, request)
-    return _pages.TemplateResponse(request, name, context, status_code=status)
+        if name in {"compose.html", "reply.html"} and request.app.state.settings.env in {"dev", "test"}:
+            user = _optional_user(conn, request)
+            if user is not None and user["email_verified"]:
+                context["imageCsrf"] = user["csrf"]
+    response = _pages.TemplateResponse(request, name, context, status_code=status)
+    if name in {"compose.html", "reply.html"}:
+        response.headers["Cache-Control"] = "private, no-store" if context.get("imageCsrf") else "no-store"
+    return response
 
 
 def _safe_next(value: str) -> str:

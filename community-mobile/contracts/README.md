@@ -58,7 +58,9 @@ kind = topic | reply | revision | report
 
 ## 讨论正文结构
 
-公开讨论楼层响应可包含 `attachments` 数组：每项有稳定 `id`、显示名 `name`、`mediaType`、字节数 `size` 和同源相对 `contentPath`。当前本地演示只提供合成 PNG/PDF，没有上传或私有附件能力。`GET contentPath` 每次重新检查附件、楼层、讨论和专题的公开状态；任一撤下/私有返回 404，论坛状态无法核对返回 503；附件、讨论页面及讨论 JSON 禁止缓存。离线 JSON 中只有描述，没有附件文件；旧服务可能不返回数组，客户端应视为无可用附件，不得自行猜测文件地址。小程序实现微信预览调用但 GUI 与真机尚待验证；Flutter 可在 App 内预览图片，Android 通过受限临时文件授权打开公开 PDF，iOS PDF 尚未实现。
+公开讨论楼层响应可包含 `attachments` 数组：每项有稳定 `id`、显示名 `name`、`mediaType`、字节数 `size` 和同源相对 `contentPath`。本地隔离演示支持网页发表 PNG，且保留合成 PNG/PDF 读取；不支持私有附件。`GET contentPath` 每次重新检查附件、楼层、讨论和专题的公开状态；任一撤下/私有返回 404，论坛状态无法核对返回 503；附件、讨论页面及讨论 JSON 禁止缓存。离线 JSON 中只有描述，没有附件文件；旧服务可能不返回数组，客户端应视为无可用附件，不得自行猜测文件地址。小程序实现微信预览调用但 GUI 与真机尚待验证；Flutter 可在 App 内预览图片，Android 通过受限临时文件授权打开公开 PDF，iOS PDF 尚未实现。
+
+仅 `dev/test`：已验证且可发表的当前用户可向 `POST /api/v1/me/attachment-drafts/{intentId}` 发送不超过 2 MB 的单张 PNG 原始字节；cookie 会话须带 `X-CSRF-Token`，移动 bearer 会话使用自己的令牌。成功返回 `attachmentId` 和到期时间；图片不能跨账号使用，重复 intent 必须对应相同字节。主题或回复 JSON 可带最多三项 `attachmentIds`，与正文在一个事务中绑定；网页目前提供一张图片的选择界面。未绑定图片可由本人调用 `DELETE /api/v1/me/attachment-drafts/{attachmentId}` 删除。接口仅用于本机测试，移动端上传交互及正式附件服务尚未完成。
 
 公开楼层的 `sourceMarkdown` 保留原文，`blocks` 由网站解析并用于网页阅读：块类型为 `paragraph`、`formula`、`code`；段落内联类型为 `text`、`code`、`link`、`formula`。小程序和 Flutter 优先读取服务端结构，链接同时保留标签和地址，代码与公式保持独立；公式节点不能渲染时保留源码。旧响应没有 `blocks`，或结构含客户端尚不识别的类型时，移动端退回基于 `sourceMarkdown` 的旧阅读逻辑，不丢掉正文。小程序可复制整楼源码；Flutter 公式可点开源码。
 

@@ -117,6 +117,19 @@ CREATE TABLE IF NOT EXISTS attachments (
   FOREIGN KEY (topic_id, post_number) REFERENCES posts(topic_id, post_number)
 );
 
+CREATE TABLE IF NOT EXISTS attachment_uploads (
+  id TEXT PRIMARY KEY,
+  actor_id TEXT NOT NULL,
+  intent_id TEXT NOT NULL,
+  body_hash TEXT NOT NULL,
+  content BLOB CHECK (content IS NULL OR length(content) <= 2097152),
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  consumed_topic INTEGER,
+  consumed_post INTEGER,
+  UNIQUE (actor_id, intent_id)
+);
+
 CREATE TABLE IF NOT EXISTS news (
   id TEXT PRIMARY KEY,
   slug TEXT NOT NULL UNIQUE,
@@ -758,6 +771,7 @@ def _clear(conn: sqlite3.Connection) -> None:
         "archive_topic_link_state",
         "archive_editor_topic_links",
         "topic_problems",
+        "attachment_uploads",
         "attachments",
         "posts",
         "topics",

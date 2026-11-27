@@ -174,6 +174,18 @@ async function main() {
   assert.ok(webEvidence.includes('href="/discussions/102?postNumber=4#post-4"'));
 
   const mini = await loginMini(origin);
+  const imageResponse = await fetch(`${origin}/api/v1/me/attachment-drafts/joint-image-upload-01`, {
+    method: 'POST', headers: { Authorization: `Bearer ${mini.token}`, 'Content-Type': 'image/png' },
+    body: readFileSync(path.join(webRoot, 'site_app/demo_attachments/synthetic-plot.png')),
+  });
+  assert.equal(imageResponse.status, 200);
+  const imageId = (await imageResponse.json()).attachmentId;
+  const imageReply = await request(origin, mini, { method: 'POST', path: '/api/v1/discussions/102/replies',
+    json: { sourceMarkdown: '跨端合成图片回复', intentId: 'joint-image-reply-01', attachmentIds: [imageId] } });
+  const imageDiscussion = await request(origin, null, { path: '/api/v1/discussions/102' });
+  const imageFloor = discussionView(imageDiscussion).posts.find((post) => post.postNumber === imageReply.postNumber);
+  assert.deepEqual(imageFloor.attachments.map((item) => item.id), [imageId]);
+  assert.ok((await getPage(origin, '/discussions/102', null)).includes(`/api/v1/attachments/${imageId}/content`));
   const home = await request(origin, null, { path: "/api/v1/home" });
   assert.deepEqual(home.topTopics.slice(0, 10).map((item) => item.id), demo.topTopicIds);
   const floor = await request(origin, null, { path: "/api/v1/discussions/102?postNumber=3" });
@@ -272,6 +284,8 @@ async function main() {
         ...process.env,
         COMMUNITY_ORIGIN: origin,
         COMMUNITY_MINI_TOPIC_ID: String(miniTopicId),
+        COMMUNITY_IMAGE_ID: imageId,
+        COMMUNITY_IMAGE_FLOOR: String(imageReply.postNumber),
       },
       encoding: "utf8",
       shell: process.platform === "win32",
@@ -341,6 +355,7 @@ async function main() {
     floor: { topicId: 102, postNumber: floor.targetPostNumber, state: floor.targetState },
     contentBlocks: { codeAndFormulaMatchWebsite: true },
     attachments: { floor: '102#3', ids: attachmentIds, websiteAndMiniMetadataMatch: true },
+    uploadedImage: { floor: `102#${imageReply.postNumber}`, id: imageId, websiteAndMiniAndFlutterRead: true },
     problem: { uid: problem.problemUid, statusAfterBothWrites: afterBothWrites.overallStatus },
     archiveDiscussionLinks: { ids: ['101#1', '102#3'], withdrawalAndRestoreChecked: true, websiteAndMiniAndFlutterMatch: true },
     evidence: { basisId: basis.eventId, decisionId: conclusion.eventId, before: verified.overallStatus,

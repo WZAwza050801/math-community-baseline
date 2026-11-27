@@ -1,0 +1,11 @@
+{% if imageCsrf %}
+<div data-image-upload data-image-csrf="{{ imageCsrf }}">
+  <input type="hidden" name="attachmentId" value="{{ attachmentId | default('') }}" data-image-id>
+  <label>添加图片（PNG，最大 2 MB） <input type="file" accept="image/png" data-image-file></label>
+  <button type="button" data-image-retry hidden>重试上传</button>
+  <button type="button" data-image-cancel hidden>不添加图片</button>
+  <button type="button" data-image-remove {% if not attachmentId %}hidden{% endif %}>移除图片</button>
+  <p class="meta" role="status" data-image-status>{% if attachmentId %}已选择待发表图片。{% else %}图片会随正文一起提交。{% endif %}</p>
+</div>
+<script src="/static/image_upload.js" defer></script>
+{% endif %}

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:community_app/attachments.dart';
 import 'package:community_app/community_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -11,6 +12,8 @@ void main() {
   final origin = Platform.environment['COMMUNITY_ORIGIN'] ?? '';
   final miniTopicId =
       int.tryParse(Platform.environment['COMMUNITY_MINI_TOPIC_ID'] ?? '') ?? -1;
+  final imageId = Platform.environment['COMMUNITY_IMAGE_ID'] ?? '';
+  final imageFloor = int.tryParse(Platform.environment['COMMUNITY_IMAGE_FLOOR'] ?? '') ?? -1;
 
   test(
     'Flutter reads the Mini Program post and writes a post the Mini Program can read',
@@ -40,6 +43,12 @@ void main() {
       expect((third['attachments'] as List).map((item) => item['id']).toList(),
           ['demo-image-1', 'demo-pdf-1']);
       expect((third['sourceMarkdown'] as String).contains('仍需紧性假设'), isTrue);
+      final imagePost = (floor['posts'] as List).cast<Map<String, dynamic>>()
+          .firstWhere((post) => post['postNumber'] == imageFloor);
+      final image = publicAttachments(imagePost['attachments']).single;
+      expect(image.id, imageId);
+      final imageBytes = await api.getPublicAttachment(image.path, image.mediaType);
+      expect(imageBytes.take(8).toList(), [137, 80, 78, 71, 13, 10, 26, 10]);
       final blocks = (third['blocks'] as List).cast<Map<String, dynamic>>();
       expect(blocks.any((block) => block['type'] == 'code' && (block['text'] as String).contains('pending')), isTrue);
       expect(blocks.any((block) => block['type'] == 'formula' && (block['text'] as String).contains('pmatrix')), isTrue);
@@ -106,7 +115,7 @@ void main() {
         'pending_verification',
       );
     },
-    skip: origin.isEmpty || miniTopicId < 1
+    skip: origin.isEmpty || miniTopicId < 1 || imageId.isEmpty || imageFloor < 1
         ? 'Run via scripts/joint_acceptance.mjs with an isolated shared API.'
         : false,
     timeout: const Timeout(Duration(seconds: 30)),
