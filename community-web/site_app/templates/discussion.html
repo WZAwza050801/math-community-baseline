@@ -29,6 +29,13 @@
     <div class="floor-author">{{ post.author.nickname }}</div>
     <div class="floor-body">
       <h2>第 {{ post.postNumber }} 楼</h2>
+      {% if post.quoteRef %}
+        {% if post.quoteRef.state == 'visible' %}
+        <p><a href="/discussions/{{ post.quoteRef.topicId }}?postNumber={{ post.quoteRef.postNumber }}#post-{{ post.quoteRef.postNumber }}">引用讨论 {{ post.quoteRef.topicId }} 第 {{ post.quoteRef.postNumber }} 楼</a>{% if post.quoteRef.excerpt %}：{{ post.quoteRef.excerpt }}{% endif %}</p>
+        {% else %}
+        <p>引用来源已撤下或不可用</p>
+        {% endif %}
+      {% endif %}
       {{ post.html | safe }}
       {% for attachment in post.attachments %}
       <p><a href="{{ attachment.contentPath }}">查看附件：{{ attachment.name }}</a></p>

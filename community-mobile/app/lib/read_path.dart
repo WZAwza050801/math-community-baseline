@@ -1600,11 +1600,22 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
                       onPressed: () => _openPublicProfile(context, (post['author'] as Map)['handle'] as String),
                     )
                   : null,
-              subtitle: _FloorBody(
-                text: (post['sourceMarkdown'] as String?) ?? '',
-                blocks: post['blocks'] is List ? post['blocks'] as List : null,
-                topicId: widget.topicId,
-                postNumber: post['postNumber'] as int?,
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (post['quoteRef'] is Map)
+                    _QuoteReference(
+                      reference: post['quoteRef'] as Map,
+                      postNumber: post['postNumber'] as int,
+                      onOpen: (topic, floor) => openDiscussion(context, widget.bundle, topic, floor, api: widget.api),
+                    ),
+                  _FloorBody(
+                    text: (post['sourceMarkdown'] as String?) ?? '',
+                    blocks: post['blocks'] is List ? post['blocks'] as List : null,
+                    topicId: widget.topicId,
+                    postNumber: post['postNumber'] as int?,
+                  ),
+                ],
               ),
             ),
             for (final attachment in publicAttachments(post['attachments']))
@@ -1619,6 +1630,38 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         ],
       ),
     ));
+  }
+}
+
+class _QuoteReference extends StatelessWidget {
+  const _QuoteReference({required this.reference, required this.postNumber, required this.onOpen});
+
+  final Map reference;
+  final int postNumber;
+  final void Function(int, int) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final topic = reference['topicId'];
+    final floor = reference['postNumber'];
+    final visible = reference['state'] == 'visible' && topic is int && topic > 0 &&
+        topic <= 9007199254740991 && floor is int && floor > 0 && floor <= 9007199254740991;
+    if (!visible) {
+      return Text('引用来源已撤下或不可用', key: Key('quote-unavailable-$postNumber'));
+    }
+    final excerpt = reference['excerpt'];
+    return InkWell(
+      key: Key('quote-$postNumber'),
+      onTap: () => onOpen(topic, floor),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('引用讨论 $topic 第 $floor 楼 · 查看原楼',
+              style: TextStyle(color: Theme.of(context).colorScheme.primary)),
+          if (excerpt is String && excerpt.isNotEmpty) Text(excerpt),
+        ]),
+      ),
+    );
   }
 }
 

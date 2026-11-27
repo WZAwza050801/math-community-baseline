@@ -84,3 +84,26 @@ def test_public_cross_topic_quote_and_duplicate_retry(client):
     assert reply['quoteRef']['topicId'] == topic
     assert reply['quoteRef']['postNumber'] == number
     assert reply['quoteRef']['excerpt'] == text[:8]
+
+
+def test_html_shows_quote_and_hides_excerpt_after_source_withdrawal(client):
+    headers = login(client)
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        topic, number, text = other_public_floor(db)
+    excerpt = text[:8]
+    created = client.post('/api/v1/discussions/102/replies', headers=headers, json={
+        'sourceMarkdown': '带引用的合成回复', 'intentId': 'quote-html-display',
+        'quoteRef': {'topicId': topic, 'postNumber': number, 'excerpt': excerpt},
+    })
+    assert created.status_code == 200
+    page = client.get('/discussions/102')
+    assert f'引用讨论 {topic} 第 {number} 楼' in page.text
+    assert f'/discussions/{topic}?postNumber={number}#post-{number}' in page.text
+    assert excerpt in page.text
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        db.execute("UPDATE posts SET state='withdrawn' WHERE topic_id=? AND post_number=?", (topic, number))
+        db.commit()
+    page = client.get('/discussions/102')
+    assert '引用来源已撤下或不可用' in page.text
+    assert excerpt not in page.text
+    assert f'/discussions/{topic}?postNumber={number}#post-{number}' not in page.text

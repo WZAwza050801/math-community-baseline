@@ -13,6 +13,7 @@ page { background: #e8eaed; color: #24292e; font-size: 30rpx; }
 .body { flex: 1; min-width: 0; padding: 16rpx; }
 .floor-no { flex: 0 0 64rpx; box-sizing: border-box; color: #2aa8c4; font-weight: 700; text-align: right; padding: 16rpx 8rpx; }
 .floor-actions .meta { display: inline-block; margin: 12rpx 20rpx 0 0; }
+.quote-ref { color: #1c86a0; background: #f1f8fa; padding: 12rpx; margin: 8rpx 0; overflow-wrap: anywhere; }
 .formula { max-width: 100%; box-sizing: border-box; overflow-x: auto; white-space: pre; background: #fff; }
 .formula-scroll { width: 100%; white-space: nowrap; }
 .formula-scroll .katex-display { margin: 0; }

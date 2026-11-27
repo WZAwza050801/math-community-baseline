@@ -46,6 +46,7 @@ function discussionView(payload, message) {
     const source = String(post.sourceMarkdown || "");
     return {
       ...post,
+      quoteRef: publicQuote(post.quoteRef),
       attachments: publicAttachments(post.attachments),
       excerpt: source.slice(0, 40),
       longFormula: /pmatrix|\\begin\{/.test(source),
@@ -65,6 +66,14 @@ function discussionView(payload, message) {
     message: payload.targetState === "missing" ? "没有这一楼。" : payload.targetState === "withdrawn" ? "这一楼已经撤下。" : "",
     longFormula: posts.some((post) => post.longFormula)
   };
+}
+
+function publicQuote(quote) {
+  if (!quote || typeof quote !== 'object') return null;
+  if (quote.state !== 'visible' || !Number.isSafeInteger(quote.topicId) || quote.topicId < 1 ||
+      !Number.isSafeInteger(quote.postNumber) || quote.postNumber < 1) return { state: 'withdrawn' };
+  return { state: 'visible', topicId: quote.topicId, postNumber: quote.postNumber,
+    excerpt: typeof quote.excerpt === 'string' ? quote.excerpt : '' };
 }
 
 function structuredBlocks(source, blocks, mathBudget) {

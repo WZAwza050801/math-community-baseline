@@ -164,3 +164,23 @@ test('withdrawn target or unrelated problem cannot be opened from discussion', a
   page.openProblem({ currentTarget: { dataset: { uid: 'Q-A' } } });
   assert.deepEqual(navigation, []);
 });
+
+test('quote source is shown only while public and opens the original floor', async () => {
+  const post = { postNumber: 12, postId: 12, sourceMarkdown: '回应', author: { nickname: '测试' },
+    quoteRef: { state: 'visible', topicId: 101, postNumber: 2, excerpt: '公开摘录' } };
+  const { page, navigation } = mount('../pages/discussion/detail', { topic: { id: 102, title: '测试' }, posts: [post], targetState: 'visible' });
+  await page.onLoad({ topicId: '102', postNumber: '12' });
+  assert.equal(page.data.posts[0].quoteRef.excerpt, '公开摘录');
+  page.openQuote({ currentTarget: { dataset: { number: 12 } } });
+  assert.deepEqual(navigation, ['/pages/discussion/detail?topicId=101&postNumber=2']);
+  page.onHide();
+  page.openQuote({ currentTarget: { dataset: { number: 12 } } });
+  assert.equal(navigation.length, 1);
+  const withdrawn = require('../utils/read_model').discussionView({ posts: [{ ...post,
+    quoteRef: { state: 'withdrawn', topicId: 101, postNumber: 2, excerpt: '不得显示' } }] });
+  assert.equal(withdrawn.posts[0].quoteRef.excerpt, undefined);
+  assert.equal(withdrawn.posts[0].quoteRef.state, 'withdrawn');
+  const invalid = require('../utils/read_model').discussionView({ posts: [{ ...post,
+    quoteRef: { state: 'visible', topicId: 0, postNumber: 2, excerpt: '无效来源' } }] });
+  assert.deepEqual(invalid.posts[0].quoteRef, { state: 'withdrawn' });
+});

@@ -100,6 +100,14 @@ Page({
       url: `/pages/composer/index?mode=question&topicId=${this.topicId}&postNumber=${number}&excerpt=${excerpt}`
     });
   },
+  openQuote(event) {
+    if (!this.readVisible || this.data.readLoading) return;
+    const number = positiveId(event.currentTarget.dataset.number);
+    const post = (this.data.posts || []).find((item) => Number(item.postNumber) === number);
+    const quote = post && post.quoteRef;
+    if (!quote || quote.state !== 'visible' || !positiveId(quote.topicId) || !positiveId(quote.postNumber)) return;
+    wx.navigateTo({ url: `/pages/discussion/detail?topicId=${quote.topicId}&postNumber=${quote.postNumber}` });
+  },
   copyFloorSource(event) {
     if (!this.readVisible || this.data.readLoading) return;
     const number = positiveId(event.currentTarget.dataset.number);

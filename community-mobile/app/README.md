@@ -1,5 +1,7 @@
 # 数学社区 App
 
+
+讨论回复展示其引用的公开讨论、楼层及可用摘录；点击可返回原楼。若引用来源已经撤下或不可公开，刷新后显示不可用提示，不显示旧摘录。页面保持打开时的显示以最近一次读取为准；打开原楼时由服务端再次核验。
 iOS 与 Android 共用这一套 Flutter 工程。基线为 Flutter 3.50.1、Dart 3.14.0。Windows 可在工作区根目录执行 `. .\enter-community-env.ps1`，令当前 PowerShell 使用 `C:\DevToolchain\Flutter`；旧的 `D:\flutter` 路径暂时保留。Mac 按 `MAC_HANDOFF.md` 安装相同 Flutter 版本。离线夹具打包在 `assets/demo.json`（与 `../contracts/v1/demo.json` 同步）；有网站时首页和讨论会改读 `http://127.0.0.1:8000`（可用 `--dart-define=COMMUNITY_ORIGIN=...` 覆盖）。
 
 ```shell
