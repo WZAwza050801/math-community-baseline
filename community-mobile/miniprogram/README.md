@@ -75,4 +75,6 @@ Windows 项目根目录可运行以下检查，使用微信开发者工具自带
 
 测试使用 Node.js 22。测试覆盖共享 ID、撤下/错误状态、公式块、来源返回，以及 `app.json` 路由文件、JSON 配置和 JavaScript 语法检查；这些静态检查不等同于微信开发者工具编译。`participate.test.js`、`read_model.test.js` 会自己拉起隔离网站进程并使用临时 SQLite。可选地设置 `COMMUNITY_LIVE=1` 与 `COMMUNITY_ORIGIN=http://127.0.0.1:8000`，与正在运行的网站核对实时对象。
 
+L114：微信开发者工具实际运行过新闻投稿冲突和重复来源分支，并检查了重复提示的页面文本；可使用 `community-mobile/scripts/wechat-news-acceptance.mjs` 复验，须先准备独立临时站并确认模拟器没有 `community.*` 缓存，详见 `../WINDOWS_WORKLOG_L114.md`。脚本调用页面方法与读取渲染文本，不等同于人工逐键点击或真机验收。
+
 L109：运行中的开发者工具打开合成讨论 102 第 3 楼后，可在工作区根目录执行 `node community-mobile/scripts/wechat-discussion-layout-check.mjs` 检查楼层正文宽度和该矩阵的垂直裁切；需要已开启 CDP 端口（默认 19222），可用 `WECHAT_CDP_PORT` 覆盖。此项不替代真机或所有公式的视觉验收。详见 `../WINDOWS_WORKLOG_L109.md`。
