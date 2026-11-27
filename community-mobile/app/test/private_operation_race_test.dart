@@ -101,6 +101,54 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('late safety lists cannot reveal a previous account after login changes', (tester) async {
+    final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
+    final feed = Completer<Map<String, dynamic>>();
+    final blocks = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/me/feed') return feed.future;
+      if (path == '/api/v1/me/blocks') return blocks.future;
+      if (path == '/api/v1/auth/login') return {'token':'session-b','user':{'forumUserId':'b','handle':'bob'}};
+      if (path == '/api/v1/me/posts') return {'topics': [], 'replies': []};
+      if (path == '/api/v1/me/notifications') return {'items': []};
+      return {};
+    })..token = 'session-a'..user = {'forumUserId':'a','handle':'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.text('我的')); await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    final loading = state.loadSafety() as Future<void>;
+    await tester.pump();
+    await state.login(); await tester.pump();
+    feed.complete({'items':[{'id':102,'title':'上一位用户的个人流'}]});
+    blocks.complete({'items':[{'handle':'lin-an','nickname':'上一位用户的屏蔽'}]});
+    await loading; await tester.pump();
+    expect(state.safetyFeed, isEmpty); expect(state.blockedUsers, isEmpty);
+    expect(find.text('上一位用户的个人流'), findsNothing);
+    expect(find.textContaining('上一位用户的屏蔽'), findsNothing);
+  });
+
+  testWidgets('expired safety read clears private lists and ignores a late response', (tester) async {
+    final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
+    final blocks = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/me/feed') throw ApiException(401, '登录已失效');
+      if (path == '/api/v1/me/blocks') return blocks.future;
+      return {};
+    })..token = 'session-a'..user = {'forumUserId':'a','handle':'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.text('我的')); await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    final loading = state.loadSafety() as Future<void>;
+    await tester.pump();
+    expect(api.token, isNull);
+    blocks.complete({'items':[{'handle':'lin-an','nickname':'私人名单'}]});
+    await loading; await tester.pump();
+    expect(state.safetyFeed, isEmpty); expect(state.blockedUsers, isEmpty);
+    expect(find.textContaining('私人名单'), findsNothing);
+  });
+
   testWidgets('same account login preserves entered appeal text', (tester) async {
     final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
     final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {

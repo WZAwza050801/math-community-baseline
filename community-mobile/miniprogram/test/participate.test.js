@@ -479,6 +479,31 @@ test("returned revision survives reentry and a lost receipt after the server acc
   assert.deepEqual(stored.drafts.revise, {});
 });
 
+test("personal feed and block list update together against the isolated site", async () => {
+  const session = await login('qiao.bei@outside.example');
+  let stored = session, definition;
+  global.Page = value => { definition = value; };
+  global.getApp = () => ({ globalData: { apiBase: origin } });
+  global.wx = {
+    getStorageSync: () => JSON.stringify(stored), setStorageSync: (_, value) => { stored = JSON.parse(value); },
+    request(options) { fetch(options.url, {method: options.method, headers: options.header,
+      body: options.data ? JSON.stringify(options.data) : undefined}).then(async response =>
+        options.success({statusCode: response.status, data: await response.json()})).catch(error => options.fail(error)); }
+  };
+  const path = require.resolve('../pages/me/index'); delete require.cache[path]; require(path);
+  const page = Object.assign({}, definition, { displayOwner: `${origin}\u0000${session.user.forumUserId}`,
+    noticeVisible: true, data: { ...definition.data, signedIn: true }, setData(next) { Object.assign(this.data, next); } });
+  await page.refreshSafety();
+  assert.equal(page.data.feedItems.some(x => x.id === 102), true);
+  page.data.blockHandle = 'lin-an'; await page.blockUser();
+  assert.equal(page.data.feedItems.some(x => x.id === 102), false);
+  assert.equal(page.data.blockedUsers.some(x => x.handle === 'lin-an'), true);
+  assert.equal((await callApi(fetch, origin, {path:'/api/v1/discussions/102?postNumber=3'})).status, 200);
+  await page.unblockListed({currentTarget:{dataset:{handle:'lin-an'}}});
+  assert.equal(page.data.feedItems.some(x => x.id === 102), true);
+  assert.equal(page.data.blockedUsers.some(x => x.handle === 'lin-an'), false);
+});
+
 test("news conflicts and duplicate sources never confirm unsent text on the isolated site", async () => {
   let stored = await login("lin.an@campus.example");
   const original = { title: "原始合成新闻", summary: "摘要", body: "原始正文", sourceName: "合成来源",

@@ -2935,12 +2935,17 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   int myPostsRequestId = 0;
   int notificationsRequestId = 0;
   int reputationRequestId = 0;
+  int safetyRequestId = 0;
   int proofOperation = 0;
   int revisionOperation = 0;
   List<Map<String, dynamic>> myTopics = const [];
   List<Map<String, dynamic>> myReplies = const [];
   List<Map<String, dynamic>> notifications = const [];
   List<Map<String, dynamic>> reputationEntries = const [];
+  List<Map<String, dynamic>> safetyFeed = const [];
+  List<Map<String, dynamic>> blockedUsers = const [];
+  String safetyFeedState = 'idle';
+  String blockedUsersState = 'idle';
   int? netPoints;
   String? trustLevel;
 
@@ -3469,6 +3474,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     myPostsRequestId++;
     notificationsRequestId++;
     reputationRequestId++;
+    safetyRequestId++;
     openingNotification = false;
     savingProfile = false;
     changingBlock = false;
@@ -3482,6 +3488,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     myReplies = const [];
     notifications = const [];
     reputationEntries = const [];
+    safetyFeed = const [];
+    blockedUsers = const [];
+    safetyFeedState = 'idle';
+    blockedUsersState = 'idle';
     netPoints = null;
     trustLevel = null;
     appealDecisionId.clear();
@@ -4159,34 +4169,91 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     }
   }
 
-  Future<void> blockHandleNow(bool enabled) async {
+  Future<void> loadSafety() async {
+    final api = widget.api;
+    final token = api?.token;
+    final owner = _accountKey(api?.user);
+    if (api == null || token == null || owner == null) return;
+    final epoch = privateOperationEpoch;
+    final requestId = ++safetyRequestId;
+    bool current() => safetyRequestId == requestId && currentPrivateSession(api, token, owner, epoch);
+    setState(() {
+      safetyFeed = const [];
+      blockedUsers = const [];
+      safetyFeedState = 'loading';
+      blockedUsersState = 'loading';
+    });
+    Future<void> load(String path, {required bool feed}) async {
+      try {
+        final result = await api.getMine(path);
+        final items = result['items'];
+        if (items is! List || items.any((item) => item is! Map<String, dynamic> ||
+            (feed ? item['id'] is! int || (item['id'] as int) < 1 || item['title'] is! String
+                : item['handle'] is! String || !RegExp(r'^[a-z0-9-]{3,32}$').hasMatch(item['handle'] as String) || item['nickname'] is! String))) {
+          throw const FormatException('个人流或屏蔽名单格式无效');
+        }
+        if (!current()) return;
+        setState(() {
+          if (feed) {
+            safetyFeed = items.cast<Map<String, dynamic>>();
+            safetyFeedState = 'ready';
+          } else {
+            blockedUsers = items.cast<Map<String, dynamic>>();
+            blockedUsersState = 'ready';
+          }
+        });
+      } catch (_) {
+        if (!current()) return;
+        setState(() {
+          if (feed) { safetyFeed = const []; safetyFeedState = 'error'; }
+          else { blockedUsers = const []; blockedUsersState = 'error'; }
+        });
+      }
+    }
+    await Future.wait([load('/api/v1/me/feed', feed: true), load('/api/v1/me/blocks', feed: false)]);
+  }
+
+  Future<void> blockHandleNow(bool enabled, [String? listedHandle]) async {
     if (changingBlock) return;
     final api = widget.api;
-    final handle = blockHandle.text.trim();
+    final handle = listedHandle ?? blockHandle.text.trim();
     final token = api?.token;
     final owner = _accountKey(api?.user);
     if (api == null || token == null || owner == null) {
       setState(() => message = '请先登录。');
       return;
     }
+    if (!RegExp(r'^[a-z0-9-]{3,32}$').hasMatch(handle) ||
+        (listedHandle != null && (blockedUsersState != 'ready' || !blockedUsers.any((item) => item['handle'] == listedHandle)))) {
+      setState(() => message = '请核对要操作的用户名。');
+      return;
+    }
     final epoch = privateOperationEpoch;
     bool current() => currentPrivateSession(api, token, owner, epoch);
-    setState(() => changingBlock = true);
+    safetyRequestId++;
+    setState(() {
+      changingBlock = true;
+      safetyFeed = const [];
+      blockedUsers = const [];
+      safetyFeedState = 'loading';
+      blockedUsersState = 'loading';
+    });
     try {
       final result = enabled
           ? await api.blockUser(handle)
           : await api.unblockUser(handle);
       if (current()) {
-        setState(
-          () => message = enabled
-              ? '已屏蔽 ${result['handle']}。公开页仍可阅读。'
-              : '已解除屏蔽 ${result['handle']}。',
-        );
+        setState(() => message = result['handle'] == handle && result['blocked'] == enabled
+            ? enabled ? '已屏蔽 $handle。公开页仍可阅读。' : '已解除屏蔽 $handle。'
+            : '操作结果未确认，请核对屏蔽名单。');
       }
     } on ApiException catch (error) {
       if (current()) setState(() => message = error.message);
     } finally {
-      if (mounted && privateOperationEpoch == epoch) setState(() => changingBlock = false);
+      if (current()) {
+        await loadSafety();
+        if (current()) setState(() => changingBlock = false);
+      }
     }
   }
 
@@ -4627,6 +4694,29 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
           title: const Text('提交申诉'),
           onTap: submittingAppeal ? null : submitAppeal,
         ),
+        if (widget.api?.token != null) ...[
+          ListTile(
+            key: const Key('refresh-safety'),
+            title: const Text('查看个人流与屏蔽名单'),
+            subtitle: const Text('屏蔽只影响个人流，公开讨论仍可阅读。'),
+            onTap: changingBlock ? null : loadSafety,
+          ),
+          if (safetyFeedState == 'loading') const ListTile(title: Text('正在读取个人流…')),
+          if (safetyFeedState == 'error') const ListTile(title: Text('个人流读取失败，请重试。')),
+          if (safetyFeedState == 'ready' && safetyFeed.isEmpty) const ListTile(title: Text('个人流暂无主题。')),
+          if (safetyFeedState == 'ready')
+            for (final item in safetyFeed)
+              ListTile(key: Key('safety-feed-${item['id']}'), title: Text(item['title'] as String),
+                onTap: () => openDiscussion(context, CommunityScope.of(context).bundle, item['id'] as int, 1, api: widget.api)),
+          if (blockedUsersState == 'loading') const ListTile(title: Text('正在读取屏蔽名单…')),
+          if (blockedUsersState == 'error') const ListTile(title: Text('屏蔽名单读取失败，请重试。')),
+          if (blockedUsersState == 'ready' && blockedUsers.isEmpty) const ListTile(title: Text('还没有屏蔽用户。')),
+          if (blockedUsersState == 'ready')
+            for (final item in blockedUsers)
+              ListTile(key: Key('unblock-listed-${item['handle']}'),
+                title: Text('${item['nickname']} · ${item['handle']}'), subtitle: const Text('点击解除屏蔽'),
+                onTap: changingBlock ? null : () => blockHandleNow(false, item['handle'] as String)),
+        ],
         TextField(
           key: const Key('block-handle'),
           controller: blockHandle,

@@ -21,6 +21,24 @@
     <view wx:if="{{reputationState === 'ready'}}" class="meta">本人风评 {{trust}} · {{netPoints}}</view>
     <view class="row" bindtap="compose">发表证明</view>
     <view class="row" bindtap="submitNews">投稿新闻</view>
+    <view class="panel">
+      <view class="hot-title">我的个人流</view>
+      <view class="meta">屏蔽只影响个人流，公开讨论仍可阅读。</view>
+      <view wx:if="{{feedState === 'loading'}}" class="empty">正在读取个人流…</view>
+      <view wx:elif="{{feedState === 'error'}}" class="state" bindtap="refreshSafety">个人流读取失败，点击重试。</view>
+      <view wx:elif="{{!feedItems.length}}" class="empty">个人流暂无主题。</view>
+      <view wx:if="{{feedState === 'ready'}}" class="row" wx:for="{{feedItems}}" wx:key="id" data-id="{{item.id}}" bindtap="openFeedTopic">{{item.title}}</view>
+    </view>
+    <view class="panel">
+      <view class="hot-title">已屏蔽的用户</view>
+      <view wx:if="{{blocksState === 'loading'}}" class="empty">正在读取屏蔽名单…</view>
+      <view wx:elif="{{blocksState === 'error'}}" class="state" bindtap="refreshSafety">屏蔽名单读取失败，点击重试。</view>
+      <view wx:elif="{{!blockedUsers.length}}" class="empty">还没有屏蔽用户。</view>
+      <view wx:if="{{blocksState === 'ready'}}" class="row" wx:for="{{blockedUsers}}" wx:key="handle">
+        <view>{{item.nickname}} · {{item.handle}}</view>
+        <button size="mini" disabled="{{changingBlock}}" data-handle="{{item.handle}}" bindtap="unblockListed">解除屏蔽</button>
+      </view>
+    </view>
     <view wx:if="{{hasRevisionDraft}}" class="panel">
       <view class="hot-title">本机修订草稿</view>
       <view class="meta">{{revisionDraftPending ? '上次修订结果未确认，请先核对。' : '保留了尚未提交的修订内容。'}}</view>

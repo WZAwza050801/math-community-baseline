@@ -126,6 +126,16 @@ void main() {
       expect(imageRetry['postNumber'], imageReply['postNumber']);
       final subjectApi = CommunityApi(origin: origin);
       await subjectApi.login('qiao.bei@outside.example', 'fixture-password');
+      final blocked = await subjectApi.blockUser('lin-an');
+      expect(blocked['blocked'], isTrue);
+      final hiddenFeed = await subjectApi.getMine('/api/v1/me/feed');
+      expect((hiddenFeed['items'] as List).any((item) => item['id'] == 102), isFalse);
+      final blockedList = await subjectApi.getMine('/api/v1/me/blocks');
+      expect((blockedList['items'] as List).any((item) => item['handle'] == 'lin-an'), isTrue);
+      expect((await subjectApi.getPublic('/api/v1/discussions/102?postNumber=3'))['targetState'], 'visible');
+      expect((await subjectApi.unblockUser('lin-an'))['blocked'], isFalse);
+      final restoredFeed = await subjectApi.getMine('/api/v1/me/feed');
+      expect((restoredFeed['items'] as List).any((item) => item['id'] == 102), isTrue);
       final reputation = await subjectApi.getMine('/api/v1/me/reputation');
       final adjusted = (reputation['entries'] as List).cast<Map<String, dynamic>>()
           .firstWhere((entry) => entry['decisionId'] == adjustmentId);

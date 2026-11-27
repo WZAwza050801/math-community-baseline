@@ -97,3 +97,7 @@ kind = topic | reply | revision | report
 档案编辑可使用 `POST /api/v1/staff/problems/{uid}/discussion-links`，通过 Bearer 会话提交 `topicId`、`postNumber` 关联已有问题与公开楼层；回复包含同一目标及 `created`。同一关联重复提交安全返回，已有不同楼层返回 409，不可见楼层返回 404；服务端记录编辑者及时间。链接不改变证据或总体状态，撤下后公开读取隐藏，现有关联不被自动替换。浏览器表单另校验会话 CSRF。小程序与 Flutter 可分别选择公开问题的多个讨论，返回来源楼层保持原路径。详见 `../WINDOWS_WORKLOG_L102.md`。
 
 `POST /api/v1/staff/problems/{uid}/discussion-links/{topicId}/actions` 供档案编辑撤回、恢复或更正楼层：提交 `action`（`withdraw`、`restore`、`correct`）、`reason`、`expectedVersion`、`intentId`；更正还需新 `postNumber`，须先撤回。相同请求重试返回原操作回执并标记 `replayed`，它不代表当前状态；不同目标或旧版本返回 409。恢复及更正要求目标仍公开，处理历史保留原楼层、新楼层、操作者、原因与版本，编辑页显示最近 50 条。受控关联只影响公开回链，不改独立证据、来源和数学状态。详见 `../WINDOWS_WORKLOG_L103.md`。
+
+## 本人个人流与屏蔽名单
+
+`GET /api/v1/me/feed` 仅返回当前账号可见且未屏蔽作者的公开主题；`GET /api/v1/me/blocks` 仅返回当前账号的 `{handle, nickname}` 名单。两者均禁止缓存。`PUT`/`DELETE /api/v1/me/blocks/{handle}` 的回执包含该用户名和最终屏蔽布尔状态；客户端应在操作后重读，回执不明确时不得假称成功。屏蔽不隐藏公开讨论，也不更改对方风评。

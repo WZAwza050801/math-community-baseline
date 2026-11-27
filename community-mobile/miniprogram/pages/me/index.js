@@ -50,7 +50,8 @@ function emptyPrivate() {
     decisionId: "", reason: "", blockHandle: "", closureEmail: "",
     closurePassword: "", confirmation: "", publicView: "", message: "", hasSuspendedDrafts: false, hasLegacyDrafts: false,
     postsState: "loading", reputationState: "loading", notificationsState: "loading", profileState: "loading", openingNotice: "",
-    hasRevisionDraft: false, revisionDraftPending: false
+    hasRevisionDraft: false, revisionDraftPending: false,
+    feedItems: [], blockedUsers: [], feedState: "loading", blocksState: "loading", changingBlock: false
   };
 }
 
@@ -82,6 +83,7 @@ Page({
     hasLegacyDrafts: false,
     hasRevisionDraft: false,
     revisionDraftPending: false,
+    feedItems: [], blockedUsers: [], feedState: "loading", blocksState: "loading", changingBlock: false,
     postsState: "loading",
     reputationState: "loading",
     notificationsState: "loading",
@@ -95,6 +97,7 @@ Page({
     const match = /^http:\/\/127\.0\.0\.1:(\d{1,5})$/.exec(origin());
     this.setData({ devToolsVisible: visible, devPort: match ? match[1] : '8000', devStatus: '' });
     this.refresh();
+    this.refreshSafety();
   },
   editDemoPort(event) {
     if (!isLocalDevtools()) return;
@@ -139,13 +142,17 @@ Page({
   },
   onHide() {
     this.noticeVisible = false;
+    this.safetyEpoch = (this.safetyEpoch || 0) + 1;
+    this.safetyOperation = (this.safetyOperation || 0) + 1;
     this.revisionDialog = null;
     this.noticeEpoch = (this.noticeEpoch || 0) + 1;
     this.noticeInFlight = null;
-    this.setData({ openingNotice: "" });
+    this.setData({ openingNotice: "", changingBlock: false });
   },
   onUnload() {
     this.noticeVisible = false;
+    this.safetyEpoch = (this.safetyEpoch || 0) + 1;
+    this.safetyOperation = (this.safetyOperation || 0) + 1;
     this.revisionDialog = null;
     this.noticeEpoch = (this.noticeEpoch || 0) + 1;
     this.noticeInFlight = null;
@@ -371,25 +378,100 @@ Page({
   editConfirmation(event) {
     this.setData({ confirmation: event.detail.value });
   },
-  async blockUser() {
-    const context = this.privateContext();
+  async refreshSafety() {
+    if (this.noticeVisible === false || !this.data.signedIn) return;
+    let context;
+    try { context = this.privateContext(); } catch (_) {
+      this.setData({ feedItems: [], blockedUsers: [], feedState: "error", blocksState: "error" }); return;
+    }
     if (!context) return;
-    const handle = this.data.blockHandle.trim();
-    const result = await request(`/api/v1/me/blocks/${handle}`, { method: "PUT" });
-    if (!this.privateCurrent(context)) return;
-    this.setData({
-      message: result.ok ? `已屏蔽 ${handle}。个人流不再显示这个人的主题。` : ((result.error && result.error.message) || "没有屏蔽。")
-    });
+    const epoch = this.safetyEpoch = (this.safetyEpoch || 0) + 1;
+    this.setData({ feedState: "loading", blocksState: "loading", feedItems: [], blockedUsers: [] });
+    const current = () => {
+      if (this.noticeVisible === false || this.safetyEpoch !== epoch) return false;
+      try { return this.privateCurrent(context); } catch (_) {
+        this.setData({ feedItems: [], blockedUsers: [], feedState: "error", blocksState: "error" }); return false;
+      }
+    };
+    const load = async (path, kind) => {
+      let result;
+      try { result = await request(path); } catch (_) {
+        if (current()) this.setData(kind === "feed" ? { feedItems: [], feedState: "error" }
+          : { blockedUsers: [], blocksState: "error" });
+        return;
+      }
+      if (!current()) return;
+      if (result.status === 401) { this.expirePrivateSession(context); return; }
+      const items = result.body && result.body.items;
+      const valid = result.ok && Array.isArray(items) && items.every((item) => item &&
+        (kind === "feed" ? Number.isSafeInteger(item.id) && item.id > 0 && typeof item.title === "string"
+          : typeof item.handle === "string" && /^[a-z0-9-]{3,32}$/.test(item.handle) && typeof item.nickname === "string"));
+      this.setData(kind === "feed"
+        ? { feedItems: valid ? items : [], feedState: valid ? "ready" : "error" }
+        : { blockedUsers: valid ? items : [], blocksState: valid ? "ready" : "error" });
+    };
+    await Promise.all([load("/api/v1/me/feed", "feed"), load("/api/v1/me/blocks", "blocks")]);
+  },
+  openFeedTopic(event) {
+    if (this.noticeVisible === false || !this.privateContext() || this.data.feedState !== "ready") return;
+    const id = Number(event.currentTarget.dataset.id);
+    if (!Number.isSafeInteger(id) || id < 1 || !this.data.feedItems.some((item) => item.id === id)) return;
+    wx.navigateTo({ url: `/pages/discussion/detail?topicId=${id}&postNumber=1` });
+  },
+  async blockUser() {
+    return this.changeBlock(this.data.blockHandle.trim(), true);
   },
   async unblockUser() {
-    const context = this.privateContext();
+    return this.changeBlock(this.data.blockHandle.trim(), false);
+  },
+  async unblockListed(event) {
+    const handle = event.currentTarget.dataset.handle;
+    if (this.data.blocksState !== "ready" || !this.data.blockedUsers.some((item) => item.handle === handle)) return;
+    return this.changeBlock(handle, false);
+  },
+  async changeBlock(handle, enabled) {
+    if (this.noticeVisible === false || this.data.changingBlock) return;
+    let context;
+    try { context = this.privateContext(); } catch (_) {
+      this.setData({ feedItems: [], blockedUsers: [], feedState: "error", blocksState: "error",
+        message: "无法读取本机登录状态，请检查存储。" }); return;
+    }
     if (!context) return;
-    const handle = this.data.blockHandle.trim();
-    const result = await request(`/api/v1/me/blocks/${handle}`, { method: "DELETE" });
-    if (!this.privateCurrent(context)) return;
-    this.setData({
-      message: result.ok ? `已解除屏蔽 ${handle}。` : ((result.error && result.error.message) || "没有解除。")
-    });
+    if (!/^[a-z0-9-]{3,32}$/.test(handle)) { this.setData({ message: "请填写有效用户名。" }); return; }
+    const operation = this.safetyOperation = (this.safetyOperation || 0) + 1;
+    this.safetyEpoch = (this.safetyEpoch || 0) + 1;
+    this.setData({ changingBlock: true, feedItems: [], blockedUsers: [], feedState: "loading", blocksState: "loading" });
+    const current = () => {
+      if (this.noticeVisible === false || this.safetyOperation !== operation) return false;
+      try { return this.privateCurrent(context); } catch (_) {
+        this.setData({ changingBlock: false, feedItems: [], blockedUsers: [], feedState: "error", blocksState: "error",
+          message: "无法读取本机登录状态，请检查存储后核对名单。" }); return false;
+      }
+    };
+    try {
+      const result = await request(`/api/v1/me/blocks/${encodeURIComponent(handle)}`, { method: enabled ? "PUT" : "DELETE" });
+      if (this.safetyOperation !== operation) {
+        let same = false;
+        try { same = this.noticeVisible !== false && this.privateCurrent(context); } catch (_) { /* retry after storage recovers */ }
+        if (same && !this.data.changingBlock) await this.refreshSafety();
+        return;
+      }
+      if (!current()) return;
+      if (result.status === 401) { this.expirePrivateSession(context); return; }
+      const confirmed = result.ok && result.body && result.body.handle === handle && result.body.blocked === enabled;
+      this.setData({ message: confirmed ? (enabled ? `已屏蔽 ${handle}。公开讨论仍可阅读。` : `已解除屏蔽 ${handle}。`)
+        : "操作结果未确认，请核对屏蔽名单后重试。" });
+      await this.refreshSafety();
+    } catch (_) {
+      if (current()) {
+        this.setData({ message: "操作结果未确认，请检查连接并核对屏蔽名单。" });
+        await this.refreshSafety();
+      }
+    } finally {
+      if (current()) {
+        this.setData({ changingBlock: false });
+      }
+    }
   },
   async closeAccount() {
     let context;

@@ -1225,6 +1225,10 @@ def test_block_changes_personal_feed_without_hiding_public_discussion(client):
     blocked = client.put("/api/v1/me/blocks/lin-an", headers=reader)
     assert blocked.status_code == 200
     assert blocked.json() == {"handle": "lin-an", "blocked": True}
+    blocks = client.get("/api/v1/me/blocks", headers=reader)
+    assert blocks.status_code == 200
+    assert blocks.headers["cache-control"] == "private, no-store"
+    assert any(item["handle"] == "lin-an" for item in blocks.json()["items"])
     hidden = client.get("/api/v1/me/feed", headers=reader).json()["items"]
     assert all(item["id"] != 102 for item in hidden)
     assert client.get("/api/v1/discussions/102").status_code == 200

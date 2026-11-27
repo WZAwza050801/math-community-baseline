@@ -107,7 +107,8 @@ def install(app: FastAPI) -> None:
                 """,
                 (user["forum_user_id"],),
             ).fetchall()
-        return {"items": [{"handle": row["handle"], "nickname": row["nickname"]} for row in rows]}
+        return JSONResponse({"items": [{"handle": row["handle"], "nickname": row["nickname"]} for row in rows]},
+                            headers={"Cache-Control": "private, no-store"})
 
     @app.get("/api/v1/demo/mailbox")
     def mailbox(request: Request):

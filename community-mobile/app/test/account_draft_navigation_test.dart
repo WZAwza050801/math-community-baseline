@@ -102,6 +102,38 @@ void main() {
     expect(find.text('公开主题'), findsNothing);
   });
 
+  testWidgets('personal feed and block list change together after unblocking', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    var blocked = true;
+    final api = CommunityApi(origin: 'http://test.example',
+      accountDraftStore: AccountDraftStore(ReplyDraftStore(directory: () async => dir)),
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/me/feed') return {'items': blocked ? <Object>[] : [{'id': 102, 'title': '恢复的主题'}]};
+        if (path == '/api/v1/me/blocks') return {'items': blocked ? [{'handle': 'lin-an', 'nickname': '林安'}] : <Object>[]};
+        if (method == 'DELETE' && path == '/api/v1/me/blocks/lin-an') {
+          blocked = false;
+          return {'handle': 'lin-an', 'blocked': false};
+        }
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.text('我的')); await tester.pumpAndSettle(); await waitAccountDisk(tester);
+    final scroll = find.descendant(of: find.byType(AccountTab), matching: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('refresh-safety')), 200, scrollable: scroll);
+    await tapCentered(tester, const Key('refresh-safety')); await tester.pumpAndSettle();
+    expect(find.text('个人流暂无主题。'), findsOneWidget);
+    expect(find.text('林安 · lin-an'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const Key('unblock-listed-lin-an')), 200, scrollable: scroll);
+    await tapCentered(tester, const Key('unblock-listed-lin-an')); await tester.pumpAndSettle();
+    expect(blocked, isFalse);
+    expect(find.text('恢复的主题'), findsOneWidget);
+    expect(find.text('还没有屏蔽用户。'), findsOneWidget);
+    expect(find.text('林安 · lin-an'), findsNothing);
+  });
+
   testWidgets('proof draft survives switching bottom tabs', (tester) async {
     final dir = Directory.systemTemp.createTempSync('account-draft-test-');
     addTearDown(() => cleanupTemp(dir));
