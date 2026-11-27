@@ -2,7 +2,7 @@
 
 工程根目录是本文件夹。用微信开发者工具导入 `community-mobile/miniprogram`。Windows 已安装微信开发者工具 v2.01.2601082；`project.config.json` 当前使用 `touristappid`，可先做本地导入和编译。L108 已在游客模式实测编译及部分页面，正式 AppID 和真机仍待验证。
 
-讨论页增加了本地数学公式节点生成：`\(行内\)` 与 `$$块级$$` 使用随工程固定的 KaTeX 和小程序适配器，字体也嵌入工程；不能解析、依赖加载失败或超出预算时保留原文。“复制本楼正文”提供含公式源码的原文。该方案已通过纯逻辑及本机 WXML/WXSS 编译器检查，但尚未在微信开发者工具模拟器或真机验证字体、SVG、长公式布局和复制行为，不能据此声称视觉验收通过。第三方来源和许可记录见 `vendor/math/README.md`。
+讨论页增加了本地数学公式节点生成：`\(行内\)` 与 `$$块级$$` 使用随工程固定的 KaTeX 和小程序适配器，字体也嵌入工程；不能解析、依赖加载失败或超出预算时保留原文。“复制本楼正文”提供含公式源码的原文。L109 在微信开发者工具模拟器检查了合成讨论第 3 楼的行内式、两行长矩阵和无法解析的回退原文，并修复矩阵裁切；更多公式、SVG、复制行为及微信真机仍待验证。第三方来源和许可记录见 `vendor/math/README.md`。
 
 `fixtures/demo.json` 与 `community-mobile/contracts/v1/demo.json` 相同；微信运行环境加载 `fixtures/demo.js`，两者由 `test/fixture_runtime.test.js` 检查一致。可在 `app.js` 将 `useFixture` 设为 `true` 做离线演示。默认使用本机网站接口 `http://127.0.0.1:8000` 读取首页、新闻、专题、讨论楼层、问题、来源和搜索；登录、验证、发表证明、引用质疑、修订、举报、本人风评和申诉也共用这些接口。问题和来源保留稳定 ID 与服务端状态；来源页会返回已打开的对应楼层，冷启动时用目标楼层替换来源页。讨论中的块级公式和代码分别在自身横向滚动容器中展示，正文可换行。没有调用 `wx.login`。
 
@@ -70,3 +70,5 @@ Windows 项目根目录可运行以下检查，使用微信开发者工具自带
 ```
 
 测试使用 Node.js 22。测试覆盖共享 ID、撤下/错误状态、公式块、来源返回，以及 `app.json` 路由文件、JSON 配置和 JavaScript 语法检查；这些静态检查不等同于微信开发者工具编译。`participate.test.js`、`read_model.test.js` 会自己拉起隔离网站进程并使用临时 SQLite。可选地设置 `COMMUNITY_LIVE=1` 与 `COMMUNITY_ORIGIN=http://127.0.0.1:8000`，与正在运行的网站核对实时对象。
+
+L109：运行中的开发者工具打开合成讨论 102 第 3 楼后，可在工作区根目录执行 `node community-mobile/scripts/wechat-discussion-layout-check.mjs` 检查楼层正文宽度和该矩阵的垂直裁切；需要已开启 CDP 端口（默认 19222），可用 `WECHAT_CDP_PORT` 覆盖。此项不替代真机或所有公式的视觉验收。详见 `../WINDOWS_WORKLOG_L109.md`。

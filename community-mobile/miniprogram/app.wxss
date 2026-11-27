@@ -9,11 +9,13 @@ page { background: #e8eaed; color: #24292e; font-size: 30rpx; }
 .board { color: #1c86a0; }
 .hot-title { color: #24292e; font-weight: 700; }
 .floor { display: flex; background: #fff; border: 1rpx solid #b7e3ee; margin-bottom: 16rpx; }
-.author { width: 140rpx; background: #e7f6fa; color: #1c86a0; font-weight: 700; padding: 16rpx 12rpx; }
+.author { flex: 0 0 140rpx; box-sizing: border-box; background: #e7f6fa; color: #1c86a0; font-weight: 700; padding: 16rpx 12rpx; }
 .body { flex: 1; min-width: 0; padding: 16rpx; }
-.floor-no { width: 64rpx; color: #2aa8c4; font-weight: 700; text-align: right; padding: 16rpx 8rpx; }
+.floor-no { flex: 0 0 64rpx; box-sizing: border-box; color: #2aa8c4; font-weight: 700; text-align: right; padding: 16rpx 8rpx; }
+.floor-actions .meta { display: inline-block; margin: 12rpx 20rpx 0 0; }
 .formula { max-width: 100%; box-sizing: border-box; overflow-x: auto; white-space: pre; background: #fff; }
 .formula-scroll { width: 100%; white-space: nowrap; }
+.formula-scroll .katex-display { margin: 0; }
 .post-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .content-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .code-block { max-width: 100%; box-sizing: border-box; overflow-x: auto; white-space: pre; font-family: monospace; }

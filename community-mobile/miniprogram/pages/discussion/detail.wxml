@@ -26,14 +26,16 @@
         </block>
         <button wx:for="{{post.attachments}}" wx:for-item="attachment" wx:key="id" size="mini" class="content-link" disabled="{{attachmentBusy}}" data-number="{{post.postNumber}}" data-id="{{attachment.id}}" bindtap="openAttachment">查看附件：{{attachment.name}}</button>
         <button size="mini" data-number="{{post.postNumber}}" bindtap="copyFloorSource">复制本楼正文</button>
+        <view class="floor-actions">
+          <view class="meta">赞同 {{post.likeCount || 0}}</view>
+          <view class="meta" data-number="{{post.postNumber}}" bindtap="likeFloor">赞同这一楼</view>
+          <view class="meta" data-number="{{post.postNumber}}" data-excerpt="{{post.excerpt}}" bindtap="question">提出质疑</view>
+          <view class="meta" data-number="{{post.postNumber}}" bindtap="report">举报这一楼</view>
+          <view class="meta" data-handle="{{post.author.handle}}" bindtap="blockAuthor">屏蔽作者</view>
+        </view>
+        <view wx:if="{{notice}}" class="meta">{{notice}}</view>
       </view>
       <view class="floor-no">{{post.postNumber}}</view>
-      <view class="meta">赞同 {{post.likeCount || 0}}</view>
-      <view class="meta" data-number="{{post.postNumber}}" bindtap="likeFloor">赞同这一楼</view>
-      <view class="meta" data-number="{{post.postNumber}}" data-excerpt="{{post.excerpt}}" bindtap="question">提出质疑</view>
-      <view class="meta" data-number="{{post.postNumber}}" bindtap="report">举报这一楼</view>
-      <view class="meta" data-handle="{{post.author.handle}}" bindtap="blockAuthor">屏蔽作者</view>
-      <view wx:if="{{notice}}" class="meta">{{notice}}</view>
     </view>
   </block>
 </view>
