@@ -17,7 +17,7 @@ function mount() {
   delete require.cache[modulePath];
   require(modulePath);
   const page = Object.assign({}, definition, { data: { ...definition.data },
-    setData(value) { Object.assign(this.data, value); } });
+    setData(value, done) { Object.assign(this.data, value); if (done) done(); } });
   return { page, requests, navigations, app };
 }
 
@@ -178,4 +178,116 @@ test('offline fixture sort uses publication time or activity time with stable ti
   assert.deepEqual(page.data.items.slice(0, 3).map(item => item.id), [101, 102, 103]);
   await page.setSort({ currentTarget: { dataset: { sort: 'new' } } });
   assert.deepEqual(page.data.items.slice(0, 3).map(item => item.id), [102, 103, 104]);
+});
+
+test('return restores the first visible discussion by id after reordered pages and pinned changes', async () => {
+  const { page, requests, navigations } = mount(); const scrolls = [];
+  global.wx.pageScrollTo = options => scrolls.push(options.selector);
+  global.wx.createSelectorQuery = () => ({ in() { return this; }, selectAll() { return this; },
+    boundingClientRect() { return this; }, exec(done) { done([[
+      { bottom: 0, dataset: { id: 101 } }, { bottom: 30, dataset: { id: 102 } },
+      { bottom: 60, dataset: { id: 103 } }
+    ]]); } });
+  const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)], { nextCursor: 'old' }) }); await first;
+  const more = page.loadMore(); requests[1].success({ statusCode: 200, data: response([topic(103), topic(104)]) }); await more;
+  page.openTopic({ currentTarget: { dataset: { id: 103 } } });
+  assert.deepEqual(navigations, ['/pages/discussion/detail?topicId=103&postNumber=1']);
+  page.onHide(); const returned = page.onShow();
+  requests[2].success({ statusCode: 200, data: response([topic(104)], { nextCursor: 'new' }) });
+  await new Promise(setImmediate);
+  assert.match(requests[3].url, /cursor=new/);
+  requests[3].success({ statusCode: 200, data: response([topic(102), topic(103)], { pinned: [] }) }); await returned;
+  assert.deepEqual(page.data.pinned, []);
+  assert.deepEqual(page.data.items.map(item => item.id), [104, 102, 103]);
+  assert.deepEqual(scrolls, ['#community-topic-102']);
+});
+
+test('return after the visible discussion is withdrawn does not scroll to a different topic', async () => {
+  const { page, requests } = mount(); const scrolls = [];
+  global.wx.pageScrollTo = options => scrolls.push(options.selector);
+  const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)]) }); await first;
+  page.openTopic({ currentTarget: { dataset: { id: 102 } } }); page.onHide();
+  const returned = page.onShow(); requests[1].success({ statusCode: 200, data: response([topic(103)]) }); await returned;
+  assert.deepEqual(page.data.items.map(item => item.id), [103]);
+  assert.match(page.data.moreError, /位置.*变化/);
+  assert.deepEqual(scrolls, []);
+});
+
+test('failed page recheck keeps fresh results and does not claim the old position', async () => {
+  const { page, requests } = mount(); const scrolls = [];
+  global.wx.pageScrollTo = options => scrolls.push(options.selector);
+  const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)], { nextCursor: 'old' }) }); await first;
+  const more = page.loadMore(); requests[1].success({ statusCode: 200, data: response([topic(103)]) }); await more;
+  page.openTopic({ currentTarget: { dataset: { id: 103 } } }); page.onHide();
+  const returned = page.onShow();
+  requests[2].success({ statusCode: 200, data: response([topic(102)], { nextCursor: 'new' }) }); await new Promise(setImmediate);
+  requests[3].success({ statusCode: 500, data: { error: { message: '重读失败' } } }); await returned;
+  assert.deepEqual(page.data.items.map(item => item.id), [102]);
+  assert.equal(page.data.nextCursor, 'new'); assert.match(page.data.moreError, /无法恢复/);
+  assert.deepEqual(scrolls, []);
+});
+
+test('late viewport measurement cannot navigate after changing sort', async () => {
+  const { page, requests, navigations } = mount(); let measure;
+  global.wx.createSelectorQuery = () => ({ in() { return this; }, selectAll() { return this; },
+    boundingClientRect() { return this; }, exec(done) { measure = done; } });
+  const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)]) }); await first;
+  page.openTopic({ currentTarget: { dataset: { id: 102 } } });
+  const newer = page.setSort({ currentTarget: { dataset: { sort: 'new' } } });
+  measure([[{ bottom: 20, dataset: { id: 102 } }]]);
+  requests[1].success({ statusCode: 200, data: response([topic(103)], { sort: 'new' }) }); await newer;
+  assert.deepEqual(navigations, []);
+});
+
+test('a discussion can move into pinned and retain its position', async () => {
+  const { page, requests } = mount(); const scrolls = [];
+  global.wx.pageScrollTo = options => scrolls.push(options.selector);
+  const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)]) }); await first;
+  page.openTopic({ currentTarget: { dataset: { id: 102 } } }); page.onHide();
+  const returned = page.onShow();
+  requests[1].success({ statusCode: 200, data: response([topic(103)], { pinned: [topic(102)] }) }); await returned;
+  assert.deepEqual(page.data.pinned.map(item => item.id), [102]);
+  assert.deepEqual(scrolls, ['#community-topic-102']);
+});
+
+test('an expired snapshot during restoration clears the old discussion list', async () => {
+  const { page, requests } = mount(); const scrolls = [];
+  global.wx.pageScrollTo = options => scrolls.push(options.selector);
+  const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)], { nextCursor: 'old' }) }); await first;
+  const more = page.loadMore(); requests[1].success({ statusCode: 200, data: response([topic(103)]) }); await more;
+  page.openTopic({ currentTarget: { dataset: { id: 103 } } }); page.onHide(); const returned = page.onShow();
+  requests[2].success({ statusCode: 200, data: response([topic(102)], { nextCursor: 'new' }) }); await new Promise(setImmediate);
+  requests[3].success({ statusCode: 409, data: { error: { code: 'snapshot_expired' } } }); await returned;
+  assert.equal(page.data.state, 'error'); assert.deepEqual(page.data.pinned, []); assert.deepEqual(page.data.items, []);
+  assert.deepEqual(scrolls, []);
+});
+
+test('a position from a different server is not restored', async () => {
+  const { page, requests, app } = mount(); const scrolls = [];
+  global.wx.pageScrollTo = options => scrolls.push(options.selector);
+  const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)]) }); await first;
+  page.openTopic({ currentTarget: { dataset: { id: 102 } } }); page.onHide();
+  app.globalData.apiBase = 'http://other'; const returned = page.onShow();
+  requests[1].success({ statusCode: 200, data: response([topic(102)]) }); await returned;
+  assert.equal(page.data.state, 'ok'); assert.doesNotMatch(page.data.moreError, /位置/);
+  assert.deepEqual(scrolls, []);
+});
+
+test('a stalled viewport measurement falls back to the clicked discussion once', async () => {
+  const { page, requests, navigations } = mount(); let measure;
+  global.wx.createSelectorQuery = () => ({ in() { return this; }, selectAll() { return this; },
+    boundingClientRect() { return this; }, exec(done) { measure = done; } });
+  const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)]) }); await first;
+  page.openTopic({ currentTarget: { dataset: { id: 102 } } });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  measure([[{ bottom: 20, dataset: { id: 101 } }]]);
+  assert.deepEqual(navigations, ['/pages/discussion/detail?topicId=102&postNumber=1']);
 });

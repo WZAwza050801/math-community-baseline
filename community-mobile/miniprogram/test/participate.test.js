@@ -25,6 +25,40 @@ const password = "fixture-password";
 let child;
 let origin;
 
+test('community return rechecks later pages in the selected sort on an isolated live site', async () => {
+  let definition;
+  const paths = [], scrolls = [], navigations = [];
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.Page = value => { definition = value; };
+  global.wx = { getStorageSync: () => '', navigateTo: options => navigations.push(options.url),
+    pageScrollTo: options => scrolls.push(options.selector), request(options) {
+      const url = new URL(options.url);
+      if (url.pathname === '/api/v1/communities/number-theory') url.searchParams.set('limit', '2');
+      paths.push(url.pathname + url.search);
+      fetch(url, { method: options.method, headers: options.header })
+        .then(async result => options.success({ statusCode: result.status, data: await result.json() }))
+        .catch(error => options.fail(error));
+    }};
+  const modulePath = require.resolve('../pages/community/detail'); delete require.cache[modulePath]; require(modulePath);
+  const page = Object.assign({}, definition, { data: { ...definition.data },
+    setData(value, done) { Object.assign(this.data, value); if (done) done(); } });
+  const initial = page.onLoad({ slug: 'number-theory' }); page.onShow(); await initial;
+  await page.setSort({ currentTarget: { dataset: { sort: 'new' } } });
+  const firstIds = page.data.items.map(item => item.id);
+  assert.ok(page.data.nextCursor);
+  await page.loadMore();
+  const target = page.data.items.find(item => !firstIds.includes(item.id));
+  assert.ok(target);
+  page.openTopic({ currentTarget: { dataset: { id: target.id } } });
+  assert.equal(navigations[0], `/pages/discussion/detail?topicId=${target.id}&postNumber=1`);
+  page.onHide(); await page.onShow();
+  assert.equal(page.data.sort, 'new');
+  assert.ok(page.data.items.some(item => item.id === target.id));
+  assert.deepEqual(scrolls, [`#community-topic-${target.id}`]);
+  assert.ok(paths.filter(path => path.includes('sort=new') && path.includes('cursor=')).length >= 2);
+  page.onUnload();
+});
+
 test('search scope matches the website API and retains scope across pages on an isolated live site', async () => {
   let definition;
   global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });

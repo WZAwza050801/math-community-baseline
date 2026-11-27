@@ -304,7 +304,7 @@ async function main() {
 
   const flutter = spawnSync(
     process.platform === "win32" ? "flutter.bat" : "flutter",
-    ["test", "test/joint_acceptance_test.dart", "--concurrency=1"],
+    ["--no-version-check", "test", "--no-pub", "test/joint_acceptance_test.dart", "--concurrency=1"],
     {
       cwd: appRoot,
       env: {
@@ -371,7 +371,7 @@ async function main() {
 
   const flutterEvidence = spawnSync(
     process.platform === "win32" ? "flutter.bat" : "flutter",
-    ["test", "test/evidence_joint_test.dart", "--concurrency=1"],
+    ["--no-version-check", "test", "--no-pub", "test/evidence_joint_test.dart", "--concurrency=1"],
     { cwd: appRoot, env: { ...process.env, COMMUNITY_ORIGIN: origin, COMMUNITY_BASIS_EVENT_ID: basis.eventId,
       COMMUNITY_DECISION_EVENT_ID: conclusion.eventId }, encoding: "utf8", shell: process.platform === "win32",
       timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
