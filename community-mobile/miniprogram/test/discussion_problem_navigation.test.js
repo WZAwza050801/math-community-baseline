@@ -114,6 +114,22 @@ test('problem and its evidence keep the visited floor rather than the first link
   ]);
 });
 
+test('problem offers every associated floor while preserving the return floor', async () => {
+  const problem = { ...demo.problemQA, discussions: [
+    { topicId: 101, postNumber: 1 }, { topicId: 102, postNumber: 3 }
+  ] };
+  const { page, navigation } = mount('../pages/problems/detail', problem);
+  await page.onLoad({ uid: 'Q-A', topicId: '102', postNumber: '4' });
+  assert.equal(page.data.returningToOrigin, true);
+  assert.deepEqual(page.data.otherDiscussions.map((item) => [item.topicId, item.postNumber]), [[101, 1], [102, 3]]);
+  page.openRelatedFloor({ currentTarget: { dataset: { topic: 101, post: 1 } } });
+  assert.deepEqual(navigation, ['/pages/discussion/detail?topicId=101&postNumber=1']);
+  page.openRelatedFloor({ currentTarget: { dataset: { topic: 999, post: 1 } } });
+  page.onHide();
+  page.openRelatedFloor({ currentTarget: { dataset: { topic: 102, post: 3 } } });
+  assert.equal(navigation.length, 1);
+});
+
 test('unrelated or invalid return context does not replace a published association', async () => {
   for (const query of [
     { uid: 'Q-A', topicId: '999', postNumber: '4' },

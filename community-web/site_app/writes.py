@@ -18,7 +18,7 @@ from fastapi.templating import Jinja2Templates
 
 from site_app.db import hash_password, reindex
 from site_app.errors import ApiError
-from site_app.read_api import _basis_source_available, _public_topic, derived_overall, problem_detail, problem_list
+from site_app.read_api import _basis_source_available, _public_floor, _public_topic, derived_overall, problem_detail, problem_list
 
 _pages = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 STATE_LABELS = {
@@ -449,6 +449,17 @@ def install(app: FastAPI) -> None:
             user = _require_user(conn, request)
             return _run(conn, lambda: _add_event(conn, user, uid, payload))
 
+    @app.post("/api/v1/staff/problems/{uid}/discussion-links")
+    async def add_discussion_link(uid: str, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "archive_editor")
+            if not request.headers.get("authorization", "").lower().startswith("bearer "):
+                raise ApiError(403, "forbidden", "请使用编辑账号的授权会话。")
+            result = _run(conn, lambda: _link_problem_discussion(conn, user, uid, payload))
+        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+
     @app.get("/staff/problems")
     def staff_problems(request: Request):
         with _db(request) as conn:
@@ -465,7 +476,33 @@ def install(app: FastAPI) -> None:
             if user is None or "archive_editor" not in set(json.loads(user["roles"])):
                 return RedirectResponse(f"/login?next=/staff/problems/{uid}", status_code=303)
             item = problem_detail(conn, "", uid)
-        return _html(request, "staff_problem.html", {"item": item, "intent": _new_intent(), "evidenceChainSupported": True})
+            csrf = user["csrf"]
+        response = _html(request, "staff_problem.html", {"item": item, "intent": _new_intent(), "evidenceChainSupported": True,
+                                                          "discussionLinkSupported": True, "linkCsrf": csrf})
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.post("/staff/problems/{uid}/discussion-links")
+    async def staff_discussion_link(uid: str, request: Request):
+        payload = await _body(request)
+        with _db(request) as conn:
+            user = _require_user(conn, request)
+            _require_role(user, "archive_editor")
+            _check_staff_csrf(user, {"csrf": payload.get("linkCsrf")})
+            try:
+                result = _run(conn, lambda: _link_problem_discussion(conn, user, uid, payload))
+                message = "已关联公开讨论楼层。" if result["created"] else "该楼层已经关联。"
+                status = 200
+            except ApiError as exc:
+                message, status = exc.message, exc.status
+            item = problem_detail(conn, "", uid)
+            response = _html(request, "staff_problem.html", {
+                "item": item, "intent": _new_intent(), "evidenceChainSupported": True,
+                "discussionLinkSupported": True, "linkCsrf": user["csrf"],
+                "linkDraft": payload, "message": message,
+            }, status=status)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.post("/staff/problems/{uid}/events")
     async def staff_problem_event(uid: str, request: Request):
@@ -479,19 +516,28 @@ def install(app: FastAPI) -> None:
                 item = problem_detail(conn, "", uid)
         except ApiError as exc:
             with _db(request) as conn:
+                viewer = _optional_user(conn, request)
                 try:
                     item = problem_detail(conn, "", uid)
                 except ApiError:
                     item = None
+                can_link = viewer is not None and "archive_editor" in set(json.loads(viewer["roles"]))
             response = _html(
                 request,
                 "staff_problem.html",
-                {"item": item, "intent": payload.get("intentId") or _new_intent(), "message": exc.message, "draft": payload, "evidenceChainSupported": True},
+                {"item": item, "intent": payload.get("intentId") or _new_intent(), "message": exc.message,
+                 "draft": payload, "evidenceChainSupported": True, "discussionLinkSupported": can_link,
+                 "linkCsrf": viewer["csrf"] if can_link else ""},
                 status=exc.status,
             )
             response.headers["Cache-Control"] = "private, no-store"
             return response
-        return _html(request, "staff_problem.html", {"item": item, "intent": _new_intent(), "message": "已记入时间线。", "evidenceChainSupported": True})
+        can_link = "archive_editor" in set(json.loads(user["roles"]))
+        response = _html(request, "staff_problem.html", {"item": item, "intent": _new_intent(), "message": "已记入时间线。",
+                         "evidenceChainSupported": True, "discussionLinkSupported": can_link,
+                         "linkCsrf": user["csrf"] if can_link else ""})
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.get("/login")
     def login_page(request: Request, next: str = "/account"):
@@ -1783,6 +1829,35 @@ def _publish_news(conn, news_id: str, payload: dict, *, withdraw: bool) -> dict:
     _notify_changed_archive_problems(conn, previously_verified)
     reindex(conn)
     return {"newsId": news_id, "state": state, "version": current["version"] + 1}
+
+
+def _link_problem_discussion(conn, user, uid: str, payload: dict) -> dict:
+    if conn.execute("SELECT 1 FROM problems WHERE problem_uid = ?", (uid,)).fetchone() is None:
+        raise ApiError(404, "not_found", "没有这个公开问题。")
+    values = []
+    for field in ("topicId", "postNumber"):
+        raw = payload.get(field)
+        if isinstance(raw, bool) or not isinstance(raw, (str, int)) or not re.fullmatch(r"[0-9]{1,15}", str(raw)):
+            raise ApiError(422, "invalid_field", "请填写有效的讨论和楼层编号。", {field: "请填写正整数。"})
+        value = int(raw)
+        if value < 1:
+            raise ApiError(422, "invalid_field", "请填写有效的讨论和楼层编号。", {field: "请填写正整数。"})
+        values.append(value)
+    topic_id, post_number = values
+    if not _public_floor(conn, topic_id, post_number):
+        raise ApiError(404, "not_found", "这个公开讨论楼层不可用。")
+    previous = conn.execute(
+        "SELECT post_number FROM topic_problems WHERE problem_uid = ? AND topic_id = ?", (uid, topic_id)
+    ).fetchone()
+    if previous is not None:
+        if previous["post_number"] != post_number:
+            raise ApiError(409, "link_conflict", "该讨论已有原关联楼层，请先人工核对。")
+        return {"problemUid": uid, "topicId": topic_id, "postNumber": post_number, "created": False}
+    conn.execute("INSERT INTO topic_problems (problem_uid, topic_id, post_number) VALUES (?, ?, ?)",
+                 (uid, topic_id, post_number))
+    conn.execute("INSERT INTO archive_editor_topic_links (problem_uid, topic_id, post_number, actor_id, created_at) "
+                 "VALUES (?, ?, ?, ?, ?)", (uid, topic_id, post_number, user["forum_user_id"], _now()))
+    return {"problemUid": uid, "topicId": topic_id, "postNumber": post_number, "created": True}
 
 
 def _add_event(conn, user, uid: str, payload: dict) -> dict:

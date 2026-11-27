@@ -197,6 +197,24 @@ async function main() {
   assert.equal(source.id, demo.floor.sourceId);
   assert.equal(source.problemUid, problem.problemUid);
 
+  const staffLogin = await request(origin, null, {
+    method: "POST", path: "/api/v1/auth/login",
+    json: { email: "r@campus.example", password: "fixture-password" },
+  });
+  const staff = loginSession(createSession(), staffLogin);
+  const newLink = await request(origin, staff, { method: "POST", path: "/api/v1/staff/problems/Q-A/discussion-links",
+    json: { topicId: 101, postNumber: 1 } });
+  assert.equal(newLink.created, true);
+  const linkedProblem = await request(origin, null, { path: "/api/v1/problems/Q-A" });
+  assert.deepEqual(linkedProblem.discussions.map((item) => [item.topicId, item.postNumber]), [[101, 1], [102, 3]]);
+  const miniLinked = problemView(linkedProblem);
+  assert.equal(miniLinked.floorTopic, 101);
+  assert.deepEqual(miniLinked.otherDiscussions.map((item) => [item.topicId, item.postNumber]), [[102, 3]]);
+  const webLinked = await getPage(origin, "/problems/Q-A", null);
+  assert.ok(webLinked.includes('href="/discussions/101?postNumber=1#post-1"'));
+  assert.ok(webLinked.includes('href="/discussions/102?postNumber=3#post-3"'));
+  assert.equal(linkedProblem.overallStatus, "pending_verification");
+
   const miniProof = proofBody({
     communityId: "number-theory",
     title: miniTitle,
@@ -268,11 +286,6 @@ async function main() {
   const afterBothWrites = await request(origin, null, { path: "/api/v1/problems/Q-A" });
   assert.equal(afterBothWrites.overallStatus, "pending_verification");
 
-  const staffLogin = await request(origin, null, {
-    method: "POST", path: "/api/v1/auth/login",
-    json: { email: "r@campus.example", password: "fixture-password" },
-  });
-  const staff = loginSession(createSession(), staffLogin);
   const commonEvidence = { occurredOn: "2026-11-24", datePrecision: "day", scope: "overall",
     statementRef: "Q-A 原题", sourceHref: "/sources/source-01", verificationStatus: "accepted" };
   const basis = await request(origin, staff, { method: "POST", path: "/api/v1/staff/problems/Q-A/events",
@@ -314,6 +327,7 @@ async function main() {
     contentBlocks: { codeAndFormulaMatchWebsite: true },
     attachments: { floor: '102#3', ids: attachmentIds, websiteAndMiniMetadataMatch: true },
     problem: { uid: problem.problemUid, statusAfterBothWrites: afterBothWrites.overallStatus },
+    archiveDiscussionLinks: { ids: ['101#1', '102#3'], websiteAndMiniAndFlutterMatch: true },
     evidence: { basisId: basis.eventId, decisionId: conclusion.eventId, before: verified.overallStatus,
       after: afterWithdrawal.overallStatus, sameAcrossClients: true },
     source: { id: source.id, problemUid: source.problemUid },

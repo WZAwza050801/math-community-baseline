@@ -7,6 +7,22 @@
   <h1>{{ item.title }}</h1>
   <p class="state">{{ item.overallStatusLabel }}</p>
   {% if message %}<p class="state">{{ message }}</p>{% endif %}
+  {% if discussionLinkSupported | default(false) %}
+  {% set linkDraft = linkDraft | default({}) %}
+  <h2>关联公开讨论</h2>
+  <p class="meta">将已编目的问题关联到原讨论楼层，保留已有链接。关联不代表数学结论已核验。</p>
+  <ul>
+    {% for link in item.discussions %}
+    <li><a href="{{ link.publicUrl }}">讨论 {{ link.topicId }} · 第 {{ link.postNumber }} 楼</a></li>
+    {% else %}<li class="empty">还没有公开讨论关联。</li>{% endfor %}
+  </ul>
+  <form class="stack" method="post" action="/staff/problems/{{ item.problemUid }}/discussion-links">
+    <input type="hidden" name="linkCsrf" value="{{ linkCsrf }}">
+    <label>讨论编号 <input name="topicId" inputmode="numeric" required value="{{ linkDraft.topicId | default('') }}"></label>
+    <label>原楼层 <input name="postNumber" inputmode="numeric" required value="{{ linkDraft.postNumber | default('') }}"></label>
+    <button type="submit">关联公开楼层</button>
+  </form>
+  {% endif %}
   <h2>已有事件</h2>
   <ul>
     {% for event in item.events %}

@@ -47,6 +47,8 @@ void main() {
       final problem = await api.getPublic('/api/v1/problems/Q-A');
       expect(problem['problemUid'], 'Q-A');
       expect(problem['overallStatus'], 'pending_verification');
+      expect((problem['discussions'] as List).map((item) =>
+          [(item as Map)['topicId'], item['postNumber']]).toList(), [[101, 1], [102, 3]]);
       final source = await api.getPublic('/api/v1/sources/source-01');
       expect(source['id'], 'source-01');
       expect(source['problemUid'], problem['problemUid']);

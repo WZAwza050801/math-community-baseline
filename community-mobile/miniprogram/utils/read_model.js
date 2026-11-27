@@ -138,14 +138,18 @@ function sourceView(payload, message) {
 
 function problemView(payload, message, origin) {
   if (!payload) {
-    return { item: null, message: message || "没有这个公开问题。", sourceId: "", floorTopic: null, floorPost: null, returningToOrigin: false };
+    return { item: null, message: message || "没有这个公开问题。", sourceId: "", floorTopic: null, floorPost: null, returningToOrigin: false, otherDiscussions: [] };
   }
   const source = (payload.sources || [])[0] || null;
-  const discussions = Array.isArray(payload.discussions) ? payload.discussions : [];
+  const discussions = Array.isArray(payload.discussions) ? payload.discussions.filter((item) => item &&
+    Number.isSafeInteger(item.topicId) && item.topicId > 0 &&
+    Number.isSafeInteger(item.postNumber) && item.postNumber > 0) : [];
   const returningToOrigin = Boolean(origin && Number.isSafeInteger(origin.topicId) && origin.topicId > 0 &&
     Number.isSafeInteger(origin.postNumber) && origin.postNumber > 0 &&
     discussions.some((item) => item.topicId === origin.topicId));
   const floor = returningToOrigin ? origin : discussions[0] || null;
+  const otherDiscussions = discussions.filter((item) => !floor || item.topicId !== floor.topicId || item.postNumber !== floor.postNumber)
+    .map((item) => ({ topicId: item.topicId, postNumber: item.postNumber, key: `${item.topicId}-${item.postNumber}` }));
   const events = Array.isArray(payload.events) ? payload.events : [];
   const superseded = Object.create(null);
   for (const event of events) {
@@ -195,7 +199,8 @@ function problemView(payload, message, origin) {
     sourceId: source ? source.id : "",
     floorTopic: floor ? floor.topicId : null,
     floorPost: floor ? floor.postNumber : null,
-    returningToOrigin
+    returningToOrigin,
+    otherDiscussions
   };
 }
 

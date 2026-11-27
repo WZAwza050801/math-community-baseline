@@ -16,9 +16,9 @@ function positiveId(value) {
 }
 
 Page({
-  data: { item: null, message: "", sourceId: "", floorTopic: null, floorPost: null, returningToOrigin: false, showNewsFallback: false },
+  data: { item: null, message: "", sourceId: "", floorTopic: null, floorPost: null, returningToOrigin: false, otherDiscussions: [], showNewsFallback: false },
   ...readLifecycle(
-    { item: null, message: "正在核查问题…", sourceId: "", floorTopic: null, floorPost: null, returningToOrigin: false },
+    { item: null, message: "正在核查问题…", sourceId: "", floorTopic: null, floorPost: null, returningToOrigin: false, otherDiscussions: [] },
     problemView(null, "数据来源已变化，请重试。")
   ),
   onLoad(query) {
@@ -84,5 +84,12 @@ Page({
       }
     }
     wx.navigateTo({ url: `/pages/discussion/detail?topicId=${this.data.floorTopic}&postNumber=${this.data.floorPost}` });
+  },
+  openRelatedFloor(event) {
+    if (!this.readVisible || this.data.readLoading) return;
+    const topic = positiveId(event.currentTarget.dataset.topic);
+    const post = positiveId(event.currentTarget.dataset.post);
+    if (!this.data.otherDiscussions.some((item) => item.topicId === topic && item.postNumber === post)) return;
+    wx.navigateTo({ url: `/pages/discussion/detail?topicId=${topic}&postNumber=${post}` });
   }
 });

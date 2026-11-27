@@ -228,6 +228,15 @@ CREATE TABLE IF NOT EXISTS topic_problems (
   PRIMARY KEY (problem_uid, topic_id)
 );
 
+CREATE TABLE IF NOT EXISTS archive_editor_topic_links (
+  problem_uid TEXT NOT NULL,
+  topic_id INTEGER NOT NULL,
+  post_number INTEGER NOT NULL,
+  actor_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (problem_uid, topic_id)
+);
+
 CREATE TABLE IF NOT EXISTS cards (
   card_uid TEXT PRIMARY KEY,
   problem_uid TEXT,
@@ -724,6 +733,7 @@ def _clear(conn: sqlite3.Connection) -> None:
         "sessions",
         "account_closures",
         "list_snapshot",
+        "archive_editor_topic_links",
         "topic_problems",
         "attachments",
         "posts",

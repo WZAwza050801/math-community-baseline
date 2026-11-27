@@ -711,7 +711,9 @@ def _topic_problems(conn: sqlite3.Connection, topic_id: int) -> list[str]:
         row["problem_uid"]
         for row in conn.execute(
             "SELECT tp.problem_uid FROM topic_problems tp JOIN problems p ON p.problem_uid = tp.problem_uid "
-            "WHERE tp.topic_id = ? ORDER BY tp.problem_uid",
+            "WHERE tp.topic_id = ? AND (tp.post_number IS NULL OR EXISTS ("
+            "SELECT 1 FROM posts post WHERE post.topic_id=tp.topic_id "
+            "AND post.post_number=tp.post_number AND post.state='published')) ORDER BY tp.problem_uid",
             (topic_id,),
         )
     ]
