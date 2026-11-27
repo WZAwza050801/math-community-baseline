@@ -1,4 +1,4 @@
-const demo = require("../fixtures/demo.json");
+const demo = require("../fixtures/demo.js");
 
 function floorRoute(topicId, postNumber) {
   return `/pages/discussion/detail?topicId=${topicId}&postNumber=${postNumber}`;
