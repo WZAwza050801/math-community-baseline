@@ -61,7 +61,7 @@ Page({
     this.loadedServer = ticket.server;
     this.loadedFixture = ticket.fixture;
     this.setData({ name: body.name, description: typeof body.description === 'string' ? body.description : '',
-      pinned, items, nextCursor: body.nextCursor, state: pinned.length || items.length ? 'ok' : 'empty',
+      pinned, items, nextCursor: body.nextCursor, state: pinned.length || items.length || body.nextCursor ? 'ok' : 'empty',
       message: '', loadingMore: false, moreError: '', readLoading: false });
   },
   current() {
@@ -91,11 +91,16 @@ Page({
       }
       return;
     }
-    const seen = new Set([...this.data.pinned, ...this.data.items].map(item => item.id));
-    const additional = uniqueTopics([...result.body.pinned, ...result.body.items], seen);
+    const seen = new Set();
+    const pinned = uniqueTopics(result.body.pinned, seen);
+    const retained = uniqueTopics(this.data.items, seen);
+    const additional = uniqueTopics(result.body.items, seen);
+    const items = retained.concat(additional);
     const repeated = result.body.nextCursor === cursor;
-    this.setData({ items: this.data.items.concat(additional), loadingMore: false,
-      nextCursor: repeated ? null : result.body.nextCursor, moreError: repeated ? '专题分页异常，请刷新。' : '' });
+    const nextCursor = repeated ? null : result.body.nextCursor;
+    this.setData({ pinned, items, loadingMore: false, nextCursor,
+      state: pinned.length || items.length || nextCursor ? 'ok' : 'empty',
+      moreError: repeated ? '专题分页异常，请刷新。' : '' });
   },
   back() { wx.navigateBack({ delta: 1 }); },
   compose() {

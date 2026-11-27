@@ -25,6 +25,41 @@ const password = "fixture-password";
 let child;
 let origin;
 
+test('community pagination removes a pinned topic withdrawn on the isolated live site', async () => {
+  let definition;
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.Page = value => { definition = value; };
+  global.wx = {
+    getStorageSync: () => '',
+    request(options) {
+      const url = new URL(options.url);
+      if (url.pathname === '/api/v1/communities/number-theory') url.searchParams.set('limit', '2');
+      fetch(url, { method: options.method, headers: options.header })
+        .then(async result => options.success({ statusCode: result.status, data: await result.json() }))
+        .catch(error => options.fail(error));
+    }
+  };
+  const modulePath = require.resolve('../pages/community/detail'); delete require.cache[modulePath]; require(modulePath);
+  const page = Object.assign({}, definition, { data: { ...definition.data },
+    setData(value) { Object.assign(this.data, value); } });
+  const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow(); await loaded;
+  assert.equal(page.data.state, 'ok'); assert.ok(page.data.pinned.some(item => item.id === 101));
+  assert.ok(page.data.nextCursor);
+  const setState = state => execFileSync('uv', ['run', '--locked', 'python', '-c',
+    'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("UPDATE topics SET state=? WHERE id=101", (sys.argv[2],)); c.commit(); c.close()',
+    dbPath, state], { cwd: webRoot, stdio: 'pipe' });
+  try {
+    setState('withdrawn');
+    await page.loadMore();
+    assert.equal(page.data.state, 'ok');
+    assert.equal(page.data.pinned.some(item => item.id === 101), false);
+    assert.equal(page.data.items.some(item => item.id === 101), false);
+  } finally {
+    setState('published');
+    page.onUnload();
+  }
+});
+
 test("discussion attachment reads synthetic bytes and stops after floor withdrawal", async () => {
   let definition;
   const downloads = [];

@@ -1,6 +1,6 @@
 # 跨端首版验收回执（L9）
 
-> **当前入口（2026-11-27，L131）：**下方 L9 和各轮记录均是历史回执。Windows 已安装开发者工具 Nightly 2.01.2601082，游客项目已编译并实测部分页面；仍未验正式 AppID、微信真机及完整人工旅程。当前代码演示站为 `http://localhost:8999`；未启动时双击 `../community-web/start-demo-8999.cmd`。微信开发工具的“我的 → 本机演示连接”当前选择 8999。网站和小程序共用该端口的本机合成数据库，不与 8000 或 8998 同步。Android 模拟器专用 8999 APK 及实际阅读结果见 `WINDOWS_WORKLOG_L130.md`，专题页面与自动返回限制见 `WINDOWS_WORKLOG_L131.md`。
+> **当前入口（2026-11-27，L132）：**下方 L9 和各轮记录均是历史回执。Windows 已安装开发者工具 Nightly 2.01.2601082，游客项目已编译并实测部分页面；仍未验正式 AppID、微信真机及完整人工旅程。当前代码演示站为 `http://localhost:8999`；未启动时双击 `../community-web/start-demo-8999.cmd`。微信开发工具的“我的 → 本机演示连接”当前选择 8999。网站和小程序共用该端口的本机合成数据库，不与 8000 或 8998 同步。Android 模拟器新版 8999 APK 及专题走查见 `WINDOWS_WORKLOG_L132.md`；微信自动返回限制见 `WINDOWS_WORKLOG_L131.md`。
 >
 > 代码原目录是 `community-web/`、`community-mobile/`；`community-local-baseline/` 是独立本地 Git 快照，服务器是另一份独立检出，三者不自动同步。Mac/iOS、实体 Android、微信真机、真实论坛与邮件及正式服务仍需分别具备条件并验收；这些历史回执不代表正式部署或发布。
 

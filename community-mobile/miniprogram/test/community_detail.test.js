@@ -93,6 +93,23 @@ test('a withdrawn community clears visible topics during pagination', async () =
   page.openTopic({ currentTarget: { dataset: { id: 102 } } }); assert.deepEqual(navigations, []);
 });
 
+test('pagination replaces pinned topics when the server no longer exposes them', async () => {
+  const { page, requests } = mount();
+  const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)], { nextCursor: 'next' }) }); await loaded;
+  assert.deepEqual(page.data.pinned.map(x => x.id), [101]);
+  const more = page.loadMore();
+  requests[1].success({ statusCode: 200, data: response([topic(103)], { pinned: [] }) }); await more;
+  assert.deepEqual(page.data.pinned, []); assert.deepEqual(page.data.items.map(x => x.id), [102, 103]);
+});
+
+test('a page without visible items but with a cursor is not reported as an empty community', async () => {
+  const { page, requests } = mount();
+  const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([], { pinned: [], nextCursor: 'next' }) }); await loaded;
+  assert.equal(page.data.state, 'ok'); assert.equal(page.data.nextCursor, 'next');
+});
+
 test('late pagination after leaving cannot overwrite the refreshed community', async () => {
   const { page, requests } = mount();
   const loaded = page.onLoad({ slug: 'number-theory' }); page.onShow();

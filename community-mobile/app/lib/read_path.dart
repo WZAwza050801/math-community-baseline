@@ -2625,8 +2625,13 @@ class CommunityTab extends StatefulWidget {
   State<CommunityTab> createState() => _CommunityTabState();
 }
 
-class _CommunityTabState extends State<CommunityTab> {
-  late List<Map<String, dynamic>> communities = widget.bundle.communities;
+bool _validCommunitySlug(Object? value) => value is String &&
+    RegExp(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$').hasMatch(value);
+
+class _CommunityTabState extends State<CommunityTab>
+    with RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<CommunityTab> {
+  late List<Map<String, dynamic>> communities =
+      widget.api == null ? widget.bundle.communities : [];
   String? error;
   bool loading = false;
 
@@ -2636,9 +2641,26 @@ class _CommunityTabState extends State<CommunityTab> {
     reload();
   }
 
+  @override
+  void didUpdateWidget(covariant CommunityTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.api != widget.api) {
+      _readEpoch++;
+      if (widget.api == null) {
+        communities = widget.bundle.communities;
+        error = null;
+        loading = false;
+      } else {
+        reload();
+      }
+    }
+  }
+
+  @override
   Future<void> reload() async {
     final api = widget.api;
     if (api == null) return;
+    final epoch = ++_readEpoch;
     setState(() {
       communities = [];
       error = null;
@@ -2646,25 +2668,35 @@ class _CommunityTabState extends State<CommunityTab> {
     });
     try {
       final body = await api.getPublic('/api/v1/communities');
-      final groups = (body['groups'] as List? ?? const [])
-          .cast<Map<String, dynamic>>();
-      if (!mounted) return;
+      final groups = body['groups'];
+      if (groups is! List) throw const FormatException('invalid groups');
+      final entries = <Map<String, dynamic>>[];
+      final seen = <String>{};
+      for (final group in groups) {
+        if (group is! Map || group['name'] is! String || group['communities'] is! List) {
+          throw const FormatException('invalid group');
+        }
+        for (final item in group['communities'] as List) {
+          if (item is! Map<String, dynamic> || item['name'] is! String ||
+              (item['name'] as String).isEmpty || !_validCommunitySlug(item['slug'])) {
+            throw const FormatException('invalid community');
+          }
+          if (seen.add(item['slug'] as String)) entries.add(item);
+        }
+      }
+      if (!mounted || epoch != _readEpoch || widget.api != api) return;
       setState(() {
-        communities = [
-          for (final group in groups)
-            ...(group['communities'] as List? ?? const [])
-                .cast<Map<String, dynamic>>(),
-        ];
+        communities = entries;
         loading = false;
       });
     } on ApiException catch (exc) {
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch || widget.api != api) return;
       setState(() {
         error = exc.message;
         loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch || widget.api != api) return;
       setState(() {
         error = '专题暂时不能读取，请重试。';
         loading = false;
@@ -2690,12 +2722,18 @@ class _CommunityTabState extends State<CommunityTab> {
           ListTile(
             key: Key('community-${item['slug']}'),
             title: Text(item['name'] as String),
-            onTap: () => _pushRestorableRoute(context, {
-              'type': 'community',
-              'slug': item['slug'] as String,
-              'name': item['name'] as String,
-              'empty': item['empty'] == true,
-            }),
+            onTap: () {
+              if (loading || error != null || _readRoute?.isCurrent != true ||
+                  !communities.any((row) => row['slug'] == item['slug'])) {
+                return;
+              }
+              _pushRestorableRoute(context, {
+                'type': 'community',
+                'slug': item['slug'] as String,
+                'name': item['name'] as String,
+                'empty': item['empty'] == true,
+              });
+            },
           ),
       ],
     );
@@ -2722,55 +2760,151 @@ class CommunityPage extends StatefulWidget {
   State<CommunityPage> createState() => _CommunityPageState();
 }
 
-class _CommunityPageState extends State<CommunityPage> {
+class _CommunityPageState extends State<CommunityPage>
+    with RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<CommunityPage> {
   Map<String, dynamic>? community;
   String? error;
   bool loading = false;
+  bool loadingMore = false;
+  String? moreError;
+
+  Map<String, dynamic> fixtureCommunity() {
+    final matching = widget.bundle.communities.where((item) => item['slug'] == widget.slug);
+    final base = matching.isEmpty
+        ? <String, dynamic>{'slug': widget.slug, 'name': widget.name, 'description': ''}
+        : Map<String, dynamic>.from(matching.first);
+    final items = widget.bundle.topTopics.where((topic) => topic['communitySlug'] == widget.slug).toList();
+    return {...base, 'topicsState': 'ok', 'pinned': <Map<String, dynamic>>[],
+      'items': items, 'nextCursor': null, 'empty': items.isEmpty};
+  }
+
+  Map<String, dynamic> checkedCommunity(Map<String, dynamic> body) {
+    if (body['slug'] != widget.slug || body['name'] is! String || (body['name'] as String).isEmpty ||
+        !['ok', 'unavailable'].contains(body['topicsState']) || body['pinned'] is! List || body['items'] is! List ||
+        !body.containsKey('nextCursor') || (body['nextCursor'] != null &&
+          (body['nextCursor'] is! String || (body['nextCursor'] as String).isEmpty))) {
+      throw const FormatException('invalid community response');
+    }
+    for (final topic in [...body['pinned'] as List, ...body['items'] as List]) {
+      if (topic is! Map<String, dynamic> || topic['id'] is! int || (topic['id'] as int) < 1 ||
+          (topic['id'] as int) > 9007199254740991 || topic['title'] is! String ||
+          (topic['title'] as String).isEmpty || topic['communitySlug'] != widget.slug) {
+        throw const FormatException('invalid community topic');
+      }
+    }
+    return body;
+  }
+
+  List<Map<String, dynamic>> uniqueTopics(List items, Set<int> seen) => [
+    for (final item in items.cast<Map<String, dynamic>>())
+      if (seen.add(item['id'] as int)) item,
+  ];
 
   @override
   void initState() {
     super.initState();
-    if (widget.api == null) {
-      community = widget.empty
-          ? widget.bundle.raw['emptyCommunity'] as Map<String, dynamic>
-          : {
-              'name': widget.name,
-              'description': '',
-              'empty': false,
-              'pinned': [],
-              'items': [],
-            };
-    }
+    if (widget.api == null) community = fixtureCommunity();
     reload();
   }
 
+  @override
+  void didUpdateWidget(covariant CommunityPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.api != widget.api || oldWidget.slug != widget.slug) {
+      _readEpoch++;
+      if (widget.api == null) {
+        community = fixtureCommunity();
+        error = null;
+        loading = false;
+        loadingMore = false;
+        moreError = null;
+      } else {
+        reload();
+      }
+    }
+  }
+
+  @override
   Future<void> reload() async {
     final api = widget.api;
     if (api == null) return;
+    final epoch = ++_readEpoch;
     setState(() {
       community = null;
       error = null;
       loading = true;
+      loadingMore = false;
+      moreError = null;
     });
     try {
-      final body = await api.getPublic('/api/v1/communities/${widget.slug}');
-      if (!mounted) return;
+      if (!_validCommunitySlug(widget.slug)) throw const FormatException('invalid slug');
+      final body = checkedCommunity(await api.getPublic('/api/v1/communities/${Uri.encodeComponent(widget.slug)}'));
+      if (!mounted || epoch != _readEpoch || widget.api != api) return;
+      if (body['topicsState'] != 'ok') throw ApiException(503, '专题讨论暂时不能核对，请稍后重试。');
+      final seen = <int>{};
+      final pinned = uniqueTopics(body['pinned'] as List, seen);
+      final items = uniqueTopics(body['items'] as List, seen);
       setState(() {
-        community = body;
+        community = {...body, 'pinned': pinned, 'items': items,
+          'empty': pinned.isEmpty && items.isEmpty && body['nextCursor'] == null};
         loading = false;
       });
     } on ApiException catch (exc) {
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch || widget.api != api) return;
       setState(() {
         error = exc.message;
         loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || epoch != _readEpoch || widget.api != api) return;
       setState(() {
         error = '专题暂时不能读取，请重试。';
         loading = false;
       });
+    }
+  }
+
+  Future<void> loadMore() async {
+    final api = widget.api;
+    final current = community;
+    final cursor = current?['nextCursor'];
+    if (api == null || current == null || cursor is! String || cursor.isEmpty || loadingMore || loading ||
+        _readRoute?.isCurrent != true) {
+      return;
+    }
+    final epoch = _readEpoch;
+    setState(() { loadingMore = true; moreError = null; });
+    try {
+      final body = checkedCommunity(await api.getPublic(
+        '/api/v1/communities/${Uri.encodeComponent(widget.slug)}?cursor=${Uri.encodeQueryComponent(cursor)}'));
+      if (!mounted || epoch != _readEpoch || widget.api != api) return;
+      if (body['topicsState'] != 'ok') throw ApiException(503, '专题讨论暂时不可用。');
+      final seen = <int>{};
+      final pinned = uniqueTopics(body['pinned'] as List, seen);
+      final items = uniqueTopics(current['items'] as List, seen);
+      final extra = uniqueTopics(body['items'] as List, seen);
+      final repeated = body['nextCursor'] == cursor;
+      final next = repeated ? null : body['nextCursor'];
+      setState(() {
+        community = {...current, 'pinned': pinned, 'items': [...items, ...extra],
+          'nextCursor': next, 'empty': pinned.isEmpty && items.isEmpty && extra.isEmpty && next == null};
+        loadingMore = false;
+        moreError = repeated ? '专题分页异常，请刷新。' : null;
+      });
+    } on ApiException catch (exc) {
+      if (!mounted || epoch != _readEpoch || widget.api != api) return;
+      setState(() {
+        loadingMore = false;
+        if ([403, 404, 503].contains(exc.status) || (exc.status == 409 && exc.code == 'snapshot_expired')) {
+          community = null;
+          error = '专题讨论已变化或暂时不可用，请刷新。';
+        } else {
+          moreError = exc.message;
+        }
+      });
+    } catch (_) {
+      if (!mounted || epoch != _readEpoch || widget.api != api) return;
+      setState(() { loadingMore = false; moreError = '加载更多失败，请重试。'; });
     }
   }
 
@@ -2779,7 +2913,7 @@ class _CommunityPageState extends State<CommunityPage> {
     final item = community;
     if (item == null) {
       return Scaffold(
-        appBar: AppBar(title: Text(widget.name)),
+        appBar: AppBar(title: const Text('专题')),
         body: Center(
           child: loading
               ? const CircularProgressIndicator()
@@ -2798,7 +2932,6 @@ class _CommunityPageState extends State<CommunityPage> {
         .cast<Map<String, dynamic>>();
     final topics = (item['items'] as List? ?? const [])
         .cast<Map<String, dynamic>>();
-    final unavailable = item['topicsState'] == 'unavailable';
     return Scaffold(
       appBar: AppBar(title: Text(item['name'] as String? ?? widget.name)),
       body: ListView(
@@ -2807,28 +2940,30 @@ class _CommunityPageState extends State<CommunityPage> {
           if ((item['description'] as String?)?.isNotEmpty == true &&
               !(item['empty'] == true && item['description'] == '这个专题还没有公开主题。'))
             ListTile(title: Text(item['description'] as String)),
-          if (unavailable) const ListTile(title: Text('讨论暂时不能核对，请稍后重试。')),
           if (widget.api != null)
             ListTile(
               key: const Key('reload-community'),
               title: const Text('重新读取专题'),
               onTap: reload,
             ),
-          if (!unavailable && item['empty'] == true)
+          if (item['empty'] == true)
             const ListTile(title: Text('这个专题还没有公开主题。')),
+          if (pinned.isEmpty && topics.isEmpty && item['nextCursor'] != null)
+            const ListTile(title: Text('本页没有公开讨论，可继续加载。')),
           for (final topic in [...pinned, ...topics])
             ListTile(
               key: Key('community-topic-${topic['id']}'),
               title: Text(topic['title'] as String),
-              subtitle: Text('${topic['replyCount'] ?? 0} 条回复'),
-              onTap: () => openDiscussion(
-                context,
-                widget.bundle,
-                topic['id'] as int,
-                1,
-                api: widget.api,
-              ),
+              subtitle: Text(topic['replyCount'] is int ? '${topic['replyCount']} 条回复' : '回复数暂不可用'),
+              onTap: () {
+                if (_readRoute?.isCurrent != true || community != item || loading || error != null) return;
+                openDiscussion(context, widget.bundle, topic['id'] as int, 1, api: widget.api);
+              },
             ),
+          if (loadingMore) const ListTile(title: Text('正在加载更多…')),
+          if (moreError != null) ListTile(title: Text(moreError!)),
+          if (item['nextCursor'] != null && !loadingMore)
+            ListTile(key: const Key('community-load-more'), title: const Text('加载更多'), onTap: loadMore),
         ],
       ),
     );
