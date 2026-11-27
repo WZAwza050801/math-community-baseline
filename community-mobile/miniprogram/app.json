@@ -16,6 +16,7 @@
     "pages/auth/register",
     "pages/auth/verify",
     "pages/composer/index",
+    "pages/correction/index",
     "pages/report/index"
   ],
   "window": {

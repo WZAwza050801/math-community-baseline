@@ -11,6 +11,22 @@ test('floor correction count is taken only from valid public data', () => {
   assert.deepEqual(view.posts.map(post => post.correctionCount), [2, 0, 0, 0]);
 });
 
+test('only the current author can open the correction for a visible versioned floor', async () => {
+  const discussion = { ...demo.discussion102, targetPostNumber: 3, targetState: 'visible',
+    posts: [{ postNumber: 3, version: 2, sourceMarkdown: '原文', author: { handle: 'lin-an', nickname: '林安' } }] };
+  const { page, navigation } = mount('../pages/discussion/detail', discussion);
+  let stored = { token: 'a', server: 'http://local', generation: 1,
+    user: { forumUserId: 'user-a', handle: 'lin-an' }, drafts: {} };
+  global.wx.getStorageSync = () => JSON.stringify(stored);
+  await page.onLoad({ topicId: '102', postNumber: '3' });
+  assert.equal(page.data.posts[0].canCorrect, true);
+  page.correctFloor({ currentTarget: { dataset: { number: 3 } } });
+  assert.deepEqual(navigation, ['/pages/correction/index?topicId=102&postNumber=3']);
+  stored = { ...stored, token: 'b', generation: 2, user: { forumUserId: 'user-b', handle: 'other' } };
+  page.correctFloor({ currentTarget: { dataset: { number: 3 } } });
+  assert.equal(navigation.length, 1);
+});
+
 function mount(modulePath, response) {
   let definition;
   const navigation = [];

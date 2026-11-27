@@ -71,7 +71,11 @@ Page({
     this.showDiscussion(discussionView(result.ok ? result.body : null, result.error && result.error.message), ticket);
   },
   showDiscussion(view, ticket) {
-    this.setData({ ...view, readLoading: false }, () => {
+    let handle = '';
+    try { const session = loadSession(); handle = session.token && session.user && session.user.handle || ''; } catch (_) {}
+    const posts = (view.posts || []).map((post) => ({ ...post, canCorrect: Boolean(handle && post.author &&
+      post.author.handle === handle && Number.isSafeInteger(post.version) && post.version > 0) }));
+    this.setData({ ...view, posts, readLoading: false }, () => {
       if (this.acceptRead(ticket) && view.targetState === "visible" &&
           view.posts.some((post) => Number(post.postNumber) === this.postNumber) &&
           typeof wx.pageScrollTo === "function") {
@@ -136,6 +140,16 @@ Page({
     wx.navigateTo({
       url: `/pages/composer/index?mode=question&topicId=${this.topicId}&postNumber=${number}&excerpt=${excerpt}`
     });
+  },
+  correctFloor(event) {
+    if (!this.readVisible || this.data.readLoading || this.data.targetState !== 'visible') return;
+    const number = positiveId(event.currentTarget.dataset.number);
+    const post = (this.data.posts || []).find((item) => Number(item.postNumber) === number);
+    let session;
+    try { session = loadSession(); } catch (_) { return; }
+    if (!session.user || !session.token || !post || !post.author || post.author.handle !== session.user.handle ||
+        !Number.isSafeInteger(post.version) || post.version < 1) return;
+    wx.navigateTo({ url: `/pages/correction/index?topicId=${this.topicId}&postNumber=${number}` });
   },
   openQuote(event) {
     if (!this.readVisible || this.data.readLoading) return;

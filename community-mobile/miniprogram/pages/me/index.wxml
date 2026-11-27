@@ -20,6 +20,7 @@
     <view class="row" bindtap="openPublicProfile">查看我的公开资料</view>
     <view wx:if="{{reputationState === 'ready'}}" class="meta">本人风评 {{trust}} · {{netPoints}}</view>
     <view class="row" bindtap="compose">发表主题</view>
+    <view class="row" bindtap="openCorrections">我的楼层更正</view>
     <view class="row" bindtap="submitNews">投稿新闻</view>
     <view class="panel">
       <view class="hot-title">我的个人流</view>

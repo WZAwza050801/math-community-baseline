@@ -72,7 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/v1/capabilities")
     def capabilities():
-        return JSONResponse({"topicKind": True}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"topicKind": True, "postCorrection": True}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/v1/content/preview")
     async def content_preview(request: Request):

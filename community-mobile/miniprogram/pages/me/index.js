@@ -614,6 +614,13 @@ Page({
   compose() {
     wx.navigateTo({ url: "/pages/composer/index?mode=proof&communityId=number-theory&problemUid=Q-A" });
   },
+  openCorrections() {
+    try {
+      const session = loadSession();
+      if (!this.noticeVisible || !session.token || !session.user) return;
+      wx.navigateTo({ url: '/pages/correction/index' });
+    } catch (_) { this.setData({ message: '无法读取登录状态，请检查本机存储。' }); }
+  },
   submitNews() {
     wx.navigateTo({ url: "/pages/news/submit" });
   },

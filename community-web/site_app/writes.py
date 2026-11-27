@@ -2772,7 +2772,7 @@ def _my_posts(conn, user) -> dict:
 
 
 def _submission_status(conn, user, kind: str, intent_id: str) -> dict:
-    actions = {"topic": "create-topic", "reply": "reply", "revision": "revise", "report": "report", "news": "submit-news"}
+    actions = {"topic": "create-topic", "reply": "reply", "revision": "revise", "correction": "correct-post", "report": "report", "news": "submit-news"}
     action = actions.get(kind)
     if action is None:
         raise ApiError(422, "invalid_field", "提交类型无效。", {"kind": "请选择主题、回复、修订、举报或新闻投稿。"})
@@ -2787,6 +2787,15 @@ def _submission_status(conn, user, kind: str, intent_id: str) -> dict:
         return {"found": False}
 
     original = json.loads(intent["response_json"])
+    if kind == 'correction':
+        result = {'found': True, 'kind': 'correction', 'correctionId': original['correctionId'],
+                  'topicId': original['topicId'], 'postNumber': original['postNumber']}
+        current = conn.execute("SELECT c.state,p.version FROM post_corrections c JOIN posts p ON p.id=c.post_id "
+                               "WHERE c.id=? AND c.author_id=? AND p.author_id=c.author_id AND p.topic_id=? AND p.post_number=?",
+                               (original['correctionId'], user['forum_user_id'], original['topicId'], original['postNumber'])).fetchone()
+        if current is None:
+            return {**result, 'state': 'unavailable'}
+        return {**result, 'state': current['state'], 'version': current['version']}
     if kind == "report":
         return {"found": True, "kind": "report", "reportId": original["reportId"]}
     if kind == "news":

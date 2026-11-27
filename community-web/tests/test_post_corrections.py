@@ -243,3 +243,30 @@ def test_pending_correction_does_not_invalidate_evidence_until_approved(client):
     assert client.get('/api/v1/problems/Q-A').json()['overallStatus'] == 'pending_verification'
     notices = client.get('/api/v1/me/notifications', headers=verifier).json()['items']
     assert any('Q-A 的总体核验依据' in item['body'] for item in notices)
+
+
+def test_correction_receipt_is_private_targeted_and_tracks_review(client):
+    author = login(client, 'lin.an@campus.example')
+    other = login(client, 'qiao.bei@outside.example')
+    staff = login(client, 's1@campus.example')
+    assert client.get('/api/v1/capabilities').json()['postCorrection'] is True
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        db.execute("UPDATE communities SET reply_premod=1 WHERE id=(SELECT community_id FROM topics WHERE id=102)")
+    body = correction('私有正文，不应进入回执', 'correction-receipt-check')
+    pending = client.post('/api/v1/discussions/102/posts/3/corrections', headers=author, json=body).json()
+    url = '/api/v1/me/submissions/correction/' + body['intentId']
+    receipt = client.get(url, headers=author)
+    assert receipt.headers['cache-control'] == 'private, no-store'
+    assert receipt.json() == {'found': True, 'kind': 'correction', 'correctionId': pending['correctionId'],
+                              'topicId': 102, 'postNumber': 3, 'state': 'pending', 'version': 1}
+    assert body['sourceMarkdown'] not in receipt.text
+    assert client.get(url, headers=other).json() == {'found': False}
+    review = f"/api/v1/staff/corrections/{pending['correctionId']}/decision"
+    assert client.post(review, headers=staff, json={'action': 'approve', 'intentId': 'receipt-review-01'}).status_code == 200
+    current = client.get(url, headers=author).json()
+    assert current['state'] == 'published' and current['version'] == 2
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        db.execute('DELETE FROM post_corrections WHERE id=?', (pending['correctionId'],))
+    unavailable = client.get(url, headers=author).json()
+    assert unavailable == {'found': True, 'kind': 'correction', 'correctionId': pending['correctionId'],
+                           'topicId': 102, 'postNumber': 3, 'state': 'unavailable'}

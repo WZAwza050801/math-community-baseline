@@ -37,6 +37,7 @@
           <button size="mini" disabled="{{likeBusy}}" data-number="{{post.postNumber}}" data-desired="1" bindtap="likeFloor">赞同这一楼</button>
           <button size="mini" disabled="{{likeBusy}}" data-number="{{post.postNumber}}" data-desired="0" bindtap="likeFloor">取消赞同</button>
           <view class="meta" data-number="{{post.postNumber}}" data-excerpt="{{post.excerpt}}" bindtap="question">提出质疑</view>
+          <view wx:if="{{post.canCorrect}}" class="meta" data-number="{{post.postNumber}}" bindtap="correctFloor">更正这一楼</view>
           <view class="meta" data-number="{{post.postNumber}}" bindtap="report">举报这一楼</view>
           <view class="meta" data-handle="{{post.author.handle}}" bindtap="blockAuthor">屏蔽作者</view>
         </view>
