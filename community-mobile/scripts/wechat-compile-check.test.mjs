@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertSafeState, findProjectTargets, waitForReplacement, waitForNews, logStatus } from './wechat-compile-check.mjs';
+import { assertSafeState, findProjectTargets, waitForReplacement, waitForNews, logStatus, parseCompileArgs } from './wechat-compile-check.mjs';
+
+test('compile checks only explicitly supported local demo ports', () => {
+  assert.equal(parseCompileArgs(['--compile']), 8998);
+  assert.equal(parseCompileArgs(['--compile', '--demo-port', '8999']), 8999);
+  for (const args of [[], ['--demo-port', '8999'], ['--compile', '--demo-port', '8000'],
+    ['--compile', '--demo-port', '8999x'], ['--compile', '--demo-port', '8999', 'extra']]) {
+    assert.throws(() => parseCompileArgs(args));
+  }
+  const safe = { routes: ['pages/news/index'], keys: ['community.devPort'], origin: 'http://127.0.0.1:8999', appId: 'touristappid', envVersion: 'develop' };
+  assert.doesNotThrow(() => assertSafeState(safe, 8999));
+  assert.throws(() => assertSafeState(safe, 8998));
+  assert.throws(() => assertSafeState({ ...safe, origin: 'http://127.0.0.1:8000' }, 8000));
+});
 
 test('compilation refuses existing sessions, drafts, other pages and other services', () => {
   const safe = { routes: ['pages/news/index'], keys: ['community.devPort'], origin: 'http://127.0.0.1:8998', appId: 'touristappid', envVersion: 'develop' };
@@ -53,6 +66,11 @@ test('startup reads may fail transiently but incomplete or wrong data never pass
   assert.equal(result.news, 2);
   tick = 0;
   await assert.rejects(waitForNews(async () => ({ route: 'pages/news/index', news: 2, origin: 'http://127.0.0.1:8000' }), options), /未读取/);
+  tick = 0;
+  const other = await waitForNews(async () => ({ route: 'pages/news/index', news: 2, origin: 'http://127.0.0.1:8999' }), { ...options, demoPort: 8999 });
+  assert.equal(other.origin, 'http://127.0.0.1:8999');
+  tick = 0;
+  await assert.rejects(waitForNews(async () => ({ route: 'pages/news/index', news: 2, origin: 'http://127.0.0.1:8998' }), { ...options, demoPort: 8999 }), /未读取/);
 });
 
 test('observed errors remain visible and result in a nonzero status', () => {
