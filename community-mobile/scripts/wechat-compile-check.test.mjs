@@ -6,6 +6,7 @@ test('compile checks only explicitly supported local demo ports', () => {
   assert.equal(parseCompileArgs(['--compile']), 8998);
   assert.equal(parseCompileArgs(['--compile', '--demo-port', '8999']), 8999);
   assert.equal(parseCompileArgs(['--compile', '--demo-port', '8996']), 8996);
+  assert.equal(parseCompileArgs(['--compile', '--demo-port', '8995']), 8995);
   for (const args of [[], ['--demo-port', '8999'], ['--compile', '--demo-port', '8000'],
     ['--compile', '--demo-port', '8999x'], ['--compile', '--demo-port', '8999', 'extra']]) {
     assert.throws(() => parseCompileArgs(args));
@@ -13,6 +14,8 @@ test('compile checks only explicitly supported local demo ports', () => {
   const safe = { routes: ['pages/news/index'], keys: ['community.devPort'], origin: 'http://127.0.0.1:8999', appId: 'touristappid', envVersion: 'develop' };
   assert.doesNotThrow(() => assertSafeState(safe, 8999));
   assert.doesNotThrow(() => assertSafeState({ ...safe, origin: 'http://127.0.0.1:8996' }, 8996));
+  assert.doesNotThrow(() => assertSafeState({ ...safe, origin: 'http://127.0.0.1:8995' }, 8995));
+  assert.throws(() => assertSafeState(safe, 8995));
   assert.throws(() => assertSafeState(safe, 8996));
   assert.throws(() => assertSafeState(safe, 8998));
   assert.throws(() => assertSafeState({ ...safe, origin: 'http://127.0.0.1:8000' }, 8000));

@@ -1,5 +1,7 @@
 # 数学社区网站
 
+> **L164 当前代码独立演示：**打开 `http://127.0.0.1:8995`；服务未启动时双击 `start-demo-8995.cmd` 并保持窗口打开。账号 `lin.an@campus.example`、密码 `fixture-password`，数据仅为本机合成演示。数据库 `%LOCALAPPDATA%\MathCommunityDemo\demo-8995.sqlite` 与 8996、8999 独立，不会自动同步；请勿输入真实个人或研究数据。浏览器 Cookie 按主机而非端口隔离，同一浏览器的其他 `127.0.0.1` 演示登录可能互相影响。详见 `../community-mobile/WINDOWS_WORKLOG_L164.md`。
+
 L163 本人风评将申诉状态显示为中文：未提交、待复核、已维持原决定、已撤销原决定、已调整扣分；无法识别的值显示“状态待核对”。原 API 状态值、申诉入口及复核规则不变，验收见 `../community-mobile/WINDOWS_WORKLOG_L163.md`。
 
 L161 网页申诉和使用浏览器会话的申诉 API 校验当前会话；换号或退出后保留可复制理由。同一处理决定已有申诉时，页面说明本次理由未另行提交，避免误认为补充理由已送达；旧后台先加载新模板时隐藏申诉表单。详见 `../community-mobile/WINDOWS_WORKLOG_L161.md`。
