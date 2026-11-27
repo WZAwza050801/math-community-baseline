@@ -23,6 +23,30 @@ void main() {
     await tester.tap(find.byKey(const Key('community-number-theory'))); await tester.pumpAndSettle();
   }
 
+  testWidgets('back to top resets the community position after process restoration', (tester) async {
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return bundle.raw['home'] as Map<String, dynamic>;
+      if (path == '/api/v1/communities') return index;
+      if (path == '/api/v1/communities/number-theory') return page([for (var i = 102; i < 135; i++) topic(i)], pinned: []);
+      throw ApiException(404, '没有这个公开内容。');
+    });
+    await openCommunity(tester, api);
+    expect(find.byKey(const Key('community-back-to-top')), findsNothing);
+    final scrollable = find.descendant(of: find.byType(CommunityPage), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('community-topic-124')), 180, scrollable: scrollable);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-back-to-top')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('community-back-to-top'))); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-back-to-top')), findsNothing);
+    expect(find.byKey(const Key('community-topic-102')), findsOneWidget);
+    expect(tester.getRect(find.byKey(const Key('community-topic-102')))
+        .overlaps(tester.getRect(find.byKey(const Key('community-topic-list')))), isTrue);
+    await tester.restartAndRestore(); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-back-to-top')), findsNothing);
+    expect(tester.getRect(find.byKey(const Key('community-topic-102')))
+        .overlaps(tester.getRect(find.byKey(const Key('community-topic-list')))), isTrue);
+  });
+
   testWidgets('process restoration rechecks pages and restores the visible topic', (tester) async {
     var reads = 0;
     int? anchorId;

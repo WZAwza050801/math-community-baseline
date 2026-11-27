@@ -10,6 +10,32 @@ void main() {
   final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
   Map<String, dynamic> hit(int id) => {'kind': 'discussion', 'id': '$id', 'title': '合成讨论 $id'};
 
+  testWidgets('back to top resets the search position after process restoration', (tester) async {
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': [], 'topTopics': []};
+      if (path == '/api/v1/search?q=test') return {'items': [for (var i = 100; i < 140; i++) hit(i)], 'nextCursor': null};
+      throw ApiException(404, '没有这个公开内容。');
+    });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-search'))); await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('search-box')), 'test');
+    await tester.tap(find.byKey(const Key('run-search'))); await tester.pumpAndSettle();
+    tester.testTextInput.hide(); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('search-back-to-top')), findsNothing);
+    final scrollable = find.descendant(of: find.byType(SearchPage), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('hit-132')), 180, scrollable: scrollable);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('search-back-to-top')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('search-back-to-top'))); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('search-back-to-top')), findsNothing);
+    expect(find.byKey(const Key('search-box')), findsOneWidget);
+    await tester.restartAndRestore(); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('search-back-to-top')), findsNothing);
+    expect(tester.getRect(find.byKey(const Key('search-box'))).overlaps(tester.getRect(
+      find.descendant(of: find.byType(SearchPage), matching: find.byType(Scrollable)).first)), isTrue);
+    expect(tester.widget<TextField>(find.byKey(const Key('search-box'))).controller!.text, 'test');
+  });
+
   testWidgets('process restoration rechecks pages and restores the visible search result', (tester) async {
     var reads = 0;
     int? anchorId;

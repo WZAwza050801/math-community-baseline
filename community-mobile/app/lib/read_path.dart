@@ -2789,11 +2789,31 @@ class _CommunityPageState extends State<CommunityPage>
   String get sort => restoredSort.value;
   set sort(String value) => restoredSort.value = value;
   bool userScrolling = false;
+  bool showBackToTop = false;
   final topicViewportKey = GlobalKey();
   final topicScroll = ScrollController();
   final topicKeys = <int, GlobalKey>{};
   int pagesLoaded = 0;
   ({int id, String slug, String sort, String? origin, int pages, double offset})? returnPosition;
+
+  @override
+  void initState() {
+    super.initState();
+    topicScroll.addListener(updateBackToTop);
+  }
+
+  void updateBackToTop() {
+    final show = topicScroll.hasClients && topicScroll.offset > 240;
+    if (mounted && show != showBackToTop) setState(() { showBackToTop = show; });
+  }
+
+  void backToTop() {
+    if (!topicScroll.hasClients) return;
+    userScrolling = false;
+    returnPosition = null;
+    savedPosition.value = null;
+    topicScroll.jumpTo(0);
+  }
 
   @override
   String get restorationId => 'community-page';
@@ -3188,6 +3208,10 @@ class _CommunityPageState extends State<CommunityPage>
     }
     return Scaffold(
       appBar: AppBar(title: Text(item?['name'] as String? ?? '专题')),
+      floatingActionButton: showBackToTop && !loading && item != null
+          ? FloatingActionButton.small(key: const Key('community-back-to-top'), tooltip: '回到顶部',
+              onPressed: backToTop, child: const Icon(Icons.arrow_upward))
+          : null,
       body: Column(children: [
         sortSelector(),
         Expanded(child: item == null
@@ -5355,7 +5379,27 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
   String? nextCursor;
   int pagesLoaded = 0;
   bool userScrolling = false;
+  bool showBackToTop = false;
   ({String key, String query, String scope, String? origin, int pages, double offset})? returnPosition;
+
+  @override
+  void initState() {
+    super.initState();
+    searchScroll.addListener(updateBackToTop);
+  }
+
+  void updateBackToTop() {
+    final show = searchScroll.hasClients && searchScroll.offset > 240;
+    if (mounted && show != showBackToTop) setState(() { showBackToTop = show; });
+  }
+
+  void backToTop() {
+    if (!searchScroll.hasClients) return;
+    userScrolling = false;
+    returnPosition = null;
+    savedPosition.value = null;
+    searchScroll.jumpTo(0);
+  }
 
   @override
   String get restorationId => 'search-page';
@@ -5701,6 +5745,10 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('搜索')),
+      floatingActionButton: showBackToTop && !loading
+          ? FloatingActionButton.small(key: const Key('search-back-to-top'), tooltip: '回到顶部',
+              onPressed: backToTop, child: const Icon(Icons.arrow_upward))
+          : null,
       body: NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         if (notification.depth != 0) return false;
