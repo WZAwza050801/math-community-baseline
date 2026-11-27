@@ -107,3 +107,95 @@ def test_html_shows_quote_and_hides_excerpt_after_source_withdrawal(client):
     assert '引用来源已撤下或不可用' in page.text
     assert excerpt not in page.text
     assert f'/discussions/{topic}?postNumber={number}#post-{number}' not in page.text
+
+
+def test_changed_quote_source_never_repeats_removed_excerpt_and_still_links_to_source(client):
+    headers = login(client)
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        topic, number, text = other_public_floor(db)
+    excerpt = text[:8]
+    response = client.post('/api/v1/discussions/102/replies', headers=headers, json={
+        'sourceMarkdown': '仅供测试的引用回复', 'intentId': 'quote-source-changed',
+        'quoteRef': {'topicId': topic, 'postNumber': number, 'excerpt': excerpt},
+    })
+    assert response.status_code == 200
+    post_number = response.json()['postNumber']
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        db.execute('UPDATE posts SET source_markdown=? WHERE topic_id=? AND post_number=?',
+                   ('已改写的公开内容，不包含原来的摘录。', topic, number))
+        db.commit()
+    body = client.get('/api/v1/discussions/102').json()
+    quote = next(post for post in body['posts'] if post['postNumber'] == post_number)['quoteRef']
+    assert quote['state'] == 'visible' and quote['sourceChanged'] is True
+    assert quote['excerpt'] is None and quote['topicId'] == topic and quote['postNumber'] == number
+    page = client.get('/discussions/102')
+    assert '原楼内容已变化，请查看原楼' in page.text
+    assert excerpt not in page.text
+    assert f'/discussions/{topic}?postNumber={number}#post-{number}' in page.text
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        db.execute("UPDATE posts SET state='withdrawn' WHERE topic_id=? AND post_number=?", (topic, number))
+        db.commit()
+    quote = next(post for post in client.get('/api/v1/discussions/102').json()['posts']
+                 if post['postNumber'] == post_number)['quoteRef']
+    assert quote['state'] == 'withdrawn' and quote['excerpt'] is None
+
+
+def test_quote_source_version_detects_changed_context_even_when_excerpt_remains(client):
+    headers = login(client)
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        topic, number, text = other_public_floor(db)
+    excerpt = text[:8]
+    response = client.post('/api/v1/discussions/102/replies', headers=headers, json={
+        'sourceMarkdown': '只供测试的引用回复', 'intentId': 'quote-source-version-change',
+        'quoteRef': {'topicId': topic, 'postNumber': number, 'excerpt': excerpt},
+    })
+    assert response.status_code == 200
+    post_number = response.json()['postNumber']
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        db.execute('UPDATE posts SET source_markdown=?, version=version+1 WHERE topic_id=? AND post_number=?',
+                   ('语境已更正：' + excerpt, topic, number))
+        db.commit()
+    quote = next(post for post in client.get('/api/v1/discussions/102').json()['posts']
+                 if post['postNumber'] == post_number)['quoteRef']
+    assert quote['state'] == 'visible' and quote['sourceChanged'] is True
+    assert quote['excerpt'] is None
+
+
+def test_old_posts_schema_migrates_without_guessing_quote_source_version(tmp_path):
+    from site_app.db import init_db
+
+    path = tmp_path / 'old-quote.sqlite'
+    init_db(path)
+    with sqlite3.connect(path) as db:
+        db.execute('ALTER TABLE posts DROP COLUMN quote_source_version')
+        db.execute("INSERT INTO posts (id,topic_id,post_number,author_id,source_markdown,state,created_at,"
+                   "quote_topic_id,quote_post_number,quote_excerpt,version) VALUES "
+                   "(1,101,1,'old-author','旧楼','published','2026-01-01',102,3,'旧摘录',1)")
+    init_db(path)
+    init_db(path)
+    with sqlite3.connect(path) as db:
+        assert db.execute('SELECT quote_excerpt, quote_source_version FROM posts WHERE id=1').fetchone() == ('旧摘录', None)
+
+
+def test_legacy_quote_without_source_version_is_unverified_and_remains_stored(client):
+    headers = login(client)
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        topic, number, text = other_public_floor(db)
+    excerpt = text[:8]
+    response = client.post('/api/v1/discussions/102/replies', headers=headers, json={
+        'sourceMarkdown': '合成旧引用回复', 'intentId': 'quote-legacy-unknown',
+        'quoteRef': {'topicId': topic, 'postNumber': number, 'excerpt': excerpt},
+    })
+    assert response.status_code == 200
+    post_number = response.json()['postNumber']
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        db.execute('UPDATE posts SET quote_source_version=NULL WHERE topic_id=102 AND post_number=?', (post_number,))
+    quote = next(post for post in client.get('/api/v1/discussions/102').json()['posts']
+                 if post['postNumber'] == post_number)['quoteRef']
+    assert quote['state'] == 'visible' and quote['sourceUnverified'] is True
+    assert quote['excerpt'] is None
+    page = client.get('/discussions/102').text
+    assert '原引用版本无法核对，请查看原楼' in page and excerpt not in page
+    assert f'/discussions/{topic}?postNumber={number}#post-{number}' in page
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        assert db.execute('SELECT quote_excerpt FROM posts WHERE topic_id=102 AND post_number=?', (post_number,)).fetchone()[0] == excerpt

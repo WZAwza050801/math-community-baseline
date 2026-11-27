@@ -184,3 +184,25 @@ test('quote source is shown only while public and opens the original floor', asy
     quoteRef: { state: 'visible', topicId: 0, postNumber: 2, excerpt: '无效来源' } }] });
   assert.deepEqual(invalid.posts[0].quoteRef, { state: 'withdrawn' });
 });
+
+test('changed source hides the stale quote while retaining its original floor link', async () => {
+  const post = { postNumber: 12, postId: 12, sourceMarkdown: '回应', author: { nickname: '测试' },
+    quoteRef: { state: 'visible', sourceChanged: true, topicId: 101, postNumber: 2, excerpt: '不得显示的旧摘录' } };
+  const { page, navigation } = mount('../pages/discussion/detail', { topic: { id: 102, title: '测试' }, posts: [post], targetState: 'visible' });
+  await page.onLoad({ topicId: '102', postNumber: '12' });
+  assert.equal(page.data.posts[0].quoteRef.sourceChanged, true);
+  assert.equal(page.data.posts[0].quoteRef.excerpt, '');
+  page.openQuote({ currentTarget: { dataset: { number: 12 } } });
+  assert.deepEqual(navigation, ['/pages/discussion/detail?topicId=101&postNumber=2']);
+});
+
+test('unverified legacy quote hides excerpt and retains its original floor link', async () => {
+  const post = { postNumber: 12, postId: 12, sourceMarkdown: '回应', author: { nickname: '测试' },
+    quoteRef: { state: 'visible', sourceUnverified: true, topicId: 101, postNumber: 2, excerpt: '旧引用摘录' } };
+  const { page, navigation } = mount('../pages/discussion/detail', { topic: { id: 102, title: '测试' }, posts: [post], targetState: 'visible' });
+  await page.onLoad({ topicId: '102', postNumber: '12' });
+  assert.equal(page.data.posts[0].quoteRef.sourceUnverified, true);
+  assert.equal(page.data.posts[0].quoteRef.excerpt, '');
+  page.openQuote({ currentTarget: { dataset: { number: 12 } } });
+  assert.deepEqual(navigation, ['/pages/discussion/detail?topicId=101&postNumber=2']);
+});

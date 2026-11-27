@@ -83,7 +83,9 @@ function publicQuote(quote) {
   if (quote.state !== 'visible' || !Number.isSafeInteger(quote.topicId) || quote.topicId < 1 ||
       !Number.isSafeInteger(quote.postNumber) || quote.postNumber < 1) return { state: 'withdrawn' };
   return { state: 'visible', topicId: quote.topicId, postNumber: quote.postNumber,
-    excerpt: typeof quote.excerpt === 'string' ? quote.excerpt : '' };
+    ...(quote.sourceChanged === true ? { sourceChanged: true } : {}),
+    ...(quote.sourceUnverified === true ? { sourceUnverified: true } : {}),
+    excerpt: quote.sourceChanged !== true && quote.sourceUnverified !== true && typeof quote.excerpt === 'string' ? quote.excerpt : '' };
 }
 
 function structuredBlocks(source, blocks, mathBudget) {

@@ -780,17 +780,27 @@ def _quote_ref(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) -> dict 
     if not row["quote_topic_id"] or not row["quote_post_number"]:
         return None
     target = conn.execute(
-        "SELECT state FROM posts WHERE topic_id = ? AND post_number = ?",
+        "SELECT state, source_markdown, version FROM posts WHERE topic_id = ? AND post_number = ?",
         (row["quote_topic_id"], row["quote_post_number"]),
     ).fetchone()
     visible = bool(target and target["state"] == "published" and _public_topic(conn, row["quote_topic_id"]))
-    return {
+    excerpt = row["quote_excerpt"]
+    source_version = row["quote_source_version"]
+    source_changed = bool(visible and excerpt and (excerpt not in target["source_markdown"] or
+                          (source_version is not None and source_version != target["version"])))
+    source_unverified = bool(visible and excerpt and source_version is None and not source_changed)
+    result = {
         "topicId": row["quote_topic_id"],
         "postNumber": row["quote_post_number"],
         "publicUrl": _floor_url(origin, row["quote_topic_id"], row["quote_post_number"]),
-        "excerpt": row["quote_excerpt"] if visible else None,
+        "excerpt": excerpt if visible and not source_changed and not source_unverified else None,
         "state": "visible" if visible else "withdrawn",
     }
+    if source_changed:
+        result["sourceChanged"] = True
+    elif source_unverified:
+        result["sourceUnverified"] = True
+    return result
 
 
 def _problem_summary(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) -> dict:

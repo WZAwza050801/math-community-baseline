@@ -1785,7 +1785,9 @@ class _QuoteReference extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('引用讨论 $topic 第 $floor 楼 · 查看原楼',
               style: TextStyle(color: Theme.of(context).colorScheme.primary)),
-          if (excerpt is String && excerpt.isNotEmpty) Text(excerpt),
+          if (reference['sourceChanged'] == true) const Text('原楼内容已变化，请查看原楼')
+          else if (reference['sourceUnverified'] == true) const Text('原引用版本无法核对，请查看原楼')
+          else if (excerpt is String && excerpt.isNotEmpty) Text(excerpt),
         ]),
       ),
     );

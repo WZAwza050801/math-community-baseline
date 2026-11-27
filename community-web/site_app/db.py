@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS posts (
   quote_topic_id INTEGER,
   quote_post_number INTEGER,
   quote_excerpt TEXT,
+  quote_source_version INTEGER,
   version INTEGER NOT NULL,
   intent_id TEXT,
   UNIQUE (topic_id, post_number)
@@ -441,6 +442,9 @@ def init_db(path: Path) -> None:
         topic_columns = {row["name"] for row in conn.execute("PRAGMA table_info(topics)")}
         if "topic_kind" not in topic_columns:
             conn.execute("ALTER TABLE topics ADD COLUMN topic_kind TEXT")
+        post_columns = {row["name"] for row in conn.execute("PRAGMA table_info(posts)")}
+        if "quote_source_version" not in post_columns:
+            conn.execute("ALTER TABLE posts ADD COLUMN quote_source_version INTEGER")
         for table in ("events", "archive_editor_events"):
             event_columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
             if "basis_event_ids" not in event_columns:

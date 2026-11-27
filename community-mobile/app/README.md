@@ -1,5 +1,7 @@
 # 数学社区 App
 
+L165 引用来源已变化或旧引用版本无法核对时，隐藏旧摘录并可打开仍公开的原楼；需新版后台配合。当前 8995 演示后台尚未重启，相关验收见 `../WINDOWS_WORKLOG_L165.md`。
+
 L164 最新 8995 本机演示的 Android 模拟器调试包为 `build/app/outputs/flutter-apk/app-demo-8995-l164-debug.apk`。Android 35 模拟器已安装并打开同一合成主题 117 第 1 楼；`10.0.2.2` 仅供模拟器访问开发机，实体手机不能直接使用。见 `../WINDOWS_WORKLOG_L164.md`。
 
 L163 本人风评使用中文申诉状态，无法识别的值提示“状态待核对”；Android 35 只读模拟器与网站在同一合成账号、同一处理决定中均显示“待复核”。8996 调试包 `build/app/outputs/flutter-apk/app-demo-8996-l163-debug.apk` 供模拟器使用，详见 `../WINDOWS_WORKLOG_L163.md`。

@@ -1,5 +1,7 @@
 # 数学社区网站
 
+L165 新引用会记录原楼版本；再次读取时，若版本已变化或摘录不再属于原文，则隐藏旧摘录并保留可见原楼的链接。旧引用没有来源版本时不推测，隐藏摘录并提示查看原楼；原记录保存在数据库。需要重新启动服务并完成数据库迁移后才生效；详见 `../community-mobile/WINDOWS_WORKLOG_L165.md`。
+
 > **L164 当前代码独立演示：**打开 `http://127.0.0.1:8995`；服务未启动时双击 `start-demo-8995.cmd` 并保持窗口打开。账号 `lin.an@campus.example`、密码 `fixture-password`，数据仅为本机合成演示。数据库 `%LOCALAPPDATA%\MathCommunityDemo\demo-8995.sqlite` 与 8996、8999 独立，不会自动同步；请勿输入真实个人或研究数据。浏览器 Cookie 按主机而非端口隔离，同一浏览器的其他 `127.0.0.1` 演示登录可能互相影响。详见 `../community-mobile/WINDOWS_WORKLOG_L164.md`。
 
 L163 本人风评将申诉状态显示为中文：未提交、待复核、已维持原决定、已撤销原决定、已调整扣分；无法识别的值显示“状态待核对”。原 API 状态值、申诉入口及复核规则不变，验收见 `../community-mobile/WINDOWS_WORKLOG_L163.md`。

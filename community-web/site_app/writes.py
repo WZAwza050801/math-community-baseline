@@ -1595,11 +1595,12 @@ def _reply(conn, user, topic_id: int, payload: dict) -> dict:
     quote_topic = quote.get("topicId")
     quote_number = quote.get("postNumber")
     excerpt = None
+    quote_source_version = None
     if quote_topic or quote_number:
         if _public_topic(conn, quote_topic) is None:
             raise ApiError(404, "not_found", "要引用的楼层已经不能使用。")
         target = conn.execute(
-            "SELECT source_markdown, state FROM posts WHERE topic_id = ? AND post_number = ?",
+            "SELECT source_markdown, state, version FROM posts WHERE topic_id = ? AND post_number = ?",
             (quote_topic, quote_number),
         ).fetchone()
         if target is None or target["state"] != "published":
@@ -1607,6 +1608,7 @@ def _reply(conn, user, topic_id: int, payload: dict) -> dict:
         excerpt = str(quote.get("excerpt") or target["source_markdown"][:80])
         if excerpt not in target["source_markdown"]:
             raise ApiError(422, "invalid_field", "引用片段不在原楼中。", {"excerpt": "请重新选择原文。"})
+        quote_source_version = target["version"]
     images = _pending_images(conn, user, payload)
     state = "pending" if topic["reply_premod"] else "published"
     stamp = _activity_stamp(conn)
@@ -1619,8 +1621,8 @@ def _reply(conn, user, topic_id: int, payload: dict) -> dict:
         """
         INSERT INTO posts (
           id, topic_id, post_number, author_id, source_markdown, state, created_at,
-          quote_topic_id, quote_post_number, quote_excerpt, version, intent_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+          quote_topic_id, quote_post_number, quote_excerpt, quote_source_version, version, intent_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
         """,
         (
             post_id,
@@ -1633,6 +1635,7 @@ def _reply(conn, user, topic_id: int, payload: dict) -> dict:
             quote_topic,
             quote_number,
             excerpt,
+            quote_source_version,
             payload["intentId"],
         ),
     )

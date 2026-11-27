@@ -50,6 +50,48 @@ void main() {
     expect(find.byKey(const Key('quote-12')), findsNothing);
   });
 
+  testWidgets('changed quote hides stale excerpt and opens the source', (tester) async {
+    final calls = <String>[];
+    final data = discussion('visible');
+    (data['posts'] as List).first['quoteRef']['sourceChanged'] = true;
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
+      calls.add(path);
+      return data;
+    });
+    await tester.pumpWidget(CommunityScope(bundle: bundle, api: api, child: MaterialApp(restorationScopeId: 'root', home: DiscussionPage(bundle: bundle, topicId: 102, postNumber: 12, api: api))));
+    await tester.pumpAndSettle();
+    final quote = find.byKey(const Key('quote-12'));
+    await tester.scrollUntilVisible(quote, 400, scrollable: find.descendant(of: find.byType(ListView).first, matching: find.byType(Scrollable)).first);
+    await tester.ensureVisible(quote);
+    await tester.pumpAndSettle();
+    expect(find.text('原楼内容已变化，请查看原楼'), findsOneWidget);
+    expect(find.text('公开摘录'), findsNothing);
+    await tester.tap(quote);
+    await tester.pumpAndSettle();
+    expect(calls, contains('/api/v1/discussions/101?postNumber=2'));
+  });
+
+  testWidgets('unverified legacy quote hides excerpt and opens the source', (tester) async {
+    final calls = <String>[];
+    final data = discussion('visible');
+    (data['posts'] as List).first['quoteRef']['sourceUnverified'] = true;
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
+      calls.add(path);
+      return data;
+    });
+    await tester.pumpWidget(CommunityScope(bundle: bundle, api: api, child: MaterialApp(restorationScopeId: 'root', home: DiscussionPage(bundle: bundle, topicId: 102, postNumber: 12, api: api))));
+    await tester.pumpAndSettle();
+    final quote = find.byKey(const Key('quote-12'));
+    await tester.scrollUntilVisible(quote, 400, scrollable: find.descendant(of: find.byType(ListView).first, matching: find.byType(Scrollable)).first);
+    await tester.ensureVisible(quote);
+    await tester.pumpAndSettle();
+    expect(find.text('原引用版本无法核对，请查看原楼'), findsOneWidget);
+    expect(find.text('公开摘录'), findsNothing);
+    await tester.tap(quote);
+    await tester.pumpAndSettle();
+    expect(calls, contains('/api/v1/discussions/101?postNumber=2'));
+  });
+
   testWidgets('unknown quote state does not expose an excerpt', (tester) async {
     final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async => discussion('unknown'));
     await tester.pumpWidget(CommunityScope(bundle: bundle, api: api, child: MaterialApp(restorationScopeId: 'root', home: DiscussionPage(bundle: bundle, topicId: 102, postNumber: 12, api: api))));
