@@ -1423,6 +1423,9 @@ def _create_topic(conn, user, payload: dict) -> dict:
     markdown = str(payload.get("sourceMarkdown", "")).strip()
     if community is None or not title or not markdown:
         raise ApiError(422, "invalid_field", "专题、标题和正文都要填写。", {"form": "请补全专题、标题和正文。"})
+    topic_kind = payload.get("topicKind")
+    if topic_kind is not None and (not isinstance(topic_kind, str) or topic_kind not in {"discussion", "proof_attempt", "new_question"}):
+        raise ApiError(422, "invalid_field", "主题类型无效。", {"topicKind": "请选择有效的主题类型。"})
     problem_uid = payload.get("problemUid")
     if problem_uid:
         found = conn.execute("SELECT 1 FROM problems WHERE problem_uid = ?", (problem_uid,)).fetchone()
@@ -1437,10 +1440,10 @@ def _create_topic(conn, user, payload: dict) -> dict:
         """
         INSERT INTO topics (
           id, community_id, title, author_id, state, visibility, published_at,
-          last_public_activity_at, views, views_known, reply_count, like_count, version, intent_id
-        ) VALUES (?, ?, ?, ?, ?, 'public', ?, ?, 0, 1, 0, 0, 1, ?)
+          last_public_activity_at, views, views_known, reply_count, like_count, version, intent_id, topic_kind
+        ) VALUES (?, ?, ?, ?, ?, 'public', ?, ?, 0, 1, 0, 0, 1, ?, ?)
         """,
-        (topic_id, community["id"], title, user["forum_user_id"], state, stamp, stamp, payload["intentId"]),
+        (topic_id, community["id"], title, user["forum_user_id"], state, stamp, stamp, payload["intentId"], topic_kind),
     )
     conn.execute(
         """
@@ -2369,7 +2372,7 @@ def _topic_label(state: str, visibility: str) -> str:
 def _my_posts(conn, user) -> dict:
     topics = conn.execute(
         """
-        SELECT t.id, t.title, t.state, t.visibility, t.version, t.review_reason,
+        SELECT t.id, t.title, t.state, t.visibility, t.version, t.review_reason, t.topic_kind,
                c.visibility AS community_visibility,
                p.source_markdown
         FROM topics t
@@ -2395,6 +2398,7 @@ def _my_posts(conn, user) -> dict:
             {
                 "topicId": row["id"],
                 "title": row["title"],
+                "topicKind": row["topic_kind"],
                 "state": row["state"],
                 "visibility": row["visibility"],
                 "publiclyListed": row["state"] == "published" and row["visibility"] == "public" and row["community_visibility"] == "public",

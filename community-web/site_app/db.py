@@ -87,7 +87,8 @@ CREATE TABLE IF NOT EXISTS topics (
   version INTEGER NOT NULL,
   intent_id TEXT,
   private_note TEXT,
-  review_reason TEXT
+  review_reason TEXT,
+  topic_kind TEXT
 );
 
 CREATE TABLE IF NOT EXISTS posts (
@@ -437,6 +438,9 @@ def init_db(path: Path) -> None:
     with connect(path) as conn:
         conn.executescript(SCHEMA)
         conn.executescript(FTS)
+        topic_columns = {row["name"] for row in conn.execute("PRAGMA table_info(topics)")}
+        if "topic_kind" not in topic_columns:
+            conn.execute("ALTER TABLE topics ADD COLUMN topic_kind TEXT")
         for table in ("events", "archive_editor_events"):
             event_columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
             if "basis_event_ids" not in event_columns:

@@ -694,6 +694,7 @@ def _topic_summary(row: sqlite3.Row, origin: str, rank: int | None = None) -> di
     item = {
         "id": row["id"],
         "title": row["title"],
+        "topicKind": row["topic_kind"],
         "communityId": row["community_id"],
         "communitySlug": row["community_slug"],
         "communityName": row["community_name"],

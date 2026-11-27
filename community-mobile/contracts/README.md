@@ -1,5 +1,7 @@
 # 共用契约
 
+`POST /api/v1/discussions` 可选 `topicKind`：`discussion`（普通讨论）、`proof_attempt`（证明尝试）、`new_question`（新问题）；省略或 `null` 代表未标注，其他值返回 422。该字段仅记录作者选择，不创建问题档案，也不改变问题核验状态；`problemUid` 与类型互不推断。重复提交必须保持完整请求内容相同，旧待确认请求不可擅自补字段。本人 `GET /api/v1/me/posts` 的主题、公开讨论摘要和详情在可见状态下返回 `topicKind`；旧主题为 `null`，不根据标题或关联问题猜测类型。页面输入与展示尚待各端接入。
+
 专题详情 `GET /api/v1/communities/{slug}` 的排序参数为 `sort=activity`（默认，最近活动）或 `sort=new`（最新发表），响应的 `sort` 标明实际排序；置顶列表独立于普通讨论排序。`nextCursor` 属于当前专题及排序，不可用于其他排序；失效返回 `409 snapshot_expired`，客户端应清空旧结果并提示重读。每页的置顶列表按当前公开状态重新核对；已打开页面是最近一次成功读取的快照，普通分页网络失败不代表旧列表仍实时有效，打开讨论时须重新核验。论坛不可核对时 `topicsState=unavailable`，不能当作空专题。
 
 讨论楼层赞同使用 `POST /api/v1/discussions/{topicId}/posts/{postNumber}/like`，`desired` 为布尔值：`true` 赞同、`false` 取消；省略时兼容原来的赞同请求。重复相同动作幂等，只影响当前用户，返回 `liked` 和公开总数 `likeCount`，响应禁止缓存。Bearer 会话使用令牌；Cookie 会话须带 `X-CSRF-Token`。隐藏专题、讨论或楼层返回 404；传入非布尔动作返回 422。网页表单另用 CSRF 字段。不同设备同时发送相反动作时以服务端实际处理顺序为准，不能据客户端先后推断结果。
