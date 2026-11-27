@@ -7,7 +7,7 @@
     <input value="{{title}}" data-field="title" bindinput="edit" disabled="{{submitting || submissionPending}}" />
   </view>
   <view wx:if="{{mode === 'proof'}}" class="field">
-    <view class="meta">问题编号，可留空</view>
+    <view class="meta">关联已有问题编号，可留空</view>
     <input value="{{problemUid}}" data-field="problemUid" bindinput="edit" disabled="{{submitting || submissionPending}}" />
   </view>
   <view wx:if="{{mode === 'question'}}" class="meta">引用 {{topicId}} 第 {{postNumber}} 楼：{{excerpt}}</view>

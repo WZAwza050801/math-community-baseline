@@ -1,20 +1,20 @@
 {% extends "base.html" %}
-{% block title %}发表证明 · 数学社区{% endblock %}
+{% block title %}发表主题 · 数学社区{% endblock %}
 {% block head %}{% include "math_assets.html" %}{% endblock %}
 {% block body %}
 <article class="reading">
-  <h1>在{{ community.name }}发表证明</h1>
-  <p>讲清你认为成立的论证。专题开启主题审核时，稿件会先进入待审，别人暂时看不到。</p>
+  <h1>在{{ community.name }}发表主题</h1>
+  <p>提出新问题、分享证明，或展开讨论。新问题可以先发表主题，之后再由编辑编目关联。专题开启主题审核时，稿件会先进入待审，别人暂时看不到。</p>
   {% if message %}<p class="state error">{{ message }}</p>{% endif %}
   <form class="stack" method="post" action="/communities/{{ community.slug }}/compose">
     <input type="hidden" name="writeCsrf" value="{{ writeCsrf | default('') }}">
     <input type="hidden" name="intentId" value="{{ intent }}">
     <label>标题 <input name="title" required value="{{ title }}"></label>
-    <label>关联问题编号 <input name="problemUid" value="{{ problemUid }}"></label>
+    <label>关联已有问题编号（可留空） <input name="problemUid" value="{{ problemUid }}"></label>
     <label>正文 <textarea name="sourceMarkdown" required>{{ body }}</textarea></label>
     {% include "image_upload.html" %}
     {% include "content_preview.html" %}
-    <button type="submit">提交证明</button>
+    <button type="submit">提交主题</button>
   </form>
 </article>
 {% endblock %}

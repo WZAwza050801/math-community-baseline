@@ -6,7 +6,7 @@
   <div class="thread-head">
     <h1>{{ item.name }}</h1>
     <p>{{ item.description }}</p>
-    <p><a href="/communities/{{ item.slug }}/compose">在这个专题发表证明</a></p>
+    <p><a href="/communities/{{ item.slug }}/compose">在这个专题发表主题</a></p>
     <p class="mode">
       <a href="/communities/{{ item.slug }}?sort=new" {% if sort == "new" %}aria-current="page"{% endif %}>最新</a>
       <a href="/communities/{{ item.slug }}?sort=activity" {% if sort == "activity" %}aria-current="page"{% endif %}>最近活动</a>

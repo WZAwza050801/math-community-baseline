@@ -130,3 +130,7 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 # L146（2026-11-28）
 
 Flutter 主题发表不再默认挂到演示问题，关联编号可选；旧草稿和待确认提交保持旧关联。完整 Flutter 测试 257 passed、2 项联合验收另跑通过，analyze 与 Android debug 构建成功。实体机、iOS 和本轮模拟器操作待验；新问题自动编目不在本次功能内。详见 `WINDOWS_WORKLOG_L146.md`。
+
+## L147（2026-11-28）
+
+网站与微信入口说明可发表新问题、证明或讨论；网站隔离表单验证新问题不自动建档，网站 217 passed，小程序 360 passed/1 skipped。微信工具当前位于讨论页，本轮受保护预检未执行真实编译；GUI 与独立主题类型待验或待实现。详见 `WINDOWS_WORKLOG_L147.md`。

@@ -8,7 +8,7 @@
   <block wx:if="{{state === 'ok' || state === 'empty'}}">
     <view class="title">{{name}}</view>
     <view class="meta">{{description}}</view>
-    <view class="row" bindtap="compose">发表证明</view>
+    <view class="row" bindtap="compose">发表主题</view>
     <view wx:if="{{state === 'empty'}}" class="empty">这个专题还没有公开主题。</view>
     <view wx:if="{{state === 'ok' && !pinned.length && !items.length && nextCursor}}" class="meta">本页没有公开讨论，可继续加载。</view>
     <view wx:if="{{pinned.length}}" class="meta">置顶讨论</view>

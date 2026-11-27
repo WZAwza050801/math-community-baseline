@@ -14,8 +14,8 @@ function validFloor(value) {
 Page({
   data: {
     mode: "proof",
-    heading: "发表证明",
-    hint: "公开讲解自己的证明。专题先审时，提交后只在「我的」里显示待审。",
+    heading: "发表主题",
+    hint: "提出新问题、分享证明或展开讨论。新问题可先发主题，再由编辑编目关联。专题先审时，提交后只在「我的」里显示待审。",
     communityId: "number-theory",
     problemUid: "",
     topicId: "",
@@ -50,12 +50,12 @@ Page({
     this.submissionPending = Boolean(draft.submissionPending || this.submissionConflict);
     this.setData({
       mode,
-      heading: mode === "question" ? "提出质疑" : mode === "revise" ? "修订后退回稿" : "发表证明",
+      heading: mode === "question" ? "提出质疑" : mode === "revise" ? "修订后退回稿" : "发表主题",
       hint: mode === "question"
         ? "引用原楼后写下质疑。未修改内容的重复提交不会重复发表。"
         : mode === "revise"
           ? "保留退回理由可见。修订后重新进入审核，原主题编号不变。"
-          : "公开讲解自己的证明。专题先审时，提交后只在「我的」里显示待审。",
+          : "提出新问题、分享证明或展开讨论。新问题可先发主题，再由编辑编目关联。专题先审时，提交后只在「我的」里显示待审。",
       expectedVersion: draft.submissionPending
         ? draft.expectedVersion || query.expectedVersion || ""
         : query.expectedVersion || draft.expectedVersion || "",
