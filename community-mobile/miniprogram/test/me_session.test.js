@@ -270,7 +270,11 @@ test("duplicate appeal keeps the new reason and makes clear it was not submitted
   await mounted.page.appeal();
   assert.match(mounted.page.data.message, /已有申诉/);
   assert.match(mounted.page.data.message, /未另行提交/);
+  assert.match(mounted.page.data.appealMessage, /未另行提交/);
   assert.equal(mounted.page.data.reason, '本次新增的合成理由');
+  mounted.page.editReason({ detail: { value: '修改后的理由' } });
+  assert.equal(mounted.page.data.appealMessage, '');
+  assert.equal(mounted.page.data.message, '');
 });
 
 test("a successful appeal message survives refresh and concurrent taps send once", async () => {
@@ -340,6 +344,7 @@ test("a lost appeal response is uncertain and keeps the reason", async () => {
     mounted.page.data.reason = '网络中断时的理由';
     await mounted.page.appeal();
     assert.match(mounted.page.data.message, /未确认/);
+    assert.match(mounted.page.data.appealMessage, /未确认/);
     assert.equal(mounted.page.data.reason, '网络中断时的理由');
   }
 });

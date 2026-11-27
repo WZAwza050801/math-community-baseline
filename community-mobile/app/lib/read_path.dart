@@ -3473,6 +3473,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   final appealDecisionId = TextEditingController();
   final appealReason = TextEditingController();
   String message = '发表主题需要验证邮箱。';
+  String appealMessage = '';
   bool publishingProof = false;
   bool publishingRevision = false;
   bool campusBadgeVisible = false;
@@ -4073,6 +4074,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     trustLevel = null;
     appealDecisionId.clear();
     appealReason.clear();
+    appealMessage = '';
     blockHandle.clear();
   }
 
@@ -5027,18 +5029,26 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
 
   Future<void> submitAppeal() async {
     if (submittingAppeal) return;
+    void showAppealMessage(String value) => setState(() {
+      message = value;
+      appealMessage = value;
+    });
     final api = widget.api;
     final token = api?.token;
     final owner = _accountKey(api?.user);
     if (api == null || token == null || owner == null) {
-      setState(() => message = '请先登录。');
+      showAppealMessage('请先登录。');
       return;
     }
     final epoch = privateOperationEpoch;
     bool current() => currentPrivateSession(api, token, owner, epoch);
     final submittedDecision = appealDecisionId.text.trim();
     final submittedReason = appealReason.text.trim();
-    setState(() => submittingAppeal = true);
+    setState(() {
+      submittingAppeal = true;
+      if (message == appealMessage) message = '';
+      appealMessage = '';
+    });
     try {
       final result = await api.appeal(
         decisionId: submittedDecision,
@@ -5049,28 +5059,36 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       final duplicate = result['duplicate'];
       if (appealId is! String || appealId.isEmpty || duplicate is! bool ||
           (!duplicate && result['state'] != 'open')) {
-        setState(() => message = '申诉结果未确认，理由已保留，请核对后再操作。');
+        showAppealMessage('申诉结果未确认，理由已保留，请核对后再操作。');
         return;
       }
       if (duplicate) {
-        setState(() => message = '已有申诉，本次理由未另行提交；请保存理由并核对已有申诉。');
+        showAppealMessage('已有申诉，本次理由未另行提交；请保存理由并核对已有申诉。');
         return;
       }
       await loadReputation();
       if (!current()) return;
-      setState(() => message = appealDecisionId.text.trim() == submittedDecision &&
+      showAppealMessage(appealDecisionId.text.trim() == submittedDecision &&
               appealReason.text.trim() == submittedReason
           ? '申诉 $appealId 已交给另一位站务。'
           : '先前填写的申诉 $appealId 已提交，当前修改未提交。');
     } on ApiException catch (error) {
       if (current()) {
-        setState(() => message = error.status == 0 || error.status >= 500
+        showAppealMessage(error.status == 0 || error.status >= 500
             ? '申诉结果尚未确认，理由已保留；请先核对已有申诉。'
             : error.message);
       }
     } finally {
       if (mounted && privateOperationEpoch == epoch) setState(() => submittingAppeal = false);
     }
+  }
+
+  void clearAppealMessage() {
+    if (appealMessage.isEmpty) return;
+    setState(() {
+      if (message == appealMessage) message = '';
+      appealMessage = '';
+    });
   }
 
   @override
@@ -5377,19 +5395,23 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             ),
             onTap: () {
               appealDecisionId.text = entry['decisionId'] as String? ?? '';
-              setState(() => message = '已选决定 ${entry['decisionId']}');
+              setState(() { appealMessage = ''; message = '已选决定 ${entry['decisionId']}'; });
             },
           ),
         TextField(
           key: const Key('appeal-decision-id'),
           controller: appealDecisionId,
+          onChanged: (_) => clearAppealMessage(),
           decoration: const InputDecoration(labelText: '决定编号'),
         ),
         TextField(
           key: const Key('appeal-reason'),
           controller: appealReason,
+          onChanged: (_) => clearAppealMessage(),
           decoration: const InputDecoration(labelText: '申诉理由'),
         ),
+        if (appealMessage.isNotEmpty)
+          ListTile(key: const Key('appeal-feedback'), title: Text(appealMessage)),
         ListTile(
           key: const Key('submit-appeal'),
           title: const Text('提交申诉'),

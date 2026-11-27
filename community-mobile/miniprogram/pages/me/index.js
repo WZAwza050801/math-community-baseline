@@ -48,7 +48,7 @@ function emptyPrivate() {
     signedIn: false, handle: "", emailVerified: false, topics: [], replies: [],
     entries: [], notifications: [], trust: "", netPoints: "", nickname: "",
     bio: "", researchAreas: "", campusBadgeVisible: false, campusEligible: false,
-    decisionId: "", reason: "", appealSending: false, blockHandle: "", closureEmail: "",
+    decisionId: "", reason: "", appealSending: false, appealMessage: "", blockHandle: "", closureEmail: "",
     closurePassword: "", confirmation: "", publicView: "", message: "", hasSuspendedDrafts: false, hasLegacyDrafts: false,
     postsState: "loading", reputationState: "loading", notificationsState: "loading", profileState: "loading", openingNotice: "",
     hasRevisionDraft: false, revisionDraftPending: false,
@@ -76,6 +76,7 @@ Page({
     decisionId: "",
     reason: "",
     appealSending: false,
+    appealMessage: "",
     blockHandle: "",
     closureEmail: "",
     closurePassword: "",
@@ -805,13 +806,23 @@ Page({
     wx.navigateTo({ url: `/pages/discussion/detail?topicId=${topicId}&postNumber=1` });
   },
   editReason(event) {
-    this.setData({ reason: event.detail.value });
+    this.clearAppealMessage();
+    this.setData({ reason: event.detail.value, appealMessage: "" });
   },
   editDecision(event) {
-    this.setData({ decisionId: event.detail.value });
+    this.clearAppealMessage();
+    this.setData({ decisionId: event.detail.value, appealMessage: "" });
   },
   useDecision(event) {
-    this.setData({ decisionId: event.currentTarget.dataset.id });
+    this.clearAppealMessage();
+    this.setData({ decisionId: event.currentTarget.dataset.id, appealMessage: "" });
+  },
+  clearAppealMessage() {
+    if (!this.data.appealMessage) return;
+    this.setData({ message: this.data.message === this.data.appealMessage ? "" : this.data.message, appealMessage: "" });
+  },
+  showAppealMessage(message) {
+    this.setData({ message, appealMessage: message });
   },
   async appeal() {
     const context = this.privateContext();
@@ -819,7 +830,8 @@ Page({
     if (this.appealInFlight && this.privateCurrent(this.appealInFlight)) return;
     this.appealInFlight = context;
     const submitted = appealBody({ decisionId: this.data.decisionId, reason: this.data.reason });
-    this.setData({ appealSending: true });
+    this.clearAppealMessage();
+    this.setData({ appealSending: true, appealMessage: "" });
     try {
       const result = await request("/api/v1/me/appeals", {
         method: "POST",
@@ -827,31 +839,31 @@ Page({
       });
       if (!this.privateCurrent(context)) return;
       if (!result.ok) {
-        this.setData({ message: result.status === 0 || result.status >= 500
+        this.showAppealMessage(result.status === 0 || result.status >= 500
           ? "申诉结果尚未确认，理由已保留；请先核对已有申诉。"
-          : (result.error && result.error.message) || "申诉没有提交。" });
+          : (result.error && result.error.message) || "申诉没有提交。");
         return;
       }
       const body = result.body;
       if (!body || typeof body.appealId !== "string" || !body.appealId || typeof body.duplicate !== "boolean" ||
           (!body.duplicate && body.state !== "open")) {
-        this.setData({ message: "申诉结果未确认，理由已保留，请核对后再操作。" });
+        this.showAppealMessage("申诉结果未确认，理由已保留，请核对后再操作。");
         return;
       }
       if (body.duplicate) {
-        this.setData({ message: "已有申诉，本次理由未另行提交；请保存理由并核对已有申诉。" });
+        this.showAppealMessage("已有申诉，本次理由未另行提交；请保存理由并核对已有申诉。");
         return;
       }
       try {
         await this.refresh();
       } catch (_) {
-        if (this.privateCurrent(context)) this.setData({ message: "先前申诉已提交，但状态刷新失败；请核对当前输入。" });
+        if (this.privateCurrent(context)) this.showAppealMessage("先前申诉已提交，但状态刷新失败；请核对当前输入。");
         return;
       }
-      if (this.privateCurrent(context)) this.setData({ message:
+      if (this.privateCurrent(context)) this.showAppealMessage(
         this.data.decisionId === submitted.decisionId && this.data.reason === submitted.reason
           ? `申诉 ${body.appealId} 已交给另一位站务。`
-          : `先前填写的申诉 ${body.appealId} 已提交，当前修改未提交。` });
+          : `先前填写的申诉 ${body.appealId} 已提交，当前修改未提交。`);
     } finally {
       if (this.appealInFlight === context) {
         this.appealInFlight = null;

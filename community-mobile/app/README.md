@@ -1,5 +1,7 @@
 # 数学社区 App
 
+L162 申诉回执显示在表单旁，修改决定或理由会清除旧提示；Android 35 只读模拟器使用独立合成站验证已有申诉、保留理由及服务端仅一条申诉。当前 8996 模拟器调试包为 `build/app/outputs/flutter-apk/app-demo-8996-l162-debug.apk`，仅供模拟器访问本机服务；截图和测试范围见 `../WINDOWS_WORKLOG_L162.md`，Android 实体机及 iOS 待验。
+
 L161 申诉显示新提交、已有申诉和未确认回执；已有申诉时本次理由未另行提交，输入保留供复制。提交中的后续编辑不会被说成已送达；理由仅保留在当前页面，并非持久草稿。8996 Android 模拟器调试包为 `build/app/outputs/flutter-apk/app-demo-8996-l161-debug.apk`；实体机不能直接使用 `10.0.2.2`。具体测试与设备限制见 `../WINDOWS_WORKLOG_L161.md`。
 
 L155 最新 8996 本机演示的 Android 模拟器包为 `build/app/outputs/flutter-apk/app-demo-8996-l155-debug.apk`；仅 Android 模拟器可用 `10.0.2.2:8996` 访问开发机，实体手机不能直接使用该地址。模拟器已打开合成主题 117 第 1 楼并显示“新问题”，详见 `../WINDOWS_WORKLOG_L155.md`。

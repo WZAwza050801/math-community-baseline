@@ -312,6 +312,27 @@ void main() {
     expect(state.message, contains('已有申诉'));
     expect(state.message, contains('未另行提交'));
     expect(state.appealReason.text, '本次新增的合成理由');
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('submit-appeal')), 500,
+      scrollable: find.descendant(of: find.byType(AccountTab), matching: find.byType(Scrollable)).first,
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('appeal-feedback')), -150,
+      scrollable: find.descendant(of: find.byType(AccountTab), matching: find.byType(Scrollable)).first,
+    );
+    await tester.pumpAndSettle();
+    final feedback = find.byKey(const Key('appeal-feedback'));
+    expect(feedback, findsOneWidget);
+    expect(tester.getRect(feedback).overlaps(tester.getRect(find.byType(AccountTab))), isTrue);
+    expect(find.descendant(of: feedback, matching: find.textContaining('未另行提交')), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('appeal-reason')), -150,
+      scrollable: find.descendant(of: find.byType(AccountTab), matching: find.byType(Scrollable)).first,
+    );
+    await tester.enterText(find.byKey(const Key('appeal-reason')), '修改后的理由');
+    await tester.pump();
+    expect(state.appealMessage, isEmpty);
+    expect(find.byKey(const Key('appeal-feedback')), findsNothing);
   });
 
   testWidgets('appeal refresh preserves receipt and distinguishes later edits', (tester) async {
@@ -357,6 +378,7 @@ void main() {
     await state.submitAppeal();
     await tester.pump();
     expect(state.message, contains('未确认'));
+    expect(state.appealMessage, contains('未确认'));
     expect(state.appealReason.text, '尚需核对的理由');
   });
 
