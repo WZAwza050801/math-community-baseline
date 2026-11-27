@@ -1,5 +1,7 @@
 # 数学社区网站
 
+L155 最新本机演示：打开 `http://localhost:8996`，服务未启动时双击 `start-demo-8996.cmd`。该演示使用独立合成数据库 `%LOCALAPPDATA%\MathCommunityDemo\demo-8996.sqlite`，不与 8999 同步；首页有一条标题以“演示”开头的合成新问题，专题与讨论页显示其类型。演示账号 `lin.an@campus.example`，密码 `fixture-password`，仅供本机测试。浏览器 Cookie 不按端口隔离，同一浏览器使用 `localhost:8996` 和 `localhost:8999` 的登录状态可能相互影响，可使用不同浏览器个人资料。详见 `../community-mobile/WINDOWS_WORKLOG_L155.md`。
+
 L150 网站主题表单可选择普通讨论、证明尝试或新问题，也可暂不标注；本人发表、专题列表和公开讨论会显示已标注类型，旧记录不猜测。模板可能先于后台进程更新：旧服务检测不到类型保存能力时不显示选择框，并提示保存内容后重启。详见 `../community-mobile/WINDOWS_WORKLOG_L150.md`。
 
 L149 主题接口支持可选 `topicKind`，旧主题保持未标注，分类不推断数学结论或自动创建档案。本人记录和公开讨论读模型提供同一字段；页面选择及展示尚待接入，旧进程需重启后才会加载新增字段。详见 `../community-mobile/WINDOWS_WORKLOG_L149.md` 和 `../community-mobile/contracts/README.md`。

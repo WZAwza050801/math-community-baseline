@@ -4,16 +4,16 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 function demoOrigin(port) {
-  assert.ok(port === 8998 || port === 8999, '只支持已登记的 8998 或 8999 合成演示');
+  assert.ok(port === 8996 || port === 8998 || port === 8999, '只支持已登记的 8996、8998 或 8999 合成演示');
   return `http://127.0.0.1:${port}`;
 }
 
 export function parseCompileArgs(args) {
-  assert.ok(args.length === 1 || args.length === 3, '请使用 --compile [--demo-port 8998|8999]');
+  assert.ok(args.length === 1 || args.length === 3, '请使用 --compile [--demo-port 8996|8998|8999]');
   assert.equal(args[0], '--compile', '使用 --compile 才会重载模拟器，请先保存未提交的内容');
   if (args.length === 1) return 8998;
-  assert.equal(args[1], '--demo-port', '请使用 --compile [--demo-port 8998|8999]');
-  assert.ok(args[2] === '8998' || args[2] === '8999', '只支持已登记的 8998 或 8999 合成演示');
+  assert.equal(args[1], '--demo-port', '请使用 --compile [--demo-port 8996|8998|8999]');
+  assert.ok(args[2] === '8996' || args[2] === '8998' || args[2] === '8999', '只支持已登记的 8996、8998 或 8999 合成演示');
   return Number(args[2]);
 }
 
