@@ -155,7 +155,8 @@ def test_staff_topic_decision_api_requires_csrf_for_cookie_session(client):
                        headers={'X-CSRF-Token': csrf}).status_code == 200
 
 
-def test_staff_page_warns_if_old_process_does_not_supply_review_details(client, monkeypatch):
+@pytest.mark.parametrize('missing_capability', ['reviewDetailsSupported', 'reviewIntegritySupported'])
+def test_staff_page_warns_if_old_process_cannot_safely_review(client, monkeypatch, missing_capability):
     import site_app.writes as writes
 
     staff = login(client, 's1@campus.example')
@@ -163,10 +164,44 @@ def test_staff_page_warns_if_old_process_does_not_supply_review_details(client, 
 
     def old_process(request, name, context, status=200):
         if name == 'staff.html':
-            context.pop('reviewDetailsSupported', None)
+            context.pop(missing_capability, None)
         return original(request, name, context, status=status)
 
     monkeypatch.setattr(writes, '_html', old_process)
     page = client.get('/staff/topics', headers=staff)
     assert '当前服务尚未加载完整审核功能' in page.text
     assert 'name="action"' not in page.text
+
+
+@pytest.mark.parametrize('damage', ['missing', 'withdrawn', 'wrong_author', 'empty'])
+def test_unreviewable_opening_post_cannot_be_approved_or_returned(client, damage):
+    author = login(client, 'lin.an@campus.example')
+    staff = login(client, 's1@campus.example')
+    created = client.post('/api/v1/discussions', headers=author, json={
+        'communityId': 'number-theory', 'title': '异常待审主题', 'sourceMarkdown': '合成正文',
+        'intentId': 'damaged-review-topic-01',
+    }).json()
+    topic_id = created['topicId']
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        if damage == 'missing':
+            conn.execute('DELETE FROM posts WHERE topic_id = ? AND post_number = 1', (topic_id,))
+        elif damage == 'withdrawn':
+            conn.execute("UPDATE posts SET state = 'withdrawn' WHERE topic_id = ? AND post_number = 1", (topic_id,))
+        elif damage == 'wrong_author':
+            conn.execute("UPDATE posts SET author_id = 'user-s1' WHERE topic_id = ? AND post_number = 1", (topic_id,))
+        else:
+            conn.execute("UPDATE posts SET source_markdown = ? WHERE topic_id = ? AND post_number = 1", (' \n\u3000', topic_id))
+    for action in ('approve', 'return'):
+        result = client.post(f'/api/v1/staff/topics/{topic_id}/decision', headers=staff, json={
+            'action': action, 'reason': '核对', 'expectedVersion': created['version'],
+            'intentId': f'damaged-review-{action}-01',
+        })
+        assert result.status_code == 409
+    page = client.get('/staff/topics', headers=staff)
+    section = re.search(r'<section>\s*<h2>异常待审主题</h2>(.*?)</section>', page.text, re.S).group(1)
+    assert '待审正文不可用' in section
+    assert 'name="action"' not in section
+    assert client.get(f'/api/v1/discussions/{topic_id}').status_code == 404
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        assert conn.execute('SELECT state, version FROM topics WHERE id = ?', (topic_id,)).fetchone() == ('pending', 1)
+        assert conn.execute("SELECT COUNT(*) FROM intents WHERE action = 'review-topic' AND intent_id LIKE 'damaged-review-%-01'").fetchone()[0] == 0

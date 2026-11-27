@@ -7,7 +7,7 @@
   <h1>主题审核</h1>
   {% if viewer.moderationUI | default(false) %}<p><a href="/staff/moderation">处理举报与申诉</a></p>{% endif %}
   {% if message %}<p class="state error">{{ message }}</p>{% endif %}
-  {% if not reviewDetailsSupported | default(false) %}
+  {% if not reviewDetailsSupported | default(false) or not reviewIntegritySupported | default(false) %}
   <p class="state error">当前服务尚未加载完整审核功能，请保存其他页面内容后重启本机演示，再查看待审正文和附件。</p>
   {% else %}
   {% for topic in items %}
@@ -19,6 +19,7 @@
     {% else %}
     <p class="state error">待审正文不可用，请先核对数据。</p>
     {% endif %}
+    {% if topic.body_html is not none %}
     {% for attachment in topic.attachments %}
     <p><a href="/staff/topics/{{ topic.id }}/attachments/{{ attachment.id }}">查看待审附件：{{ attachment.name }}</a></p>
     {% endfor %}
@@ -30,6 +31,7 @@
       <button type="submit" name="action" value="approve">通过</button>
       <button type="submit" name="action" value="return">退回修改</button>
     </form>
+    {% endif %}
   </section>
   {% else %}
   {% if not message %}<p class="empty">没有待审主题。</p>{% endif %}

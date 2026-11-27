@@ -1130,21 +1130,22 @@ def install(app: FastAPI) -> None:
             rows = conn.execute(
                 "SELECT t.id, t.title, t.state, t.version, t.topic_kind, u.nickname, p.source_markdown "
                 "FROM topics t LEFT JOIN users u ON u.forum_user_id = t.author_id "
-                "LEFT JOIN posts p ON p.topic_id = t.id AND p.post_number = 1 AND p.state = 'pending' "
+                "LEFT JOIN posts p ON p.topic_id = t.id AND p.post_number = 1 "
+                "AND p.state = 'pending' AND p.author_id = t.author_id "
                 "WHERE t.state = 'pending' ORDER BY t.id"
             ).fetchall()
             items = []
             for row in rows:
                 item = dict(row)
                 source = item.pop('source_markdown')
-                item['body_html'] = render_blocks(parse_blocks(source)) if source is not None else None
+                item['body_html'] = render_blocks(parse_blocks(source)) if source and source.strip() else None
                 item['attachments'] = [dict(image) for image in conn.execute(
                     "SELECT id, name FROM attachments WHERE topic_id = ? AND post_number = 1 AND state = 'published' ORDER BY id",
                     (item['id'],),
                 )]
                 items.append(item)
         response = _html(request, "staff.html", {"items": items, "intent": _new_intent(), "csrf": user['csrf'],
-                                                  "reviewDetailsSupported": True})
+                                                  "reviewDetailsSupported": True, "reviewIntegritySupported": True})
         response.headers['Cache-Control'] = 'private, no-store'
         return response
 
@@ -1182,7 +1183,7 @@ def install(app: FastAPI) -> None:
                 _run(conn, lambda: _review_topic(conn, user, topic_id, payload))
         except ApiError as exc:
             response = _html(request, "staff.html", {"message": exc.message, "items": [], "intent": _new_intent(),
-                                                       "reviewDetailsSupported": True}, status=exc.status)
+                                                       "reviewDetailsSupported": True, "reviewIntegritySupported": True}, status=exc.status)
             response.headers['Cache-Control'] = 'private, no-store'
             return response
         return RedirectResponse("/staff/topics", status_code=303)
@@ -1657,6 +1658,14 @@ def _review_topic(conn, user, topic_id: int, payload: dict) -> dict:
     expected = payload.get("expectedVersion")
     if action not in {"approve", "return"} or (action == "return" and not reason):
         raise ApiError(422, "invalid_field", "请选择通过或退回，退回要写理由。", {"action": "动作无效。"})
+    opening = conn.execute(
+        "SELECT p.source_markdown FROM topics t JOIN posts p ON p.topic_id = t.id "
+        "AND p.post_number = 1 AND p.state = 'pending' AND p.author_id = t.author_id "
+        "WHERE t.id = ?",
+        (topic_id,),
+    ).fetchone()
+    if opening is None or not opening['source_markdown'].strip():
+        raise ApiError(409, "review_content_unavailable", "待审正文不可用，请先核对数据。")
     if action == "approve":
         changed = conn.execute(
             """
@@ -1671,10 +1680,12 @@ def _review_topic(conn, user, topic_id: int, payload: dict) -> dict:
             (_activity_stamp(conn), _activity_stamp(conn), topic_id, expected),
         ).rowcount
         if changed == 1:
-            conn.execute(
+            published = conn.execute(
                 "UPDATE posts SET state = 'published' WHERE topic_id = ? AND post_number = 1 AND state = 'pending'",
                 (topic_id,),
-            )
+            ).rowcount
+            if published != 1:
+                raise ApiError(409, "review_content_unavailable", "待审正文不可用，请先核对数据。")
             reindex(conn)
     else:
         changed = conn.execute(
