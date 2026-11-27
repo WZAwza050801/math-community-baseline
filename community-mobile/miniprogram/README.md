@@ -50,6 +50,8 @@ L122 的开发环境检测优先使用 `wx.getDeviceInfo()`，旧基础库缺少
 
 L128 当前代码演示站使用 8999；未启动时可双击 `community-web/start-demo-8999.cmd` 并保持启动窗口打开。L129 在无社区账号和草稿的游客状态下切换到 8999，重新编译并读取新闻；采集到微信统计请求错误，详见 `../WINDOWS_WORKLOG_L129.md`。切换后需重新登录，旧服务草稿保留在本机，未保存的资料会清空；8999 和 8998 使用独立数据库。旧演示仍可用 `start-demo.cmd`、`start-demo-8997.cmd` 或 `start-demo-8998.cmd` 启动。也可在项目根目录的 PowerShell 使用下列命令启动每次新建临时数据库的演示站：
 
+L130 在微信开发者工具的 8999 游客演示中调用页面方法，核对新闻 → 讨论 102 第 3 楼 → 问题 Q-A → 来源 source-01 → 原楼；问题页面显示待核验。自动导航曾等待超时，页面稍后才打开，原因未确认，见 `../WINDOWS_WORKLOG_L130.md`。这不等于完整人工点击或微信真机验收。
+
 ```powershell
 . .\enter-community-env.ps1
 Set-Location .\community-web
