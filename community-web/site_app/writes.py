@@ -188,6 +188,8 @@ def install(app: FastAPI) -> None:
         payload = await _body(request)
         with _db(request) as conn:
             user = _require_user(conn, request)
+            if not request.headers.get("authorization", "").lower().startswith("bearer "):
+                _check_staff_csrf(user, {"csrf": request.headers.get("x-csrf-token")})
             return _run(conn, lambda: _create_topic(conn, user, payload))
 
     @app.post("/api/v1/me/attachment-drafts/{upload_intent}")
@@ -224,6 +226,8 @@ def install(app: FastAPI) -> None:
         payload = await _body(request)
         with _db(request) as conn:
             user = _require_user(conn, request)
+            if not request.headers.get("authorization", "").lower().startswith("bearer "):
+                _check_staff_csrf(user, {"csrf": request.headers.get("x-csrf-token")})
             return _run(conn, lambda: _reply(conn, user, topic_id, payload))
 
     @app.post("/api/v1/discussions/{topic_id}/revisions")
@@ -953,6 +957,7 @@ def install(app: FastAPI) -> None:
     @app.post("/communities/{slug}/compose")
     async def compose_form(request: Request, slug: str):
         payload = await _body(request)
+        csrf = payload.pop("writeCsrf", "")
         image_id = str(payload.pop("attachmentId", ""))
         if image_id:
             payload["attachmentIds"] = [image_id]
@@ -960,6 +965,7 @@ def install(app: FastAPI) -> None:
         try:
             with _db(request) as conn:
                 user = _require_user(conn, request)
+                _check_staff_csrf(user, {"csrf": csrf}, "会话已变更，内容已保留；请核对当前账号后再次提交。")
                 _run(conn, lambda: _create_topic(conn, user, payload))
         except ApiError as exc:
             with _db(request) as conn:
@@ -1007,6 +1013,7 @@ def install(app: FastAPI) -> None:
         try:
             with _db(request) as conn:
                 user = _require_user(conn, request)
+                _check_staff_csrf(user, {"csrf": payload.get("writeCsrf")}, "会话已变更，内容已保留；请核对当前账号后再次提交。")
                 _run(conn, lambda: _reply(conn, user, topic_id, body))
         except ApiError as exc:
             response = _html(request, "reply.html", {"message": exc.message, "topicId": topic_id, "postNumber": post_number,
@@ -1182,10 +1189,10 @@ def install(app: FastAPI) -> None:
         return RedirectResponse("/staff/moderation", status_code=303)
 
 
-def _check_staff_csrf(user, form: dict) -> None:
+def _check_staff_csrf(user, form: dict, message: str = "页面已失效，请重新打开后再试。") -> None:
     supplied = str(form.get("csrf", "")).encode("utf-8", errors="replace")
     if not secrets.compare_digest(supplied, user["csrf"].encode("utf-8")):
-        raise ApiError(403, "forbidden", "页面已失效，请重新打开后再试。")
+        raise ApiError(403, "forbidden", message)
 
 
 def _private_error(request: Request, exc: ApiError):
@@ -2702,13 +2709,15 @@ def _html(request: Request, name: str, context: dict, status: int = 200):
     context.setdefault("closureEffect", CLOSURE_EFFECT)
     with _db(request) as conn:
         context["viewer"] = viewer_context(conn, request)
-        if name in {"compose.html", "reply.html"} and request.app.state.settings.env in {"dev", "test"}:
+        if name in {"compose.html", "reply.html"}:
             user = _optional_user(conn, request)
-            if user is not None and user["email_verified"]:
-                context["imageCsrf"] = user["csrf"]
+            if user is not None:
+                context["writeCsrf"] = user["csrf"]
+                if request.app.state.settings.env in {"dev", "test"} and user["email_verified"]:
+                    context["imageCsrf"] = user["csrf"]
     response = _pages.TemplateResponse(request, name, context, status_code=status)
     if name in {"compose.html", "reply.html"}:
-        response.headers["Cache-Control"] = "private, no-store" if context.get("imageCsrf") else "no-store"
+        response.headers["Cache-Control"] = "private, no-store" if context.get("writeCsrf") else "no-store"
     return response
 
 

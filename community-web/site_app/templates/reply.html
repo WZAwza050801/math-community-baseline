@@ -7,6 +7,7 @@
   <p>质疑会回到 <a href="/discussions/{{ topicId }}#post-{{ postNumber }}">原楼</a>。</p>
   {% if message %}<p class="state error">{{ message }}</p>{% endif %}
   <form class="stack" method="post" action="/discussions/{{ topicId }}/reply">
+    <input type="hidden" name="writeCsrf" value="{{ writeCsrf | default('') }}">
     <input type="hidden" name="intentId" value="{{ intent }}">
     <input type="hidden" name="postNumber" value="{{ postNumber }}">
     <label>引用片段 <textarea name="excerpt">{{ excerpt }}</textarea></label>

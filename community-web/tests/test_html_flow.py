@@ -45,10 +45,12 @@ def test_staff_can_set_posting_restriction_in_form_and_subject_sees_it(client):
     login_as('qiao.bei@outside.example')
     page = client.get('/account/reputation')
     assert page.status_code == 200 and '发表限制生效中' in page.text and '2099-01-01T00:00:00Z' in page.text
-    denied = client.post('/api/v1/discussions/102/replies', json={'sourceMarkdown': '受限回复', 'intentId': 'html-limit-reply'})
+    reply_page = client.get('/discussions/102/reply?postNumber=3')
+    csrf = re.search(r'name="writeCsrf" value="([^"]+)"', reply_page.text).group(1)
+    denied = client.post('/api/v1/discussions/102/replies', headers={'X-CSRF-Token': csrf}, json={'sourceMarkdown': '受限回复', 'intentId': 'html-limit-reply'})
     assert denied.status_code == 403
     form_denied = client.post('/discussions/102/reply', data={'postNumber': '3', 'excerpt': '引用',
-        'sourceMarkdown': '保留回复 <内容>', 'intentId': 'html-limit-form-reply'})
+        'sourceMarkdown': '保留回复 <内容>', 'intentId': 'html-limit-form-reply', 'writeCsrf': csrf})
     assert form_denied.status_code == 403
     assert '保留回复 &lt;内容&gt;' in form_denied.text
     assert form_denied.headers['cache-control'] == 'private, no-store'
@@ -425,6 +427,7 @@ def test_html_login_compose_and_quote(client):
             "sourceMarkdown": "我在网页里写下这一步。",
             "problemUid": "Q-A",
             "intentId": "html-proof-01",
+            "writeCsrf": re.search(r'name="writeCsrf" value="([^"]+)"', compose.text).group(1),
         },
         follow_redirects=False,
     )
@@ -449,6 +452,7 @@ def test_html_login_compose_and_quote(client):
             "postNumber": "3",
             "excerpt": "仍需紧性假设",
             "intentId": "html-quote-01",
+            "writeCsrf": re.search(r'name="writeCsrf" value="([^"]+)"', reply_page.text).group(1),
         },
         follow_redirects=False,
     )

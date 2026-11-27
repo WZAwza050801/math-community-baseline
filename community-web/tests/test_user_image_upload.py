@@ -134,7 +134,7 @@ def test_website_image_can_be_attached_after_correcting_form_error(client):
     assert staged.status_code == 200
     image_id = staged.json()['attachmentId']
     form = {'postNumber': '3', 'excerpt': '不存在的引用片段', 'sourceMarkdown': '保留的图片回复',
-            'intentId': 'image-web-reply-01', 'attachmentId': image_id}
+            'intentId': 'image-web-reply-01', 'attachmentId': image_id, 'writeCsrf': csrf}
     invalid = client.post('/discussions/102/reply', data=form)
     assert invalid.status_code == 422
     assert image_id in invalid.text and '保留的图片回复' in invalid.text
@@ -155,7 +155,7 @@ def test_website_compose_binds_staged_image(client):
     image_id = staged.json()['attachmentId']
     submitted = client.post('/communities/number-theory/compose', data={'title': '本机图片证明',
         'problemUid': 'Q-A', 'sourceMarkdown': '带图正文', 'intentId': 'image-web-topic-01',
-        'attachmentId': image_id}, follow_redirects=False)
+        'attachmentId': image_id, 'writeCsrf': csrf}, follow_redirects=False)
     assert submitted.status_code == 303
     with sqlite3.connect(client.app.state.settings.db_path) as db:
         assert db.execute('SELECT post_number FROM attachments WHERE id=?', (image_id,)).fetchone() == (1,)
