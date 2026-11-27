@@ -211,6 +211,9 @@ function problemView(payload, message, origin) {
       datePrecisionLabel: label(event.datePrecisionLabel, labels.precision, event.datePrecision, "精度未注明"),
       sourceTarget,
       basisText,
+      sourceVersionText: ({changed: '来源楼层版本已变化，原核验需要重新确认。',
+        unverified: '来源楼层版本未记录，原核验需要重新确认。',
+        unavailable: '来源楼层目前无法核对，原核验需要重新确认。'})[event.sourceVersionState] || '',
       supersededByText: supersededBy.join("、")
     };
   });

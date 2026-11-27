@@ -94,6 +94,7 @@
     </label>
     <label>来源标题 <input name="sourceTitle" required value="{{ draft.sourceTitle | default('') }}"></label>
     <label>来源地址 <input name="sourceHref" placeholder="/sources/source-01" value="{{ draft.sourceHref | default('') }}"></label>
+    <p class="meta">站内讨论证据请填写具体楼层，例如 /discussions/102#post-3；保存时记录当前楼层版本，正文变化后需重新核验。</p>
     <label><input type="checkbox" name="affectsOverall" value="1" {% if draft.affectsOverall == '1' %}checked{% endif %}> 计入总体结论</label>
     <label>总体核验的依据事件编号（多个用逗号分隔） <input name="basisEventIds" value="{{ draft.basisEventIds | default('') }}" placeholder="例如 E4,E5"></label>
     <p class="meta">已接纳的总体核验须引用同题、原题总体范围、已接纳且仍有效的形式化核验、独立评审或论文接收记录；单篇作者声明不能作为依据。</p>

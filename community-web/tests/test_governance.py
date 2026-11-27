@@ -19,6 +19,73 @@ def login(client, email, password=PASSWORD):
     return {"Authorization": "Bearer " + response.json()["token"]}
 
 
+def test_floor_evidence_tracks_recorded_version_and_legacy_is_unverified(client):
+    verifier = login(client, 'r@campus.example')
+    base = {'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall',
+            'statementRef': 'Q-A', 'sourceTitle': '合成原楼',
+            'sourceHref': '/discussions/102#post-3', 'verificationStatus': 'accepted'}
+    def add(**fields):
+        return client.post('/api/v1/staff/problems/Q-A/events', headers=verifier, json={**base, **fields})
+    evidence = add(eventType='independent_review', intentId='floor-version-evidence')
+    assert evidence.status_code == 200, evidence.text
+    event_id = evidence.json()['eventId']
+    decision = add(eventType='overall_verification', affectsOverall=True, basisEventIds=[event_id],
+                   intentId='floor-version-decision')
+    assert decision.status_code == 200 and decision.json()['overallStatus'] == 'verified'
+    assert next(event for event in client.get('/api/v1/problems/Q-A').json()['events']
+                if event['id'] == event_id)['sourceVersionState'] == 'valid'
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        binding = conn.execute('SELECT post_version FROM archive_event_floor_sources WHERE event_id = ?',
+                               (event_id,)).fetchone()
+        assert binding is not None
+        conn.execute("UPDATE posts SET source_markdown = source_markdown || ' 更正', version = version + 1 "
+                     "WHERE topic_id = 102 AND post_number = 3")
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    assert next(event for event in detail['events'] if event['id'] == decision.json()['eventId'])['basisState'] == 'unavailable'
+    assert any(event['id'] == event_id and event['sourceHref'] == base['sourceHref'] for event in detail['events'])
+    assert next(event for event in detail['events'] if event['id'] == event_id)['sourceVersionState'] == 'changed'
+    assert '来源楼层版本已变化' in client.get('/problems/Q-A').text
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        conn.execute('UPDATE posts SET version = ? WHERE topic_id = 102 AND post_number = 3', (binding[0],))
+        conn.execute('DELETE FROM archive_event_floor_sources WHERE event_id = ?', (event_id,))
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    assert next(event for event in detail['events'] if event['id'] == event_id)['sourceVersionState'] == 'unverified'
+    assert '来源楼层版本未记录' in client.get('/problems/Q-A').text
+    retry = add(eventType='overall_verification', affectsOverall=True, basisEventIds=[event_id],
+                intentId='floor-version-legacy-decision')
+    assert retry.status_code == 422
+
+
+def test_discussion_evidence_requires_a_specific_floor_for_overall(client):
+    verifier = login(client, 'r@campus.example')
+    base = {'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall', 'statementRef': 'Q-A',
+            'sourceTitle': '没有楼层的合成讨论', 'sourceHref': '/discussions/102', 'verificationStatus': 'accepted'}
+    evidence = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier,
+                           json={**base, 'eventType': 'independent_review', 'intentId': 'floor-unspecified-evidence'})
+    assert evidence.status_code == 200
+    decision = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier,
+                           json={**base, 'eventType': 'overall_verification', 'affectsOverall': True,
+                                 'basisEventIds': [evidence.json()['eventId']], 'intentId': 'floor-unspecified-decision'})
+    assert decision.status_code == 422
+
+
+@pytest.mark.parametrize('href', ['http://127.0.0.1:8000/discussions/102#post-3',
+                                  'http://127.0.0.1:8000/%64iscussions/102#post-3'])
+def test_absolute_discussion_source_cannot_bypass_floor_version_binding(client, href):
+    verifier = login(client, 'r@campus.example')
+    base = {'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall', 'statementRef': 'Q-A',
+            'sourceTitle': '合成来源', 'sourceHref': href, 'verificationStatus': 'accepted'}
+    evidence = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier,
+                           json={**base, 'eventType': 'independent_review', 'intentId': 'absolute-floor-evidence'})
+    assert evidence.status_code == 200
+    decision = client.post('/api/v1/staff/problems/Q-A/events', headers=verifier,
+                           json={**base, 'eventType': 'overall_verification', 'affectsOverall': True,
+                                 'basisEventIds': [evidence.json()['eventId']], 'intentId': 'absolute-floor-decision'})
+    assert decision.status_code == 422
+
+
 def test_overall_decisions_require_current_same_problem_evidence(client):
     verifier = login(client, 'r@campus.example')
     base = {'occurredOn': '2026-11-24', 'datePrecision': 'day', 'scope': 'overall',

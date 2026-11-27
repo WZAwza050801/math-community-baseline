@@ -3,6 +3,15 @@ const assert = require('node:assert/strict');
 const demo = require('../fixtures/demo.json');
 const { problemView } = require('../utils/read_model');
 
+test('floor source version warnings stay visible with the evidence', () => {
+  const events = problemView({events: ['changed', 'unverified', 'unavailable', 'valid'].map((sourceVersionState, i) =>
+    ({id: `V${i}`, sourceVersionState}))}).item.events;
+  assert.match(events[0].sourceVersionText, /版本已变化/);
+  assert.match(events[1].sourceVersionText, /版本未记录/);
+  assert.match(events[2].sourceVersionText, /目前无法核对/);
+  assert.equal(events[3].sourceVersionText, '');
+});
+
 test('overall decision shows only the server-provided basis and availability', () => {
   const events = problemView({events: [
     {id: 'D1', type: 'overall_verification', basisState: 'valid', basisEventIds: ['E5', 'E6']},

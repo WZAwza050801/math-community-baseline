@@ -218,6 +218,14 @@ CREATE TABLE IF NOT EXISTS archive_editor_events (
   basis_event_ids TEXT NOT NULL DEFAULT '[]'
 );
 
+CREATE TABLE IF NOT EXISTS archive_event_floor_sources (
+  event_id TEXT PRIMARY KEY,
+  source_href TEXT NOT NULL,
+  topic_id INTEGER NOT NULL,
+  post_number INTEGER NOT NULL,
+  post_version INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS archive_withdrawn (
   problem_uid TEXT PRIMARY KEY
 );

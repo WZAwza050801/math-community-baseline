@@ -278,9 +278,9 @@ void main() {
       if (path == '/api/v1/problems/Q-A') {
         return {...bundle.problem, 'events': [
           {'id': 'D1', 'type': 'overall_verification', 'scope': 'overall', 'verificationStatus': 'accepted',
-           'basisState': 'valid', 'basisEventIds': ['E5', 'E6']},
+           'basisState': 'valid', 'basisEventIds': ['E5', 'E6'], 'sourceVersionState': 'changed'},
           {'id': 'D2', 'type': 'overall_verification', 'scope': 'overall', 'verificationStatus': 'accepted',
-           'basisState': 'unavailable', 'basisEventIds': <String>[]},
+           'basisState': 'unavailable', 'basisEventIds': <String>[], 'sourceVersionState': 'unverified'},
         ]};
       }
       return {};
@@ -292,8 +292,10 @@ void main() {
     final scroll = find.descendant(of: find.byType(ProblemPage), matching: find.byType(Scrollable)).first;
     await tester.scrollUntilVisible(find.byKey(const Key('event-D1')), 200, scrollable: scroll);
     expect(find.text('总体核验依据：E5、E6'), findsOneWidget);
+    expect(find.text('来源楼层版本已变化，原核验需要重新确认。'), findsOneWidget);
     await tester.scrollUntilVisible(find.byKey(const Key('event-D2')), 200, scrollable: scroll);
     expect(find.text('总体核验依据目前不可用或已失效。'), findsOneWidget);
+    expect(find.text('来源楼层版本未记录，原核验需要重新确认。'), findsOneWidget);
   });
 
   testWidgets('offline evidence opens the special-case fixture source', (tester) async {

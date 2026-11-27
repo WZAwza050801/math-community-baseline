@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from site_app.db import hash_password, reindex
 from site_app.errors import ApiError
 from site_app.image_uploads import MAX_UPLOAD_BYTES, normalize_png
-from site_app.read_api import _basis_source_available, _public_floor, _public_topic, derived_overall, problem_detail, problem_list
+from site_app.read_api import _basis_source_available, _discussion_source_floor, _public_floor, _public_topic, derived_overall, problem_detail, problem_list
 from site_app.textutil import parse_blocks, render_blocks
 
 _pages = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
@@ -2401,6 +2401,11 @@ def _add_event(conn, user, uid: str, payload: dict) -> dict:
         ),
     )
     conn.execute("INSERT INTO archive_editor_events SELECT * FROM events WHERE id = ?", (event_id,))
+    href = payload.get("sourceHref")
+    floor = _discussion_source_floor(conn, href) if href else None
+    if floor:
+        conn.execute("INSERT INTO archive_event_floor_sources (event_id, source_href, topic_id, post_number, post_version) VALUES (?, ?, ?, ?, ?)",
+                     (event_id, href, *floor))
     current_status = derived_overall(conn, uid)
     if previous_status == "verified" and current_status != "verified":
         _notify_archive_change(conn, uid)

@@ -73,6 +73,52 @@ def _batch(batch_id: str, title: str) -> dict:
     }
 
 
+def test_imported_floor_without_recorded_version_stays_unverified(client):
+    doc = _batch('unverified-floor-import', '旧证据')
+    base = doc['problems'][0]['events'][0]
+    doc['problems'][0]['events'] += [
+        {**base, 'id': 'E10', 'eventType': 'independent_review', 'verificationStatus': 'accepted'},
+        {**base, 'id': 'E11', 'eventType': 'overall_verification', 'verificationStatus': 'accepted',
+         'affectsOverall': True, 'basisEventIds': ['E10']},
+    ]
+    with connect(Path(os.environ['COMMUNITY_DB'])) as conn:
+        apply_document(conn, doc)
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    assert next(e for e in detail['events'] if e['id'] == 'E10')['sourceVersionState'] == 'unverified'
+    assert next(e for e in detail['events'] if e['id'] == 'E11')['basisState'] == 'unavailable'
+
+
+def test_site_floor_binding_survives_archive_reprojection(client):
+    db = Path(os.environ['COMMUNITY_DB'])
+    with connect(db) as conn:
+        apply_document(conn, _batch('floor-binding-a', '来源版本甲'))
+    login = client.post('/api/v1/auth/login', json={'email': 'r@campus.example', 'password': 'fixture-password'})
+    headers = {'Authorization': 'Bearer ' + login.json()['token']}
+    base = {'occurredOn': '2026', 'datePrecision': 'year', 'scope': 'overall', 'statementRef': 'Q-A',
+            'sourceTitle': '站内原楼', 'sourceHref': '/discussions/102#post-3', 'verificationStatus': 'accepted'}
+    evidence = client.post('/api/v1/staff/problems/Q-A/events', headers=headers,
+                           json={**base, 'eventType': 'independent_review', 'intentId': 'projection-floor-evidence'})
+    assert evidence.status_code == 200
+    event_id = evidence.json()['eventId']
+    decision = client.post('/api/v1/staff/problems/Q-A/events', headers=headers,
+                           json={**base, 'eventType': 'overall_verification', 'affectsOverall': True,
+                                 'basisEventIds': [event_id], 'intentId': 'projection-floor-decision'})
+    assert decision.status_code == 200 and decision.json()['overallStatus'] == 'verified'
+    with connect(db) as conn:
+        apply_document(conn, _batch('floor-binding-b', '来源版本乙'))
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'verified'
+    assert next(e for e in detail['events'] if e['id'] == event_id)['sourceVersionState'] == 'valid'
+    with connect(db) as conn:
+        conn.execute('UPDATE posts SET version = version + 1 WHERE topic_id = 102 AND post_number = 3')
+        conn.commit()
+        rollback(conn, 'floor-binding-a')
+    detail = client.get('/api/v1/problems/Q-A').json()
+    assert detail['overallStatus'] == 'pending_verification'
+    assert next(e for e in detail['events'] if e['id'] == event_id)['sourceVersionState'] == 'changed'
+
+
 def test_archive_switch_retains_editor_events_and_retraction_overlay(client):
     db = Path(os.environ['COMMUNITY_DB'])
     first = _batch('overlay-a', '保留站内编辑记录')
@@ -268,7 +314,8 @@ def test_imported_basis_and_site_decision_survive_batch_projection(client):
     def batch(batch_id):
         doc = _batch(batch_id, '带依据的批次')
         basis = {**doc['problems'][0]['events'][0], 'id': 'E10', 'eventType': 'formal_verification',
-                 'scope': 'overall', 'verificationStatus': 'accepted', 'sourceTitle': '可追溯依据'}
+                     'scope': 'overall', 'verificationStatus': 'accepted', 'sourceTitle': '可追溯依据',
+                     'sourceHref': '/sources/source-01'}
         doc['problems'][0]['events'].append(basis)
         return doc
     first = batch('basis-archive-a')
@@ -304,7 +351,8 @@ def test_imported_overall_basis_is_retained_and_site_retraction_survives_rollbac
     def batch(batch_id):
         doc = _batch(batch_id, '批次总体核验')
         basis = {**doc['problems'][0]['events'][0], 'id': 'E10', 'eventType': 'independent_review',
-                 'scope': 'overall', 'verificationStatus': 'accepted', 'sourceTitle': '独立评审'}
+                     'scope': 'overall', 'verificationStatus': 'accepted', 'sourceTitle': '独立评审',
+                     'sourceHref': '/sources/source-01'}
         decision = {**basis, 'id': 'E11', 'eventType': 'overall_verification', 'affectsOverall': True,
                     'basisEventIds': ['E10'], 'sourceTitle': '总体决定'}
         doc['problems'][0]['events'] += [basis, decision]
@@ -333,7 +381,8 @@ def test_imported_retraction_cannot_be_erased_by_rolling_back_batch(client):
     db = Path(os.environ['COMMUNITY_DB'])
     first = _batch('imported-withdrawal-a', '总体依据')
     base = first['problems'][0]['events'][0]
-    basis = {**base, 'id': 'E10', 'eventType': 'formal_verification', 'verificationStatus': 'accepted'}
+    basis = {**base, 'id': 'E10', 'eventType': 'formal_verification', 'verificationStatus': 'accepted',
+             'sourceHref': '/sources/source-01'}
     decision = {**basis, 'id': 'E11', 'eventType': 'overall_verification', 'affectsOverall': True,
                 'basisEventIds': ['E10']}
     first['problems'][0]['events'] += [basis, decision]

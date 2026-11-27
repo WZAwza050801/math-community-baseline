@@ -2365,6 +2365,9 @@ Widget _evidenceTile(BuildContext context, Map<String, dynamic> event, Map<Strin
     subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('范围：$scope；适用陈述：${event['statementRef'] ?? '未注明'}'),
       Text('核验状态：$verification'),
+      if (event['sourceVersionState'] == 'changed') const Text('来源楼层版本已变化，原核验需要重新确认。')
+      else if (event['sourceVersionState'] == 'unverified') const Text('来源楼层版本未记录，原核验需要重新确认。')
+      else if (event['sourceVersionState'] == 'unavailable') const Text('来源楼层目前无法核对，原核验需要重新确认。'),
       if (basisState == 'valid' && basis.isNotEmpty) Text('总体核验依据：${basis.join('、')}')
       else if (basisState == 'unavailable' || (basisState == 'valid' && basis.isEmpty)) const Text('总体核验依据目前不可用或已失效。')
       else if (basisState == 'not_recorded') const Text('此总体核验记录未关联可追溯的依据。'),

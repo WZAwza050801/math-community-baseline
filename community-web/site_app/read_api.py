@@ -259,6 +259,10 @@ def problem_detail(conn: sqlite3.Connection, origin: str, uid: str) -> dict:
     events = []
     for record in event_rows:
         event = _event_payload(record)
+        href = record["source_href"]
+        safe_href = _safe_source_href(href)
+        if safe_href and unquote(urlsplit(safe_href).path).startswith("/discussions/"):
+            event["sourceVersionState"] = _floor_source_state(conn, record)
         if record["event_type"] == "overall_verification":
             basis = _basis_ids(record["basis_event_ids"])
             event["basisState"] = _basis_state(conn, record, rows_by_id, superseded_ids)
@@ -442,6 +446,10 @@ def _basis_source_available(conn: sqlite3.Connection, evidence) -> bool:
     if not safe:
         return False
     parts = urlsplit(safe)
+    # An absolute discussion-shaped URL might point back to this site. Require a
+    # canonical relative floor link so it cannot bypass version tracking.
+    if (parts.scheme or parts.netloc) and unquote(parts.path).startswith("/discussions/"):
+        return False
     if parts.scheme or parts.netloc:
         return True  # 外部来源的实时可达性需要单独核验。
     if parts.path.startswith("/sources/"):
@@ -463,26 +471,46 @@ def _basis_source_available(conn: sqlite3.Connection, evidence) -> bool:
             "SELECT 1 FROM problem_aliases a JOIN problems p ON p.problem_uid = a.problem_uid WHERE a.alias = ?", (uid, uid)
         ).fetchone())
     if parts.path.startswith("/discussions/"):
-        match = re.fullmatch(r"/discussions/(\d+)", parts.path)
-        if not match or len(match.group(1)) > 15 or int(match.group(1)) < 1 or not _public_topic(conn, int(match.group(1))):
-            return False
-        fragment = re.fullmatch(r"post-(\d+)", parts.fragment) if parts.fragment else None
-        query = parse_qs(parts.query).get("postNumber", [])
-        if parts.fragment and fragment is None:
-            return False
-        if fragment and len(fragment.group(1)) > 15:
-            return False
-        if query and (len(query) != 1 or not query[0].isdigit() or len(query[0]) > 15):
-            return False
-        number = int(fragment.group(1)) if fragment else int(query[0]) if query else None
-        if number is not None and number < 1:
-            return False
-        if fragment and query and number != int(query[0]):
-            return False
-        if number is not None:
-            return bool(conn.execute("SELECT 1 FROM posts WHERE topic_id = ? AND post_number = ? AND state = 'published'", (int(match.group(1)), number)).fetchone())
-        return True
+        return _floor_source_state(conn, evidence) == "valid"
     return False
+
+
+def _floor_source_state(conn: sqlite3.Connection, evidence) -> str:
+    href = evidence["source_href"]
+    floor = _discussion_source_floor(conn, href)
+    if floor is None:
+        return "unavailable"
+    binding = conn.execute("SELECT source_href, topic_id, post_number, post_version FROM archive_event_floor_sources WHERE event_id = ?",
+                           (evidence["id"],)).fetchone()
+    if not binding or binding["source_href"] != href or binding["topic_id"] != floor[0] or binding["post_number"] != floor[1]:
+        return "unverified"
+    return "valid" if binding["post_version"] == floor[2] else "changed"
+
+
+def _discussion_source_floor(conn: sqlite3.Connection, href: str) -> tuple[int, int, int] | None:
+    if _safe_source_href(href) != href:
+        return None
+    parts = urlsplit(href)
+    if parts.scheme or parts.netloc:
+        return None
+    match = re.fullmatch(r"/discussions/(\d+)", parts.path)
+    if not match or len(match.group(1)) > 15 or int(match.group(1)) < 1:
+        return None
+    fragment = re.fullmatch(r"post-(\d+)", parts.fragment) if parts.fragment else None
+    query = parse_qs(parts.query).get("postNumber", [])
+    if (parts.fragment and fragment is None) or (fragment and len(fragment.group(1)) > 15):
+        return None
+    if query and (len(query) != 1 or not query[0].isdigit() or len(query[0]) > 15):
+        return None
+    number = int(fragment.group(1)) if fragment else int(query[0]) if query else None
+    if number is None or number < 1 or (fragment and query and number != int(query[0])):
+        return None
+    topic = int(match.group(1))
+    if not _public_topic(conn, topic):
+        return None
+    post = conn.execute("SELECT version FROM posts WHERE topic_id = ? AND post_number = ? AND state = 'published'",
+                        (topic, number)).fetchone()
+    return (topic, number, post["version"]) if post else None
 
 
 def _exact_id(conn: sqlite3.Connection, row: sqlite3.Row, normalized: str) -> bool:

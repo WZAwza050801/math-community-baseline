@@ -15,6 +15,7 @@
       <view>{{event.id}} · {{event.occurredOn || '日期未注明'}}（精度：{{event.datePrecisionLabel}}）· {{event.typeLabel}}</view>
       <view>范围：{{event.scopeLabel}}；适用陈述：{{event.statementRef || '未注明'}}</view>
       <view>核验状态：{{event.verificationStatusLabel}}</view>
+      <view wx:if="{{event.sourceVersionText}}">{{event.sourceVersionText}}</view>
       <view wx:if="{{event.basisText}}">{{event.basisText}}</view>
       <view wx:if="{{event.sourceTarget}}" class="row board" data-id="{{event.id}}" bindtap="openEventSource">来源：{{event.sourceTitle || '查看来源'}}</view>
       <view wx:else>来源：{{event.sourceTitle || '未提供来源'}}</view>
