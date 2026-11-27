@@ -397,6 +397,65 @@ test("news receipt survives a lost response, logout and account switches", async
   assert.deepEqual(stored.drafts.news, {});
 });
 
+test("returned revision survives reentry and a lost receipt after the server accepted it", async () => {
+  let stored = await login("lin.an@campus.example");
+  const staff = await login("s1@campus.example");
+  const created = await as(stored, "/api/v1/discussions", { method: "POST", json: proofBody({
+    communityId: "number-theory", title: "隔离修订回执", sourceMarkdown: "退回前的正文", intentId: "l115-proof"
+  }) });
+  assert.equal(created.status, 200);
+  const id = created.body.topicId;
+  const returned = await as(staff, `/api/v1/staff/topics/${id}/decision`, { method: "POST",
+    json: { action: "return", reason: "请补充论证", expectedVersion: 1, intentId: "l115-return" } });
+  assert.equal(returned.body.state, "needs_revision");
+  let definition, dropRevision = true;
+  const calls = [], navigation = [];
+  global.Page = value => { definition = value; };
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.wx = {
+    getStorageSync: () => JSON.stringify(stored), setStorageSync: (_, value) => { stored = JSON.parse(value); },
+    navigateTo: value => navigation.push(value.url),
+    request(options) {
+      calls.push({ method: options.method, url: options.url });
+      fetch(options.url, { method: options.method, headers: options.header,
+        body: options.data ? JSON.stringify(options.data) : undefined }).then(async response => {
+          const data = await response.json();
+          if (dropRevision && options.method === 'POST' && options.url.endsWith('/revisions')) {
+            dropRevision = false; options.fail({ errMsg: 'synthetic lost response' });
+          } else options.success({ statusCode: response.status, data });
+        }).catch(error => options.fail(error));
+    }
+  };
+  const mePath = require.resolve('../pages/me/index'); delete require.cache[mePath]; require(mePath);
+  const me = Object.assign({}, definition, { displayOwner: `${origin}\u0000${stored.user.forumUserId}`,
+    noticeVisible: true, data: { ...definition.data }, setData(next) { Object.assign(this.data, next); } });
+  await me.refresh();
+  me.revise({ currentTarget: { dataset: { id: String(id) } } });
+  assert.equal(navigation.length, 1);
+  const composerPath = require.resolve('../pages/composer/index'); delete require.cache[composerPath]; require(composerPath);
+  const makeComposer = () => { const page = Object.assign({}, definition, { data: { ...definition.data },
+    setData(next) { Object.assign(this.data, next); } }); page.onLoad({ mode: 'revise', topicId: String(id), expectedVersion: '2' }); return page; };
+  const page = makeComposer();
+  page.edit({ currentTarget: { dataset: { field: 'sourceMarkdown' } }, detail: { value: '已补充的合成证明' } });
+  me.revise({ currentTarget: { dataset: { id: String(id) } } });
+  assert.equal(stored.drafts.revise.sourceMarkdown, '已补充的合成证明');
+  await page.submit();
+  assert.equal(stored.drafts.revise.submissionPending, true);
+  const originalIntent = stored.drafts.revise.intentId;
+  await me.refresh();
+  assert.equal(me.data.topics.find(t => t.topicId === id).state, 'pending');
+  assert.equal(me.data.hasRevisionDraft, true);
+  assert.equal(me.data.revisionDraftPending, true);
+  me.resumeRevision();
+  assert.match(navigation[navigation.length - 1], /mode=revise/);
+  const retry = makeComposer();
+  await retry.submit();
+  assert.equal(retry.data.ok, true);
+  assert.equal(calls.filter(c => c.method === 'POST' && c.url.endsWith('/revisions')).length, 1);
+  assert.equal(calls.filter(c => c.method === 'GET' && c.url.includes(`/submissions/revision/${originalIntent}`)).length, 1);
+  assert.deepEqual(stored.drafts.revise, {});
+});
+
 test("news conflicts and duplicate sources never confirm unsent text on the isolated site", async () => {
   let stored = await login("lin.an@campus.example");
   const original = { title: "原始合成新闻", summary: "摘要", body: "原始正文", sourceName: "合成来源",

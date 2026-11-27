@@ -21,6 +21,12 @@
     <view wx:if="{{reputationState === 'ready'}}" class="meta">本人风评 {{trust}} · {{netPoints}}</view>
     <view class="row" bindtap="compose">发表证明</view>
     <view class="row" bindtap="submitNews">投稿新闻</view>
+    <view wx:if="{{hasRevisionDraft}}" class="panel">
+      <view class="hot-title">本机修订草稿</view>
+      <view class="meta">{{revisionDraftPending ? '上次修订结果未确认，请先核对。' : '保留了尚未提交的修订内容。'}}</view>
+      <view class="row" bindtap="resumeRevision">继续这份修订</view>
+      <view wx:if="{{!revisionDraftPending}}" class="row" bindtap="discardRevision">放弃这份修订草稿</view>
+    </view>
     <view class="panel">
       <view class="hot-title">资料设置</view>
       <view wx:if="{{profileState === 'loading'}}" class="empty">正在读取资料…</view>

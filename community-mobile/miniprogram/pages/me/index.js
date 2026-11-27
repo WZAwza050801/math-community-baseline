@@ -12,6 +12,11 @@ function ownerKey(server, session) {
   return session.user ? `${server}\u0000${session.user.forumUserId}` : null;
 }
 
+function revisionDraft(session) {
+  const draft = session.drafts && session.drafts.revise;
+  return draft && typeof draft === "object" && Object.keys(draft).length ? draft : null;
+}
+
 function reportKeys(server, owner) {
   if (typeof wx.getStorageInfoSync !== "function") throw new Error("storage enumeration unavailable");
   const prefixes = ["pending", "draft"].map((kind) =>
@@ -37,7 +42,8 @@ function emptyPrivate() {
     bio: "", researchAreas: "", campusBadgeVisible: false, campusEligible: false,
     decisionId: "", reason: "", blockHandle: "", closureEmail: "",
     closurePassword: "", confirmation: "", publicView: "", message: "", hasSuspendedDrafts: false, hasLegacyDrafts: false,
-    postsState: "loading", reputationState: "loading", notificationsState: "loading", profileState: "loading", openingNotice: ""
+    postsState: "loading", reputationState: "loading", notificationsState: "loading", profileState: "loading", openingNotice: "",
+    hasRevisionDraft: false, revisionDraftPending: false
   };
 }
 
@@ -67,6 +73,8 @@ Page({
     publicView: "",
     hasSuspendedDrafts: false,
     hasLegacyDrafts: false,
+    hasRevisionDraft: false,
+    revisionDraftPending: false,
     postsState: "loading",
     reputationState: "loading",
     notificationsState: "loading",
@@ -124,12 +132,14 @@ Page({
   },
   onHide() {
     this.noticeVisible = false;
+    this.revisionDialog = null;
     this.noticeEpoch = (this.noticeEpoch || 0) + 1;
     this.noticeInFlight = null;
     this.setData({ openingNotice: "" });
   },
   onUnload() {
     this.noticeVisible = false;
+    this.revisionDialog = null;
     this.noticeEpoch = (this.noticeEpoch || 0) + 1;
     this.noticeInFlight = null;
   },
@@ -162,7 +172,9 @@ Page({
     this.setData({
       hasSuspendedDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.length),
       hasLegacyDrafts: Boolean(session.suspendedDrafts && session.suspendedDrafts.some((item) =>
-        item && item.owner === session.user.forumUserId && item.server === null))
+        item && item.owner === session.user.forumUserId && item.server === null)),
+      hasRevisionDraft: Boolean(revisionDraft(session)),
+      revisionDraftPending: Boolean(revisionDraft(session) && (revisionDraft(session).submissionPending || revisionDraft(session).submissionConflict))
     });
     let self = null;
     let visible = null;
@@ -461,11 +473,15 @@ Page({
     wx.navigateTo({ url: "/pages/news/submit" });
   },
   revise(event) {
-    if (!this.privateContext()) return;
+    let context;
+    try { context = this.privateContext(); } catch (_) {
+      this.setData({ message: "无法读取本机修订草稿，请检查存储。" }); return;
+    }
+    if (!context) return;
     const topic = event.currentTarget.dataset;
     const topicId = Number(topic.id);
     const returned = this.data.topics.find((item) => Number(item.topicId) === topicId);
-    if (!returned) {
+    if (!returned || returned.state !== "needs_revision") {
       this.setData({ message: "这份退回稿已不在本人发布列表中，请刷新后重试。" });
       return;
     }
@@ -475,15 +491,71 @@ Page({
       this.setData({ message: "这份退回稿的正文或版本暂时无法读取，请刷新本人发布列表后重试。" });
       return;
     }
-    const session = rememberDraft(loadSession(), "revise", {
-      topicId,
-      expectedVersion,
-      sourceMarkdown,
-      submissionPending: false
-    });
-    saveSession(session);
+    const draft = revisionDraft(context.session);
+    if (draft) {
+      if (Number(draft.topicId) !== topicId) {
+        this.setData({ hasRevisionDraft: true, revisionDraftPending: Boolean(draft.submissionPending || draft.submissionConflict),
+          message: "已有另一份修订草稿，请先继续处理或放弃该草稿。" });
+        return;
+      }
+      this.resumeRevision();
+      return;
+    }
+    try {
+      saveSession(rememberDraft(context.session, "revise", { topicId, expectedVersion, sourceMarkdown, submissionPending: false }));
+    } catch (_) {
+      this.setData({ message: "本机修订草稿无法保存，请检查存储后重试。" }); return;
+    }
     wx.navigateTo({
       url: `/pages/composer/index?mode=revise&topicId=${topicId}&expectedVersion=${expectedVersion}`
+    });
+  },
+  resumeRevision() {
+    let context;
+    try { context = this.privateContext(); } catch (_) {
+      this.setData({ message: "无法读取本机修订草稿，请检查存储。" }); return;
+    }
+    if (!context) return;
+    const draft = revisionDraft(context.session);
+    const topicId = Number(draft && draft.topicId);
+    const expectedVersion = Number(draft && draft.expectedVersion);
+    if (!Number.isSafeInteger(topicId) || topicId < 1 || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+      this.setData({ message: "本机修订草稿缺少主题或版本，请先核对，草稿已保留。" }); return;
+    }
+    wx.navigateTo({ url: `/pages/composer/index?mode=revise&topicId=${topicId}&expectedVersion=${expectedVersion}` });
+  },
+  discardRevision() {
+    if (this.revisionDialog || this.noticeVisible === false) return;
+    let context;
+    try { context = this.privateContext(); } catch (_) {
+      this.setData({ message: "无法读取本机修订草稿，请检查存储。" }); return;
+    }
+    if (!context) return;
+    const draft = revisionDraft(context.session);
+    if (!draft) return;
+    if (draft.submissionPending || draft.submissionConflict) {
+      this.setData({ message: "修订结果尚未确认，请先继续草稿并核对提交结果。" }); return;
+    }
+    const snapshot = JSON.stringify(draft);
+    const attempt = {};
+    this.revisionDialog = attempt;
+    wx.showModal({
+      title: "放弃本机修订草稿？", content: "放弃后，本机未提交的修订内容无法恢复。", confirmText: "放弃草稿",
+      success: (answer) => {
+        if (this.revisionDialog !== attempt) return;
+        this.revisionDialog = null;
+        if (!answer.confirm || this.noticeVisible === false) return;
+        try {
+          if (!this.privateCurrent(context)) return;
+          const current = loadSession();
+          if (JSON.stringify(revisionDraft(current)) !== snapshot) return;
+          saveSession(rememberDraft(current, "revise", {}));
+          this.setData({ hasRevisionDraft: false, revisionDraftPending: false, message: "已放弃本机修订草稿。" });
+        } catch (_) {
+          this.setData({ message: "本机修订草稿未能清除，请检查存储后重试。" });
+        }
+      },
+      fail: () => { if (this.revisionDialog === attempt) this.revisionDialog = null; }
     });
   },
   markProfileEdited(field) {
