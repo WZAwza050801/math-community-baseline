@@ -104,3 +104,55 @@ test('an empty filtered page can continue to the next page', async () => {
   await next;
   assert.equal(page.data.items[0].title, '公开讨论');
 });
+
+test('changing search scope ignores the old response and keeps the scope in pagination and on return', async () => {
+  const { page, requests } = mount();
+  page.edit({ detail: { value: '数论' } });
+  const old = page.submit();
+  const current = page.setScope({ currentTarget: { dataset: { scope: 'discussion' } } });
+  assert.match(requests[1].url, /scope=discussion/);
+  requests[1].success({ statusCode: 200, data: { query: '数论', scope: 'discussion', items: [
+    { kind: 'discussion', id: '101', title: '讨论' }
+  ], nextCursor: 'next-1' } });
+  await current;
+  requests[0].success({ statusCode: 200, data: { query: '数论', scope: 'all', items: [
+    { kind: 'problem', id: 'OLD', title: '旧问题' }
+  ], nextCursor: null } });
+  await old;
+  assert.deepEqual(page.data.items.map(item => item.title), ['讨论']);
+  const next = page.loadMore();
+  assert.match(requests[2].url, /scope=discussion/);
+  assert.match(requests[2].url, /cursor=next-1/);
+  requests[2].success({ statusCode: 200, data: { query: '数论', scope: 'discussion', items: [
+    { kind: 'discussion', id: '102', title: '下一条讨论' }
+  ], nextCursor: null } });
+  await next;
+  page.onHide(); const returned = page.onShow();
+  assert.match(requests[3].url, /scope=discussion/);
+  requests[3].success({ statusCode: 200, data: { query: '数论', scope: 'discussion', items: [], nextCursor: null } });
+  await returned;
+  assert.equal(page.data.scope, 'discussion');
+});
+
+test('a response for a different scope is rejected instead of showing unrelated results', async () => {
+  const { page, requests } = mount();
+  page.setScope({ currentTarget: { dataset: { scope: 'problem' } } });
+  page.edit({ detail: { value: '数论' } });
+  const pending = page.submit();
+  requests[0].success({ statusCode: 200, data: { query: '数论', scope: 'all', items: [
+    { kind: 'discussion', id: '101', title: '不匹配的讨论' }
+  ], nextCursor: null } });
+  await pending;
+  assert.equal(page.data.state, 'error');
+  assert.deepEqual(page.data.items, []);
+});
+
+test('offline search applies the same kind filter without a network request', async () => {
+  const { page, requests } = mount();
+  global.getApp = () => ({ globalData: { useFixture: true, apiBase: 'http://local' } });
+  page.setScope({ currentTarget: { dataset: { scope: 'news' } } });
+  page.edit({ detail: { value: '数论' } });
+  await page.submit();
+  assert.deepEqual(page.data.items.map(item => item.kind), ['news']);
+  assert.equal(requests.length, 0);
+});

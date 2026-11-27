@@ -5153,6 +5153,7 @@ class SearchPage extends StatefulWidget {
 
 class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<SearchPage> {
   final query = RestorableTextEditingController();
+  final scope = RestorableString('all');
   List<Map<String, dynamic>> items = const [];
   String message = '请输入要查找的内容。';
   bool loading = false;
@@ -5164,6 +5165,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
 
   @override
   void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
+    registerForRestoration(scope, 'scope');
     registerForRestoration(query, 'query');
     if (query.value.text.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -5175,7 +5177,40 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
   @override
   void dispose() {
     query.dispose();
+    scope.dispose();
     super.dispose();
+  }
+
+  String searchPath(String value, String selected, [String? cursor]) {
+    final params = <String>['q=${Uri.encodeQueryComponent(value)}'];
+    if (selected != 'all') params.add('scope=${Uri.encodeQueryComponent(selected)}');
+    if (cursor != null) params.add('cursor=${Uri.encodeQueryComponent(cursor)}');
+    return '/api/v1/search?${params.join('&')}';
+  }
+
+  List<Map<String, dynamic>> checkedHits(Map<String, dynamic> body, String value, String selected) {
+    if ((body['query'] != null && body['query'] != value) ||
+        (body['scope'] == null ? selected != 'all' : body['scope'] != selected) ||
+        body['items'] is! List) {
+      throw const FormatException('invalid search response');
+    }
+    final found = (body['items'] as List).cast<Map<String, dynamic>>();
+    if (selected != 'all' && found.any((item) => item['kind'] != selected)) {
+      throw const FormatException('invalid search scope');
+    }
+    return found;
+  }
+
+  void selectScope(String selected) {
+    if (!['all', 'problem', 'news', 'discussion'].contains(selected) || scope.value == selected) return;
+    _readEpoch++;
+    setState(() {
+      scope.value = selected;
+      items = const [];
+      nextCursor = null;
+      loading = false;
+    });
+    if (hasSearched) runQuery();
   }
 
   @override
@@ -5196,6 +5231,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
 
   Future<void> runQuery() async {
     final value = query.value.text.trim();
+    final selected = scope.value;
     final epoch = ++_readEpoch;
     if (value.isEmpty) {
       setState(() {
@@ -5210,7 +5246,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
     hasSearched = true;
     final api = widget.api ?? CommunityScope.of(context).api;
     if (api == null) {
-      final found = widget.bundle.search(value);
+      final found = widget.bundle.search(value).where((item) => selected == 'all' || item['kind'] == selected).toList();
       setState(() {
         items = found;
         nextCursor = null;
@@ -5226,11 +5262,8 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
       message = '';
     });
     try {
-      final body = await api.getPublic(
-        '/api/v1/search?q=${Uri.encodeQueryComponent(value)}',
-      );
-      final found = ((body['items'] as List?) ?? const [])
-          .cast<Map<String, dynamic>>();
+      final body = await api.getPublic(searchPath(value, selected));
+      final found = checkedHits(body, value, selected);
       if (!mounted || epoch != _readEpoch) return;
       setState(() {
         items = found;
@@ -5261,12 +5294,13 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
     final cursor = nextCursor;
     final api = widget.api ?? CommunityScope.of(context).api;
     final value = query.value.text.trim();
+    final selected = scope.value;
     if (cursor == null || api == null || loading || !hasSearched || value.isEmpty) return;
     final epoch = ++_readEpoch;
     setState(() { loading = true; message = ''; });
     try {
-      final body = await api.getPublic('/api/v1/search?q=${Uri.encodeQueryComponent(value)}&cursor=${Uri.encodeQueryComponent(cursor)}');
-      final incoming = ((body['items'] as List?) ?? const []).cast<Map<String, dynamic>>();
+      final body = await api.getPublic(searchPath(value, selected, cursor));
+      final incoming = checkedHits(body, value, selected);
       final next = body['nextCursor'] as String?;
       if (!mounted || epoch != _readEpoch) return;
       setState(() {
@@ -5299,9 +5333,19 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
               key: const Key('search-box'),
               controller: query.value,
               onChanged: editQuery,
+              onSubmitted: (_) => runQuery(),
+              textInputAction: TextInputAction.search,
               restorationId: 'search-query',
               decoration: const InputDecoration(labelText: '搜索'),
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(spacing: 8, children: [
+              for (final entry in const {'all': '全部', 'problem': '问题', 'news': '新闻', 'discussion': '讨论'}.entries)
+                ChoiceChip(key: Key('search-scope-${entry.key}'), label: Text(entry.value),
+                  selected: scope.value == entry.key, onSelected: (_) => selectScope(entry.key)),
+            ]),
           ),
           ListTile(
             key: const Key('run-search'),

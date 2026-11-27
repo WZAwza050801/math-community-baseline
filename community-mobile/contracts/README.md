@@ -64,7 +64,7 @@ kind = topic | reply | revision | report
 
 ## 搜索结果
 
-`GET /api/v1/search` 返回 `items` 与 `nextCursor`。讨论结果的 `id` 是十进制字符串；新闻结果的 `id` 是内部标识，`slug` 才是新闻页面地址的一部分，两者可能不同。客户端用原查询和游标读取下一页，并在结果页重新显示时重新核查公开状态；旧响应缺少新闻 `slug` 时，可从其 `publicUrl` 的新闻路径提取，不能假定 `id` 就是 `slug`。
+`GET /api/v1/search` 接受 `q` 与可选 `scope`（`all`、`problem`、`news`、`discussion`），返回 `items`、`nextCursor`、`query` 和 `scope`。客户端保留原查询与范围读取下一页，并在结果页重新显示时重新核查公开状态；非全部范围要求响应范围匹配且各结果类型匹配，全部范围兼容早期未带 `scope` 的响应。讨论结果的 `id` 是十进制字符串；新闻结果的 `id` 是内部标识，`slug` 才是新闻页面地址的一部分，两者可能不同。旧响应缺少新闻 `slug` 时，可从其 `publicUrl` 的新闻路径提取，不能假定 `id` 就是 `slug`。
 
 ## 讨论正文结构
 

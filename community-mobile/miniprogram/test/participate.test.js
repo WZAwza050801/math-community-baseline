@@ -25,6 +25,36 @@ const password = "fixture-password";
 let child;
 let origin;
 
+test('search scope matches the website API and retains scope across pages on an isolated live site', async () => {
+  let definition;
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.Page = value => { definition = value; };
+  global.wx = { getStorageSync: () => '', request(options) {
+    const url = new URL(options.url);
+    if (url.pathname === '/api/v1/search') url.searchParams.set('limit', '1');
+    fetch(url, { method: options.method, headers: options.header })
+      .then(async result => options.success({ statusCode: result.status, data: await result.json() }))
+      .catch(error => options.fail(error));
+  }};
+  const modulePath = require.resolve('../pages/search/index'); delete require.cache[modulePath]; require(modulePath);
+  const page = Object.assign({}, definition, { data: { ...definition.data },
+    setData(value) { Object.assign(this.data, value); } });
+  page.onLoad(); page.onShow(); page.edit({ detail: { value: '数论' } }); await page.submit();
+  for (const scope of ['problem', 'news', 'discussion']) {
+    await page.setScope({ currentTarget: { dataset: { scope } } });
+    const expected = await (await fetch(`${origin}/api/v1/search?q=${encodeURIComponent('数论')}&scope=${scope}&limit=1`)).json();
+    assert.equal(page.data.state, 'ok');
+    assert.deepEqual(page.data.items.map(item => [item.kind, item.id]), expected.items.map(item => [item.kind, item.id]));
+    assert.ok(page.data.items.every(item => item.kind === scope));
+    if (expected.nextCursor) {
+      const next = await (await fetch(`${origin}/api/v1/search?q=${encodeURIComponent('数论')}&scope=${scope}&limit=1&cursor=${encodeURIComponent(expected.nextCursor)}`)).json();
+      await page.loadMore();
+      assert.deepEqual(page.data.items.map(item => [item.kind, item.id]), [...expected.items, ...next.items].map(item => [item.kind, item.id]));
+    }
+  }
+  page.onUnload();
+});
+
 test('community sort matches the website on an isolated live site', async () => {
   const sql = (code, ...args) => execFileSync('uv', ['run', '--locked', 'python', '-c', code, dbPath, ...args],
     { cwd: webRoot, encoding: 'utf8' });

@@ -18,8 +18,22 @@ function newsSlug(item) {
   } catch (_) { return ""; }
 }
 
+const scopes = ["all", "problem", "news", "discussion"];
+function searchPath(query, scope, cursor) {
+  let path = "/api/v1/search?q=" + encodeURIComponent(query);
+  if (scope !== "all") path += "&scope=" + encodeURIComponent(scope);
+  if (cursor) path += "&cursor=" + encodeURIComponent(cursor);
+  return path;
+}
+function validResponse(body, query, scope) {
+  return body && Array.isArray(body.items) &&
+    (body.query === undefined || body.query === query) &&
+    (body.scope === undefined ? scope === "all" : body.scope === scope) &&
+    (scope === "all" || body.items.every(item => item && item.kind === scope));
+}
+
 Page({
-  data: { items: [], query: "", nextCursor: null, state: "empty", message: "请输入要查找的内容。" },
+  data: { items: [], query: "", scope: "all", nextCursor: null, state: "empty", message: "请输入要查找的内容。" },
   ...readLifecycle(
     { items: [], nextCursor: null, state: "loading", message: "正在搜索…" },
     { items: [], nextCursor: null, state: "error", message: "数据来源已变化，请重新搜索。" }
@@ -40,8 +54,16 @@ Page({
     this.hasSearched = false;
     this.setData({ query: event.detail.value, items: [], nextCursor: null, state: "empty", message: "输入已变化，请重新搜索。", readLoading: false });
   },
+  setScope(event) {
+    const scope = event.currentTarget.dataset.scope;
+    if (!this.readVisible || !scopes.includes(scope) || scope === this.data.scope) return;
+    this.readEpoch++;
+    this.setData({ scope, items: [], nextCursor: null, readLoading: false });
+    if (this.hasSearched) return this.submit();
+  },
   async submit() {
     const query = String(this.data.query || "").trim();
+    const scope = this.data.scope;
     if (!query) {
       this.readEpoch++;
       this.hasSearched = false;
@@ -51,23 +73,25 @@ Page({
     this.hasSearched = true;
     const ticket = this.beginRead();
     if (fixtureMode()) {
-      this.setData({ ...searchView(query === demo.searchShulun.query ? demo.searchShulun : { items: [] }, query), readLoading: false });
+      const fixture = query === demo.searchShulun.query ? demo.searchShulun.items : [];
+      this.setData({ ...searchView({ items: fixture.filter(item => scope === "all" || item.kind === scope) }, query), readLoading: false });
       return;
     }
-    const result = await request("/api/v1/search?q=" + encodeURIComponent(query));
+    const result = await request(searchPath(query, scope));
     if (!this.acceptRead(ticket)) return;
-    this.setData({ ...(result.ok ? searchView(result.body, query) : searchView(null, query, (result.error && result.error.message) || "搜索暂时不能使用。")), readLoading: false });
+    this.setData({ ...(result.ok && validResponse(result.body, query, scope) ? searchView(result.body, query) : searchView(null, query, (result.error && result.error.message) || "搜索暂时不能使用。")), readLoading: false });
   },
   async loadMore() {
     const cursor = this.data.nextCursor;
     const query = String(this.data.query || "").trim();
+    const scope = this.data.scope;
     if (!cursor || !query || this.data.readLoading || !this.hasSearched || fixtureMode()) return;
     const previous = this.data.items;
     const ticket = this.beginRead();
     this.setData({ items: previous, nextCursor: cursor, state: "loadingMore", message: "正在加载…" });
-    const result = await request(`/api/v1/search?q=${encodeURIComponent(query)}&cursor=${encodeURIComponent(cursor)}`);
+    const result = await request(searchPath(query, scope, cursor));
     if (!this.acceptRead(ticket)) return;
-    if (!result.ok) {
+    if (!result.ok || !validResponse(result.body, query, scope)) {
       this.setData({ items: previous, nextCursor: cursor, state: "ok", message: (result.error && result.error.message) || "加载失败，请重试。", readLoading: false });
       return;
     }
