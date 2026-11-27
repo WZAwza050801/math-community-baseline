@@ -76,7 +76,10 @@ class ReplyDraftStore {
   }
 
   bool _valid(Object? data) => data is Map<String, dynamic> &&
-      data.length == 5 && data['body'] is String && data['excerpt'] is String &&
+      (data.length == 5 || (data.length == 6 && data.containsKey('attachmentId'))) &&
+      (!data.containsKey('attachmentId') || (data['attachmentId'] is String &&
+        ((data['attachmentId'] as String).isEmpty || RegExp(r'^img-[0-9a-f]{32}$').hasMatch(data['attachmentId'] as String)))) &&
+      data['body'] is String && data['excerpt'] is String &&
       data['intent'] is String && (data['intent'] as String).isNotEmpty &&
       data['pending'] is bool && data['submitted'] is bool &&
       !(data['pending'] == true && data['submitted'] == true);

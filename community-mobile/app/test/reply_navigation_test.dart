@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
@@ -59,6 +61,235 @@ void main() {
   late DemoBundle bundle;
 
   setUp(() => bundle = DemoBundle.loadFile('../contracts/v1/demo.json'));
+
+  testWidgets('cancelled selection preserves text and uploaded image survives reopening', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('reply-navigation-');
+    addTearDown(() => removeTempDirectory(dir));
+    const imageId = 'img-0123456789abcdef0123456789abcdef';
+    var picks = 0;
+    final writes = <Map<String, dynamic>>[];
+    final store = ReplyDraftStore(directory: () async => dir);
+    final api = CommunityApi(origin: 'http://reply-image-cancel.example', replyDraftStore: store,
+      pickImage: () async => ++picks == 1 ? null : Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
+      stageImage: (_, _, _) async => {'attachmentId': imageId, 'expiresAt': '2099-01-01T00:00:00Z'},
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        if (path == '/api/v1/discussions/102/replies') {
+          writes.add(Map.of(json!));
+          return {'topicId': 102, 'postNumber': 12, 'state': 'published'};
+        }
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    Future<void> open() async {
+      openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+      await tester.pumpAndSettle();
+      await waitForStorage(tester);
+    }
+    await open();
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('quote-body')), '带图片的引用');
+    final scroll = find.descendant(of: find.byType(DiscussionPage),
+      matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('pick-reply-image')), 150, scrollable: scroll);
+    await tester.ensureVisible(find.byKey(const Key('pick-reply-image')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pick-reply-image')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('quote-body'))).controller!.text, '带图片的引用');
+    await tester.tap(find.byKey(const Key('pick-reply-image')));
+    await tester.pumpAndSettle();
+    await flushStorage(tester);
+    final stored = await tester.runAsync(() => store.load(api.origin, 'user-a', 102, 3));
+    expect(stored!.data!['attachmentId'], imageId);
+    Navigator.of(tester.element(find.byType(DiscussionPage))).pop();
+    await tester.pumpAndSettle();
+    await open();
+    expect(find.text('图片已准备好，随回复一起提交。'), findsOneWidget);
+    final reopenedScroll = find.descendant(of: find.byType(DiscussionPage),
+      matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('submit-quote')), 150, scrollable: reopenedScroll);
+    await tester.ensureVisible(find.byKey(const Key('submit-quote')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('submit-quote')));
+    await tester.pumpAndSettle();
+    await flushStorage(tester);
+    expect(writes.single['attachmentIds'], [imageId]);
+    expect(writes.single['sourceMarkdown'], '带图片的引用');
+  });
+
+  testWidgets('unknown image upload retries with the same request and can be removed', (tester) async {
+    const imageId = 'img-0123456789abcdef0123456789abcdef';
+    final intents = <String>[];
+    final api = CommunityApi(origin: 'http://reply-a.example',
+      pickImage: () async => Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
+      stageImage: (intent, _, _) async {
+        intents.add(intent);
+        if (intents.length == 1) throw ApiException(0, '上传结果未确认');
+        return {'attachmentId': imageId, 'expiresAt': '2099-01-01T00:00:00Z'};
+      },
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        if (method == 'DELETE' && path == '/api/v1/me/attachment-drafts/$imageId') return {'removed': true};
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(of: find.byType(DiscussionPage),
+      matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('pick-reply-image')), 150, scrollable: scroll);
+    await tester.ensureVisible(find.byKey(const Key('pick-reply-image')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pick-reply-image')));
+    await tester.pumpAndSettle();
+    expect(find.text('上传结果未确认'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('retry-reply-image')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('retry-reply-image')));
+    await tester.pumpAndSettle();
+    expect(intents, hasLength(2));
+    expect(intents[0], intents[1]);
+    await tester.ensureVisible(find.byKey(const Key('remove-reply-image')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('remove-reply-image')));
+    await tester.pumpAndSettle();
+    expect(find.text('图片已移除。'), findsOneWidget);
+  });
+
+  testWidgets('uncertain image reply restores the same image and intent before retry', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('reply-navigation-');
+    addTearDown(() => removeTempDirectory(dir));
+    const imageId = 'img-0123456789abcdef0123456789abcdef';
+    final writes = <Map<String, dynamic>>[];
+    final api = CommunityApi(origin: 'http://reply-image-uncertain.example',
+      replyDraftStore: ReplyDraftStore(directory: () async => dir),
+      pickImage: () async => Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
+      stageImage: (_, _, _) async => {'attachmentId': imageId, 'expiresAt': '2099-01-01T00:00:00Z'},
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        if (path.startsWith('/api/v1/me/submissions/reply/')) return {'found': false};
+        if (path == '/api/v1/discussions/102/replies') {
+          writes.add(Map.of(json!));
+          if (writes.length == 1) throw ApiException(503, '结果未知');
+          return {'topicId': 102, 'postNumber': 12, 'state': 'published'};
+        }
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    Future<void> open() async {
+      openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+      await tester.pumpAndSettle();
+      await waitForStorage(tester);
+    }
+    Future<void> tapVisible(Key key) async {
+      final scroll = find.descendant(of: find.byType(DiscussionPage),
+        matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down)).first;
+      await tester.scrollUntilVisible(find.byKey(key), 150, scrollable: scroll);
+      await tester.ensureVisible(find.byKey(key));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(key));
+      await tester.pumpAndSettle();
+    }
+    await open();
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('quote-body')), '带图待确认回复');
+    await tapVisible(const Key('pick-reply-image'));
+    await flushStorage(tester);
+    await tapVisible(const Key('submit-quote'));
+    await flushStorage(tester);
+    expect(writes, hasLength(1));
+    Navigator.of(tester.element(find.byType(DiscussionPage))).pop();
+    await tester.pumpAndSettle();
+    await open();
+    expect(find.text('图片已准备好，随回复一起提交。'), findsOneWidget);
+    await tapVisible(const Key('submit-quote'));
+    await flushStorage(tester);
+    expect(writes, hasLength(2));
+    expect(writes[1], writes[0]);
+    expect(writes[1]['attachmentIds'], [imageId]);
+  });
+
+  testWidgets('late image upload cannot attach to a different account', (tester) async {
+    final pending = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(origin: 'http://reply-a.example',
+      pickImage: () async => Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]),
+      stageImage: (_, _, _) => pending.future,
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('quote-floor')));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(of: find.byType(DiscussionPage),
+      matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('pick-reply-image')), 150, scrollable: scroll);
+    await tester.ensureVisible(find.byKey(const Key('pick-reply-image')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pick-reply-image')));
+    await tester.pump();
+    api.token = 'session-b';
+    api.user = {'forumUserId': 'user-b'};
+    final state = tester.state(find.byType(DiscussionPage)) as dynamic;
+    expect(state.syncReplyDraft(api), isTrue);
+    pending.complete({'attachmentId': 'img-0123456789abcdef0123456789abcdef', 'expiresAt': '2099-01-01T00:00:00Z'});
+    await tester.pumpAndSettle();
+    expect(state.replyImageId.value, isEmpty);
+    expect(find.text('图片已准备好，随回复一起提交。'), findsNothing);
+  });
+
+  testWidgets('editing an unconfirmed image reply warns and keeps text without reusing image', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('reply-navigation-');
+    addTearDown(() => removeTempDirectory(dir));
+    final store = ReplyDraftStore(directory: () async => dir);
+    final api = CommunityApi(origin: 'http://reply-image-recovery.example', replyDraftStore: store,
+      pickImage: () async => null, send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'user-a'};
+    await tester.runAsync(() => store.save(api.origin, 'user-a', 102, 3, {
+      'body': '待核对的正文', 'excerpt': '原楼', 'intent': 'image-recovery-intent',
+      'pending': true, 'submitted': false, 'attachmentId': 'img-0123456789abcdef0123456789abcdef',
+    }, expected: Future.value(null)));
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    openDiscussion(tester.element(find.text('数学社区')), bundle, 102, 3, api: api);
+    await tester.pumpAndSettle();
+    await waitForStorage(tester);
+    final scroll = find.descendant(of: find.byType(DiscussionPage),
+      matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('recover-reply-edit')), 150, scrollable: scroll);
+    await tester.ensureVisible(find.byKey(const Key('recover-reply-edit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('recover-reply-edit')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('原图片可能已用于发表，需要重新选择。'), findsOneWidget);
+    await tester.tap(find.text('继续编辑'));
+    await tester.pumpAndSettle();
+    await flushStorage(tester);
+    final saved = await tester.runAsync(() => store.load(api.origin, 'user-a', 102, 3));
+    expect(saved!.data!['body'], '待核对的正文');
+    expect(saved.data!['pending'], false);
+    expect(saved.data!.containsKey('attachmentId'), false);
+    final state = tester.state(find.byType(DiscussionPage)) as dynamic;
+    expect(state.replyMessage, contains('原图片需重新选择'));
+  });
 
   testWidgets('reply draft survives leaving and reopening its discussion', (tester) async {
     final dir = Directory.systemTemp.createTempSync('reply-navigation-');

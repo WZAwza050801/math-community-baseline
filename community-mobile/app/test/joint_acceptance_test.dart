@@ -115,6 +115,15 @@ void main() {
         (await api.getPublic('/api/v1/problems/Q-A'))['overallStatus'],
         'pending_verification',
       );
+      final syntheticPng = await File('../../community-web/site_app/demo_attachments/synthetic-plot.png').readAsBytes();
+      final stagedImage = await api.stageReplyImage(bytes: syntheticPng,
+        intentId: 'joint-flutter-image-stage', tokenSnapshot: api.token!);
+      final uploadedId = stagedImage['attachmentId'] as String;
+      final imageReply = await api.quoteFloor(topicId: 102, postNumber: 3, excerpt: '仍需紧性假设',
+        sourceMarkdown: 'Flutter 合成带图引用回复', intentId: 'joint-flutter-image-reply', attachmentId: uploadedId);
+      final imageRetry = await api.quoteFloor(topicId: 102, postNumber: 3, excerpt: '仍需紧性假设',
+        sourceMarkdown: 'Flutter 合成带图引用回复', intentId: 'joint-flutter-image-reply', attachmentId: uploadedId);
+      expect(imageRetry['postNumber'], imageReply['postNumber']);
       final subjectApi = CommunityApi(origin: origin);
       await subjectApi.login('qiao.bei@outside.example', 'fixture-password');
       final reputation = await subjectApi.getMine('/api/v1/me/reputation');

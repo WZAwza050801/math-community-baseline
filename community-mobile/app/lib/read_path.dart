@@ -520,6 +520,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   ModalRoute<dynamic>? observedRoute;
   final replyBody = RestorableTextEditingController();
   final replyExcerpt = RestorableString('');
+  final replyImageId = RestorableString('');
   final replyIntent = RestorableString(_newReplyIntent());
   final replyOwner = RestorableStringN(null);
   final replyOrigin = RestorableStringN(null);
@@ -528,6 +529,11 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   final replyPending = RestorableBool(false);
   final replySubmitted = RestorableBool(false);
   bool submittingReply = false;
+  bool replyImageBusy = false;
+  int replyImageOperation = 0;
+  Uint8List? replyImageBytes;
+  String? replyImageUploadIntent;
+  String replyImageMessage = '';
   bool replyRecoveryOpen = false;
   bool replySyncScheduled = false;
   bool replySyncError = false;
@@ -551,6 +557,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
     registerForRestoration(replyBody, 'body');
     registerForRestoration(replyExcerpt, 'excerpt');
+    registerForRestoration(replyImageId, 'image-id');
     registerForRestoration(replyIntent, 'intent');
     registerForRestoration(replyOwner, 'owner');
     registerForRestoration(replyOrigin, 'origin');
@@ -569,6 +576,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     replyBody.value.removeListener(onReplyBodyChanged);
     replyBody.dispose();
     replyExcerpt.dispose();
+    replyImageId.dispose();
     replyIntent.dispose();
     replyOwner.dispose();
     replyOrigin.dispose();
@@ -616,7 +624,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     saveReplyToDisk();
   }
 
-  Future<bool> saveReplyToDisk({String? intentOverride, bool? pendingOverride}) async {
+  Future<bool> saveReplyToDisk({String? intentOverride, bool? pendingOverride, String? imageOverride}) async {
     final api = replyApi;
     final owner = replyOwner.value;
     final store = api?.replyDraftStore;
@@ -632,6 +640,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       'body': replyBody.value.text, 'excerpt': replyExcerpt.value,
       'intent': intentOverride ?? replyIntent.value, 'pending': pendingOverride ?? replyPending.value,
       'submitted': replySubmitted.value,
+      if ((imageOverride ?? replyImageId.value).isNotEmpty) 'attachmentId': imageOverride ?? replyImageId.value,
     }, expected: replyDiskRevision!);
     replyDiskRevision = future;
     try {
@@ -662,25 +671,29 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     final intent = replyIntent.value;
     final body = replyBody.value.text;
     final excerpt = replyExcerpt.value;
+    final imageId = replyImageId.value;
     final operation = replyOperation;
     bool current() => mounted && (ModalRoute.of(context)?.isCurrent ?? true) && identical(replyApi, api) &&
         api.token == token && api.origin == origin && _accountKey(api.user) == owner &&
         !api.accountClosedLocally(owner) && replyOwner.value == owner && replyOrigin.value == origin &&
         replyOperation == operation && replyPending.value && !replySubmitted.value &&
-        replyIntent.value == intent && replyBody.value.text == body && replyExcerpt.value == excerpt;
+        replyIntent.value == intent && replyBody.value.text == body && replyExcerpt.value == excerpt &&
+        replyImageId.value == imageId;
     replyRecoveryOpen = true;
-    final confirmed = await _confirmPendingEdit(context);
+    final confirmed = await _confirmPendingEdit(context, imageMustBeReselected: imageId.isNotEmpty);
     replyRecoveryOpen = false;
     if (confirmed != true || !current() || submittingReply) return;
     final nextIntent = _newReplyIntent();
     setState(() => submittingReply = true);
-    final saved = await saveReplyToDisk(intentOverride: nextIntent, pendingOverride: false);
+    final hadImage = replyImageId.value.isNotEmpty;
+    final saved = await saveReplyToDisk(intentOverride: nextIntent, pendingOverride: false, imageOverride: '');
     if (!mounted) return;
     if (current() && saved) {
       setState(() {
         replyIntent.value = nextIntent;
         replyPending.value = false;
-        replyMessage = '正文已保留，请核对后再提交。';
+        replyImageId.value = '';
+        replyMessage = hadImage ? '正文已保留；原图片需重新选择，请核对后再提交。' : '正文已保留，请核对后再提交。';
       });
     }
     if (replyOperation == operation) setState(() => submittingReply = false);
@@ -755,6 +768,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         setState(() {
           replyDiskRevision = Future.value(snapshot.revision);
           replyDiskLoading = false;
+          if (record != null) replyImageId.value = record['attachmentId'] as String? ?? '';
           if (record != null && (!replyOpen.value || record['pending'] == true || record['submitted'] == true)) {
             replyDiskApplying = true;
             replyBody.value.text = record['body'] as String;
@@ -847,7 +861,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
             (record['origin'] != null && record['origin'] is! String) ||
             record['body'] is! String || record['excerpt'] is! String ||
             record['intent'] is! String || record['pending'] is! bool ||
-            record['submitted'] is! bool) {
+            record['submitted'] is! bool || (record['attachmentId'] != null &&
+              (record['attachmentId'] is! String || !RegExp(r'^img-[0-9a-f]{32}$').hasMatch(record['attachmentId'] as String)))) {
           return null;
         }
       }
@@ -873,6 +888,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         'body': replyBody.value.text, 'excerpt': replyExcerpt.value,
         'intent': replyIntent.value, 'pending': replyPending.value,
         'submitted': replySubmitted.value,
+        if (replyImageId.value.isNotEmpty) 'attachmentId': replyImageId.value,
       });
     }
     final index = owner == null ? -1 : records.indexWhere(
@@ -880,11 +896,17 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     );
     final record = index < 0 ? null : records.removeAt(index);
     replyOperation++;
+    replyImageOperation++;
+    replyImageBusy = false;
+    replyImageBytes = null;
+    replyImageUploadIntent = null;
+    replyImageMessage = '';
     submittingReply = false;
     replyDiskApplying = true;
     replyBody.value.text = record?['body'] as String? ?? '';
     replyDiskApplying = false;
     replyExcerpt.value = record?['excerpt'] as String? ?? '';
+    replyImageId.value = record?['attachmentId'] as String? ?? '';
     replyIntent.value = record?['intent'] as String? ?? _newReplyIntent();
     replyOwner.value = owner;
     replyOrigin.value = origin;
@@ -1023,6 +1045,10 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       replyBody.value.clear();
       replyDiskApplying = false;
       replyExcerpt.value = source.length > 80 ? source.substring(0, 80) : source;
+      replyImageId.value = '';
+      replyImageBytes = null;
+      replyImageUploadIntent = null;
+      replyImageMessage = '';
       replyIntent.value = _newReplyIntent();
       replyOwner.value = owner;
       replyOrigin.value = api.origin;
@@ -1033,9 +1059,97 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     saveReplyToDisk();
   }
 
+  Future<void> selectReplyImage({bool retry = false}) async {
+    final api = replyApi;
+    final token = api?.token;
+    final owner = replyOwner.value;
+    if (api == null || token == null || owner == null || replyImageBusy || submittingReply ||
+        replyPending.value || replySubmitted.value || !replyOpen.value || !replyStorageReady(api, owner) ||
+        api.accountClosedLocally(owner) || _accountKey(api.user) != owner || api.origin != replyOrigin.value ||
+        replyImageId.value.isNotEmpty) {
+      return;
+    }
+    final intent = replyIntent.value;
+    final operation = ++replyImageOperation;
+    bool current() => mounted && (ModalRoute.of(context)?.isCurrent ?? true) && identical(replyApi, api) &&
+      replyImageOperation == operation && api.token == token && _accountKey(api.user) == owner &&
+      !api.accountClosedLocally(owner) && replyOwner.value == owner && replyOrigin.value == api.origin &&
+      replyIntent.value == intent && replyOpen.value && !replyPending.value && !replySubmitted.value;
+    setState(() { replyImageBusy = true; replyImageMessage = retry ? '正在重试图片上传…' : '请选择 PNG 图片。'; });
+    try {
+      if (!retry) {
+        final selected = await api.pickReplyImage();
+        if (!current()) return;
+        if (selected == null) {
+          setState(() => replyImageMessage = '已取消选择，回复内容已保留。');
+          return;
+        }
+        replyImageBytes = Uint8List.fromList(selected);
+        replyImageUploadIntent = _newReplyIntent().replaceFirst('app-reply-', 'app-image-');
+      }
+      final bytes = replyImageBytes;
+      final uploadIntent = replyImageUploadIntent;
+      if (bytes == null || uploadIntent == null || !current()) return;
+      setState(() => replyImageMessage = '正在上传图片…');
+      final uploaded = await api.stageReplyImage(bytes: bytes, intentId: uploadIntent, tokenSnapshot: token);
+      if (!current()) return;
+      setState(() {
+        replyImageId.value = uploaded['attachmentId'] as String;
+        replyImageBytes = null;
+        replyImageUploadIntent = null;
+        replyImageMessage = '';
+      });
+      await saveReplyToDisk();
+    } on ApiException catch (error) {
+      if (current()) setState(() => replyImageMessage = error.message);
+    } catch (_) {
+      if (current()) setState(() => replyImageMessage = '图片上传结果尚未确认，请重试或取消添加。');
+    } finally {
+      if (mounted && replyImageOperation == operation) setState(() => replyImageBusy = false);
+    }
+  }
+
+  Future<void> removeReplyImage() async {
+    final api = replyApi;
+    final token = api?.token;
+    final owner = replyOwner.value;
+    final imageId = replyImageId.value;
+    if (api == null || token == null || owner == null || imageId.isEmpty || replyImageBusy ||
+        submittingReply || replyPending.value || replySubmitted.value || !replyStorageReady(api, owner) ||
+        api.accountClosedLocally(owner) || _accountKey(api.user) != owner || api.origin != replyOrigin.value) {
+      return;
+    }
+    final operation = ++replyImageOperation;
+    bool current() => mounted && identical(replyApi, api) && replyImageOperation == operation &&
+      api.token == token && _accountKey(api.user) == owner && replyOwner.value == owner &&
+      replyOrigin.value == api.origin && replyImageId.value == imageId && !replyPending.value && !replySubmitted.value;
+    setState(() { replyImageBusy = true; replyImageMessage = '正在移除图片…'; });
+    try {
+      try {
+        final result = await api.discardReplyImage(imageId, token);
+        if (result['removed'] != true) throw const FormatException('removal not confirmed');
+      } on ApiException catch (error) {
+        if (error.status != 404) rethrow;
+      }
+      if (!current()) return;
+      setState(() { replyImageId.value = ''; replyImageMessage = '图片已移除。'; });
+      await saveReplyToDisk();
+    } on ApiException catch (error) {
+      if (current()) setState(() => replyImageMessage = error.message);
+    } catch (_) {
+      if (current()) setState(() => replyImageMessage = '图片移除结果尚未确认，请重试。');
+    } finally {
+      if (mounted && replyImageOperation == operation) setState(() => replyImageBusy = false);
+    }
+  }
+
   Future<void> submitReply() async {
     final api = replyApi;
-    if (submittingReply || replySubmitted.value) return;
+    if (submittingReply || replySubmitted.value || replyImageBusy) return;
+    if (replyImageBytes != null && replyImageId.value.isEmpty) {
+      setState(() => replyImageMessage = '请先重试图片上传，或选择不添加图片。');
+      return;
+    }
     if (api?.token == null || _accountKey(api?.user) != replyOwner.value || api?.origin != replyOrigin.value ||
         api!.accountClosedLocally(replyOwner.value)) {
       setState(() => replyMessage = '请使用原账号登录后继续。');
@@ -1055,11 +1169,12 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     final requestOrigin = replyOrigin.value;
     final requestIntent = replyIntent.value;
     final requestExcerpt = replyExcerpt.value;
+    final requestImageId = replyImageId.value;
     final operation = ++replyOperation;
     bool current() => mounted && identical(replyApi, api) && replyOperation == operation &&
         api.token == requestToken && _accountKey(api.user) == requestOwner && !api.accountClosedLocally(requestOwner) &&
         replyOwner.value == requestOwner && replyOrigin.value == requestOrigin &&
-        replyIntent.value == requestIntent;
+        replyIntent.value == requestIntent && replyImageId.value == requestImageId;
     final recovering = replyPending.value;
     var checkingStatus = recovering;
     setState(() {
@@ -1098,6 +1213,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         excerpt: requestExcerpt,
         sourceMarkdown: text,
         intentId: requestIntent,
+        attachmentId: requestImageId.isEmpty ? null : requestImageId,
       );
       if (!current()) return;
       if (result['topicId'] != widget.topicId) {
@@ -1383,6 +1499,27 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
               maxLines: 5,
               decoration: const InputDecoration(labelText: '回复内容'),
             ),
+            if (replyApi?.canPickReplyImage == true && replyImageId.value.isEmpty && replyImageBytes == null)
+              ListTile(key: const Key('pick-reply-image'), title: const Text('选择 PNG 图片（最大 2 MB）'),
+                onTap: !storageReady || replyImageBusy || submittingReply || replyPending.value || replySubmitted.value
+                  ? null : selectReplyImage),
+            if (replyImageId.value.isNotEmpty) ...[
+              const ListTile(title: Text('图片已准备好，随回复一起提交。')),
+              ListTile(key: const Key('remove-reply-image'), title: const Text('移除图片'),
+                onTap: !storageReady || replyImageBusy || submittingReply || replyPending.value || replySubmitted.value
+                  ? null : removeReplyImage),
+            ],
+            if (replyImageBytes != null && replyImageId.value.isEmpty) ...[
+              ListTile(key: const Key('retry-reply-image'), title: const Text('重试图片上传'),
+                onTap: replyImageBusy ? null : () => selectReplyImage(retry: true)),
+              ListTile(key: const Key('cancel-reply-image'), title: const Text('不添加图片'),
+                onTap: replyImageBusy ? null : () => setState(() {
+                  replyImageBytes = null;
+                  replyImageUploadIntent = null;
+                  replyImageMessage = '已取消添加图片，回复内容已保留。';
+                })),
+            ],
+            if (replyImageMessage.isNotEmpty) ListTile(title: Text(replyImageMessage)),
             _ContentPreview(controller: replyBody.value, api: widget.api, name: 'reply'),
             ListTile(
               key: const Key('submit-quote'),
@@ -2647,11 +2784,12 @@ String _newProofIntent() =>
 String _newRevisionIntent() =>
     'app-revision-${DateTime.now().microsecondsSinceEpoch}-${_revisionIntentCounter++}';
 
-Future<bool?> _confirmPendingEdit(BuildContext context) => showDialog<bool>(
+Future<bool?> _confirmPendingEdit(BuildContext context, {bool imageMustBeReselected = false}) => showDialog<bool>(
   context: context,
   builder: (dialogContext) => AlertDialog(
     title: const Text('继续编辑待确认内容？'),
-    content: const Text('原提交可能已生效，请先在我的发表中核对；再次提交可能重复。恢复后保留正文，不会自动提交。'),
+    content: Text('原提交可能已生效，请先在我的发表中核对；再次提交可能重复。恢复后保留正文，不会自动提交。'
+        '${imageMustBeReselected ? '原图片可能已用于发表，需要重新选择。' : ''}'),
     actions: [
       TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
       TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('继续编辑')),

@@ -323,6 +323,13 @@ async function main() {
   }
 
   const miniAgain = await loginMini(origin);
+  const flutterImageDiscussion = await request(origin, null, { path: '/api/v1/discussions/102' });
+  const flutterImagePost = discussionView(flutterImageDiscussion).posts.find((post) =>
+    post.sourceMarkdown === 'Flutter 合成带图引用回复');
+  assert.ok(flutterImagePost, 'Mini Program could not read the Flutter image reply');
+  assert.equal(flutterImagePost.attachments.length, 1);
+  assert.match(flutterImagePost.attachments[0].id, /^img-[0-9a-f]{32}$/);
+  assert.ok((await getPage(origin, '/discussions/102', null)).includes(flutterImagePost.attachments[0].contentPath));
   const appMine = await request(origin, miniAgain, { path: "/api/v1/me/posts" });
   const appPost = appMine.topics.find((topic) => topic.title === appTitle);
   assert.ok(appPost, "Mini Program client could not read the proof created by Flutter");
@@ -379,6 +386,7 @@ async function main() {
     contentBlocks: { codeAndFormulaMatchWebsite: true },
     attachments: { floor: '102#3', ids: attachmentIds, websiteAndMiniMetadataMatch: true },
     uploadedImage: { floor: `102#${imageReply.postNumber}`, id: imageId, websiteAndMiniAndFlutterRead: true },
+    flutterImageReply: { floor: `102#${flutterImagePost.postNumber}`, websiteAndMiniRead: true },
     appealAdjustment: { original: adjustment.pointsDelta, effective: adjustment.effectivePointsDelta,
       websiteAndMiniAndFlutterRead: true },
     problem: { uid: problem.problemUid, statusAfterBothWrites: afterBothWrites.overallStatus },

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:community_app/report_store.dart';
 import 'package:community_app/reply_draft_store.dart';
 import 'package:community_app/account_draft_store.dart';
@@ -14,12 +15,17 @@ typedef ApiSend = Future<Map<String, dynamic>> Function(
   String? token,
 );
 typedef AttachmentFetch = Future<Uint8List> Function(String path, String mediaType);
+typedef ReplyImageStage = Future<Map<String, dynamic>> Function(String intent, Uint8List bytes, String token);
+typedef ReplyImagePicker = Future<Uint8List?> Function();
 
 class CommunityApi {
-  CommunityApi({required this.origin, ApiSend? send, AttachmentFetch? fetchAttachment, ReportStore? reportStore, this.replyDraftStore, this.accountDraftStore,
+  CommunityApi({required this.origin, ApiSend? send, AttachmentFetch? fetchAttachment, ReplyImageStage? stageImage,
+      ReplyImagePicker? pickImage, ReportStore? reportStore, this.replyDraftStore, this.accountDraftStore,
       Duration requestTimeout = const Duration(seconds: 12)})
       : reportStore = reportStore ?? ReportStore(),
         _attachmentTransport = fetchAttachment ?? ((path, type) => _httpAttachment(origin, path, type, requestTimeout)),
+        _imageStage = stageImage ?? ((intent, bytes, token) => _httpStageImage(origin, intent, bytes, token, requestTimeout)),
+        _imagePicker = pickImage,
         _transport = send ?? ((method, path, json, token) => _httpSend(origin, method, path, json, token, requestTimeout));
 
   final String origin;
@@ -28,6 +34,8 @@ class CommunityApi {
   final AccountDraftStore? accountDraftStore;
   final ApiSend _transport;
   final AttachmentFetch _attachmentTransport;
+  final ReplyImageStage _imageStage;
+  final ReplyImagePicker? _imagePicker;
   final ValueNotifier<int> sessionInvalidations = ValueNotifier<int>(0);
   String? token;
   Map<String, dynamic>? user;
@@ -70,6 +78,95 @@ class CommunityApi {
       throw ApiException(0, '附件内容无法识别或超过大小限制。');
     }
     return bytes;
+  }
+
+  bool get canPickReplyImage => _imagePicker != null || Platform.isAndroid;
+
+  Future<Uint8List?> pickReplyImage() async {
+    if (!canPickReplyImage) throw ApiException(0, '当前设备暂不支持选取图片。');
+    try {
+      return _imagePicker != null ? await _imagePicker() :
+          await const MethodChannel('community/attachments').invokeMethod<Uint8List>('pickPng');
+    } on PlatformException catch (error) {
+      throw ApiException(0, error.message ?? '无法选择图片，请重试。');
+    }
+  }
+
+  Future<Map<String, dynamic>> stageReplyImage({required Uint8List bytes, required String intentId,
+      required String tokenSnapshot}) async {
+    const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (tokenSnapshot.isEmpty || token != tokenSnapshot ||
+        !RegExp(r'^[A-Za-z0-9_-]{8,80}$').hasMatch(intentId) || bytes.length < signature.length ||
+        bytes.length > 2097152 || !List.generate(signature.length, (i) => bytes[i] == signature[i]).every((ok) => ok)) {
+      throw ApiException(0, '账号或图片无效，请重新选择不超过 2 MB 的 PNG 图片。');
+    }
+    final operation = _authOperation;
+    try {
+      final result = await _imageStage(intentId, bytes, tokenSnapshot);
+      if (result['attachmentId'] is! String ||
+          !RegExp(r'^img-[0-9a-f]{32}$').hasMatch(result['attachmentId'] as String) ||
+          result['expiresAt'] is! String || DateTime.tryParse(result['expiresAt'] as String) == null) {
+        throw ApiException(0, '图片上传结果尚未确认，请重试。');
+      }
+      return result;
+    } on ApiException catch (error) {
+      if (error.status == 401 && token == tokenSnapshot && operation == _authOperation) {
+        token = null;
+        user = null;
+        _authOperation++;
+        sessionInvalidations.value++;
+      }
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> discardReplyImage(String id, String tokenSnapshot) {
+    if (token != tokenSnapshot || tokenSnapshot.isEmpty || !RegExp(r'^img-[0-9a-f]{32}$').hasMatch(id)) {
+      throw ApiException(0, '账号或待发表图片已变化。');
+    }
+    return _send('DELETE', '/api/v1/me/attachment-drafts/$id', null, tokenSnapshot);
+  }
+
+  static Future<Map<String, dynamic>> _httpStageImage(String origin, String intent, Uint8List bytes,
+      String token, Duration timeout) async {
+    final base = Uri.tryParse(origin);
+    if (base == null || !base.hasAuthority || !['http', 'https'].contains(base.scheme) ||
+        base.userInfo.isNotEmpty || base.hasQuery || base.hasFragment || (base.path.isNotEmpty && base.path != '/')) {
+      throw ApiException(0, '网站地址无效。');
+    }
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    Future<Map<String, dynamic>> send() async {
+      final req = await client.postUrl(base.resolve('/api/v1/me/attachment-drafts/$intent'));
+      req.followRedirects = false;
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      req.headers.set(HttpHeaders.contentTypeHeader, 'image/png');
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      req.contentLength = bytes.length;
+      req.add(bytes);
+      final response = await req.close();
+      final builder = BytesBuilder(copy: false);
+      await for (final part in response) {
+        if (builder.length + part.length > 16384) throw const FormatException('response too large');
+        builder.add(part);
+      }
+      final decoded = jsonDecode(utf8.decode(builder.takeBytes()));
+      if (decoded is! Map<String, dynamic>) throw const FormatException('invalid response');
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final error = decoded['error'];
+        throw ApiException(response.statusCode, error is Map && error['message'] is String ? error['message'] as String : '图片上传失败。',
+          code: error is Map && error['code'] is String ? error['code'] as String : null);
+      }
+      return decoded;
+    }
+    try {
+      return await send().timeout(timeout);
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException(0, '图片上传结果尚未确认，请检查网络后重试。');
+    } finally {
+      client.close(force: true);
+    }
   }
 
   static Future<Uint8List> _httpAttachment(String origin, String path, String type, Duration timeout) async {
@@ -212,7 +309,11 @@ class CommunityApi {
     required String excerpt,
     required String sourceMarkdown,
     required String intentId,
+    String? attachmentId,
   }) {
+    if (attachmentId != null && !RegExp(r'^img-[0-9a-f]{32}$').hasMatch(attachmentId)) {
+      throw ApiException(0, '待发表图片无效，请重新选择。');
+    }
     return _send('POST', '/api/v1/discussions/$topicId/replies', {
       'sourceMarkdown': sourceMarkdown,
       'quoteRef': {
@@ -221,6 +322,7 @@ class CommunityApi {
         'excerpt': excerpt,
       },
       'intentId': intentId,
+      if (attachmentId != null) 'attachmentIds': [attachmentId],
     }, token);
   }
 

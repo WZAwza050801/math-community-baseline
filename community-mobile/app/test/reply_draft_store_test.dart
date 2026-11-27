@@ -45,6 +45,21 @@ void main() {
     expect((await read).revision, version);
   });
 
+  test('image identifier survives restart and remains isolated by account and server', () async {
+    final dir = await Directory.systemTemp.createTemp('reply-image-draft-');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = ReplyDraftStore(directory: () async => dir);
+    const imageId = 'img-0123456789abcdef0123456789abcdef';
+    final withImage = {...draft, 'attachmentId': imageId};
+    await store.save('one', 'a', 102, 3, withImage, expected: Future.value(null));
+    final reopened = ReplyDraftStore(directory: () async => dir);
+    expect((await reopened.load('one', 'a', 102, 3)).data, withImage);
+    expect((await reopened.load('one', 'b', 102, 3)).data, isNull);
+    expect((await reopened.load('two', 'a', 102, 3)).data, isNull);
+    await expectLater(store.save('one', 'c', 102, 3, {...draft, 'attachmentId': '../secret'},
+      expected: Future.value(null)), throwsFormatException);
+  });
+
   test('corruption is preserved until fingerprint-confirmed discard', () async {
     final dir = await Directory.systemTemp.createTemp('reply-draft-corrupt-');
     addTearDown(() => dir.delete(recursive: true));
