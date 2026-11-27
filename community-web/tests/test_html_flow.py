@@ -414,11 +414,13 @@ def test_html_new_question_can_be_posted_without_archive_link(client):
                        follow_redirects=False).status_code == 303
     compose = client.get('/communities/number-theory/compose')
     assert '新问题' in compose.text and '可留空' in compose.text
+    default_problem = re.search(r'name="problemUid" value="([^"]*)"', compose.text).group(1)
+    assert default_problem == ''
     with sqlite3.connect(client.app.state.settings.db_path) as conn:
         count_before = conn.execute('SELECT COUNT(*) FROM problems').fetchone()[0]
     posted = client.post('/communities/number-theory/compose', data={
         'title': '新提出的合成问题', 'sourceMarkdown': '这里是需要讨论的问题。',
-        'problemUid': '', 'intentId': 'html-new-question',
+        'problemUid': default_problem, 'intentId': 'html-new-question',
         'writeCsrf': re.search(r'name="writeCsrf" value="([^"]+)"', compose.text).group(1),
     }, follow_redirects=False)
     assert posted.status_code == 303
@@ -427,6 +429,20 @@ def test_html_new_question_can_be_posted_without_archive_link(client):
         assert conn.execute('SELECT COUNT(*) FROM topic_problems WHERE topic_id = ?', (topic_id,)).fetchone()[0] == 0
         assert conn.execute('SELECT COUNT(*) FROM problems').fetchone()[0] == count_before
     assert '新提出的合成问题' in client.get('/account/posts').text
+
+
+def test_compose_validation_keeps_explicit_problem_and_draft(client):
+    assert client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'},
+                       follow_redirects=False).status_code == 303
+    page = client.get('/communities/number-theory/compose')
+    response = client.post('/communities/number-theory/compose', data={
+        'title': '需要保留的合成稿', 'sourceMarkdown': '', 'problemUid': 'Q-B',
+        'intentId': 'html-keep-problem',
+        'writeCsrf': re.search(r'name="writeCsrf" value="([^"]+)"', page.text).group(1),
+    })
+    assert response.status_code == 422
+    assert 'name="problemUid" value="Q-B"' in response.text
+    assert '需要保留的合成稿' in response.text
 
 
 def test_html_login_compose_and_quote(client):

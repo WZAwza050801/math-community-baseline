@@ -952,7 +952,7 @@ def install(app: FastAPI) -> None:
     def compose_page(request: Request, slug: str):
         with _db(request) as conn:
             community = _public_community(conn, slug)
-        return _html(request, "compose.html", {"community": community, "intent": _new_intent(), "title": "", "problemUid": "Q-A", "body": ""})
+        return _html(request, "compose.html", {"community": community, "intent": _new_intent(), "title": "", "problemUid": "", "body": ""})
 
     @app.post("/communities/{slug}/compose")
     async def compose_form(request: Request, slug: str):
