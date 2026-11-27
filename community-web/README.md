@@ -22,9 +22,9 @@
 
 网站使用 Python 3.12 和 `uv.lock`。Windows 在工作区根目录执行 `. .\enter-community-env.ps1` 可选择共享 Flutter 与 Node 工具；Python 由 `uv` 选择。Mac 使用本机的 uv 与 Python 3.12。
 
-Windows 最新版独立演示：如果 8998 尚未启动，双击本目录的 `start-demo-8998.cmd` 并保持窗口打开，再访问 `http://localhost:8998`；若已经启动，直接访问该地址，不必重复启动。新数据库保存在 `%LOCALAPPDATA%\MathCommunityDemo\demo-8998.sqlite`，供下次继续使用，不与其他端口的数据自动同步。使用 `localhost` 可与使用 `127.0.0.1` 打开的旧站分开浏览器登录；浏览器 Cookie 不按端口隔离，如果其他站也使用 `localhost` 则不保证登录隔离。只能输入合成或已授权测试数据。
+2026-11-27 L128 的当前代码独立演示：访问 `http://localhost:8999`；服务未启动时双击本目录的 `start-demo-8999.cmd` 并保持启动窗口打开。数据库保存在 `%LOCALAPPDATA%\MathCommunityDemo\demo-8999.sqlite`，与其他端口的数据不会自动同步。浏览器 Cookie 不按端口隔离，在同一浏览器登录 `localhost:8999` 可能影响 `localhost:8998` 的登录状态；可使用不同浏览器或不同浏览器个人资料分别查看。只能输入合成或已授权测试数据。正在运行的服务不会随代码修改自动更新，需在合适时关闭启动窗口后重新启动。
 
-也可双击 `start-demo.cmd` 启动 `http://127.0.0.1:8000`，或用 `start-demo-8997.cmd` 启动 8997。端口冲突时入口会退出，不会停止原服务。网站只监听本机；自己打开的启动窗口可按 Ctrl+C 停止，数据仍保留。微信开发者工具开发版可在“我的 → 本机演示连接”切换端口；L120 已在工具界面实际验证切换到 8998。
+也可双击 `start-demo.cmd` 启动 `http://127.0.0.1:8000`，或用 `start-demo-8997.cmd`、`start-demo-8998.cmd` 启动其他演示。端口冲突时入口会退出，不会停止原服务。网站只监听本机；自己打开的启动窗口可按 Ctrl+C 停止，数据仍保留。微信开发者工具开发版可在“我的 → 本机演示连接”切换端口；L120 已在工具界面实际验证切换到 8998，L128 没有擅自更改当前工具状态。
 
 ```shell
 uv sync --locked --python 3.12
