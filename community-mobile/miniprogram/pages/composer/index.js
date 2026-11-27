@@ -3,6 +3,7 @@ const { loadSession, saveSession, request, origin } = require("../../utils/net")
 const { previewBlocks } = require("../../utils/read_model");
 
 let intentSequence = 0;
+const topicKinds = ["", "discussion", "proof_attempt", "new_question"];
 function newIntent(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${(++intentSequence).toString(36)}`;
 }
@@ -18,6 +19,9 @@ Page({
     hint: "提出新问题、分享证明或展开讨论。新问题可先发主题，再由编辑编目关联。专题先审时，提交后只在「我的」里显示待审。",
     communityId: "number-theory",
     problemUid: "",
+    topicKind: "",
+    topicKindIndex: 0,
+    topicKindLabels: ["暂不标注", "普通讨论", "证明尝试", "新问题"],
     topicId: "",
     postNumber: "",
     excerpt: "",
@@ -61,6 +65,8 @@ Page({
         : query.expectedVersion || draft.expectedVersion || "",
       communityId: query.communityId || draft.communityId || "number-theory",
       problemUid: query.problemUid || draft.problemUid || "",
+      topicKind: typeof draft.topicKind === "string" ? draft.topicKind : "",
+      topicKindIndex: Math.max(0, topicKinds.indexOf(draft.topicKind || "")),
       topicId: useDraftTarget
         ? draft.topicId || ""
         : query.topicId || draft.topicId || "",
@@ -127,11 +133,16 @@ Page({
     this.submissionConflict = false;
     this.conflictPersistenceFailed = false;
     this.setData({
-      title: "", sourceMarkdown: "", excerpt: "", problemUid: "",
+      title: "", sourceMarkdown: "", excerpt: "", problemUid: "", topicKind: "", topicKindIndex: 0,
       submitting: false, submissionPending: false, submissionConflict: false, ok: false,
       message: "账号或服务已变化，请重新打开要编辑的内容。"
     });
     return false;
+  },
+  chooseTopicKind(event) {
+    const index = Number(event.detail.value);
+    if (!Number.isInteger(index) || index < 0 || index >= topicKinds.length) return;
+    this.edit({ currentTarget: { dataset: { field: "topicKind" } }, detail: { value: topicKinds[index] } });
   },
   edit(event) {
     if (!this.syncOwner()) return;
@@ -144,12 +155,13 @@ Page({
       this.setData({ ok: false, message: "" });
     }
     if (field === "sourceMarkdown") this.clearPreview();
-    this.setData({ [field]: value });
+    this.setData({ [field]: value, ...(field === "topicKind" ? { topicKindIndex: topicKinds.indexOf(value) } : {}) });
     const session = rememberDraft(loadSession(), this.data.mode, {
       intentId: this.intentId,
       title: field === "title" ? value : this.data.title,
       sourceMarkdown: field === "sourceMarkdown" ? value : this.data.sourceMarkdown,
       problemUid: field === "problemUid" ? value : this.data.problemUid,
+      ...(this.data.mode === "proof" ? { topicKind: this.data.topicKind } : {}),
       communityId: this.data.communityId,
       topicId: this.data.topicId,
       postNumber: this.data.postNumber,
@@ -264,6 +276,18 @@ Page({
       : this.data.mode === "question" ? "reply" : "revision";
     const recoveringUnknown = Boolean(submissionKind && this.submissionPending);
     this.setData({ submitting: true, message: "" });
+    if (this.data.mode === "proof" && !topicKinds.includes(this.data.topicKind)) {
+      this.setData({ submitting: false, message: "草稿中的主题类型无法识别，请先选择有效类型。" });
+      return;
+    }
+    if (this.data.mode === "proof" && this.data.topicKind && !recoveringUnknown) {
+      const capability = await request("/api/v1/capabilities", { method: "GET" });
+      if (stopIfChanged()) return;
+      if (!capability.ok || !capability.body || capability.body.topicKind !== true) {
+        this.setData({ submitting: false, message: "当前服务无法确认支持主题类型，草稿已保留；请检查服务后重试。" });
+        return;
+      }
+    }
     if (submissionKind) {
       this.submissionPending = true;
       const next = rememberDraft(loadSession(), this.data.mode, {
@@ -271,6 +295,7 @@ Page({
         title: this.data.title,
         sourceMarkdown: this.data.sourceMarkdown,
         problemUid: this.data.problemUid,
+        ...(this.data.mode === "proof" ? { topicKind: this.data.topicKind } : {}),
         communityId: this.data.communityId,
         topicId: this.data.topicId,
         postNumber: this.data.postNumber,
@@ -315,6 +340,14 @@ Page({
       this.setData({ submitting: false, ok: false, message: "草稿缺少原楼层，请先核对原回复；草稿已保留。" });
       return;
     }
+    if (!result && recoveringUnknown && this.data.mode === "proof" && this.data.topicKind) {
+      const capability = await request("/api/v1/capabilities", { method: "GET" });
+      if (stopIfChanged()) return;
+      if (!capability.ok || !capability.body || capability.body.topicKind !== true) {
+        this.setData({ submitting: false, message: "当前服务无法确认支持主题类型；待确认草稿已保留，请稍后重试。" });
+        return;
+      }
+    }
     if (!result && this.data.mode === "question") {
       result = await request(`/api/v1/discussions/${this.data.topicId}/replies`, {
         method: "POST",
@@ -343,6 +376,7 @@ Page({
           title: this.data.title,
           sourceMarkdown: this.data.sourceMarkdown,
           problemUid: this.data.problemUid || null,
+          topicKind: this.data.topicKind,
           intentId: this.intentId
         })
       });
@@ -362,6 +396,7 @@ Page({
           title: this.data.title,
           sourceMarkdown: this.data.sourceMarkdown,
           problemUid: this.data.problemUid,
+          ...(this.data.mode === "proof" ? { topicKind: this.data.topicKind } : {}),
           communityId: this.data.communityId,
           topicId: this.data.topicId,
           postNumber: this.data.postNumber,
@@ -394,6 +429,11 @@ Page({
         !Number.isSafeInteger(result.body.topicId) ||
         result.body.topicId !== Number(this.data.topicId))) {
       this.setData({ submitting: false, ok: false, message: "提交回执的主题不一致，草稿已保留，请稍后核对。" });
+      return;
+    }
+    if (this.data.mode === "proof" && this.data.topicKind &&
+        (!result.body || result.body.topicKind !== this.data.topicKind)) {
+      this.setData({ submitting: false, ok: false, message: "回执未确认所选主题类型，草稿已保留；请先在我的发表核对。" });
       return;
     }
     const cleared = rememberDraft(loadSession(), this.data.mode, {});

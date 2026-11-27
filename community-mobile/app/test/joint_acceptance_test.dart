@@ -85,12 +85,14 @@ void main() {
           .cast<Map<String, dynamic>>()
           .firstWhere((topic) => topic['topicId'] == miniTopicId);
       expect(miniPost['title'], _miniTitle);
+      expect(miniPost['topicKind'], 'proof_attempt');
       final miniStatus = await api.submissionStatus(
         kind: 'topic',
         intentId: 'joint-mini-proof-01',
       );
       expect(miniStatus['found'], isTrue);
       expect(miniStatus['topicId'], miniTopicId);
+      expect(miniStatus['topicKind'], 'proof_attempt');
 
       final statusBeforeAppProof = await api.submissionStatus(
         kind: 'topic',

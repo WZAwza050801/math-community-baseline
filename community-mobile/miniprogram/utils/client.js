@@ -104,13 +104,15 @@ function publicUserView(profile) {
 }
 
 function proofBody(input) {
-  return {
+  const body = {
     communityId: input.communityId,
     title: input.title,
     sourceMarkdown: input.sourceMarkdown,
     problemUid: input.problemUid || null,
     intentId: input.intentId
   };
+  if (input.topicKind) body.topicKind = input.topicKind;
+  return body;
 }
 
 function questionBody(input) {

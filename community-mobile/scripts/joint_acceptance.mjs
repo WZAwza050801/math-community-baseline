@@ -274,6 +274,7 @@ async function main() {
     title: miniTitle,
     sourceMarkdown: "联合验收合成证明：由小程序 API 客户端创建。",
     problemUid: "Q-A",
+    topicKind: "proof_attempt",
     intentId: "joint-mini-proof-01",
   });
   const miniStatusBefore = await request(origin, mini, {
@@ -286,12 +287,14 @@ async function main() {
     json: miniProof,
   });
   assert.equal(miniPost.state, "pending");
+  assert.equal(miniPost.topicKind, "proof_attempt");
   const miniStatus = await request(origin, mini, {
     path: "/api/v1/me/submissions/topic/joint-mini-proof-01",
   });
   assert.equal(miniStatus.found, true);
   assert.equal(miniStatus.topicId, miniPost.topicId);
   assert.equal(miniStatus.state, "pending");
+  assert.equal(miniStatus.topicKind, "proof_attempt");
   const miniRetry = await request(origin, mini, {
     method: "POST",
     path: "/api/v1/discussions",
@@ -300,7 +303,7 @@ async function main() {
   assert.equal(miniRetry.topicId, miniPost.topicId);
   const miniTopicId = miniPost.topicId;
   const miniMine = await request(origin, mini, { path: "/api/v1/me/posts" });
-  assert.ok(miniMine.topics.some((topic) => topic.topicId === miniTopicId && topic.title === miniTitle));
+  assert.ok(miniMine.topics.some((topic) => topic.topicId === miniTopicId && topic.title === miniTitle && topic.topicKind === "proof_attempt"));
 
   const flutter = spawnSync(
     process.platform === "win32" ? "flutter.bat" : "flutter",
@@ -352,6 +355,7 @@ async function main() {
   assert.equal(appStatus.state, "pending");
   const webPosts = await getPage(origin, "/account/posts", webCookie);
   assert.ok(webPosts.includes(miniTitle), "website session could not read the Mini Program proof");
+  assert.ok(webPosts.includes("证明尝试"), "website session could not read the Mini Program topic kind");
   assert.ok(webPosts.includes(appTitle), "website session could not read the Flutter proof");
   const afterBothWrites = await request(origin, null, { path: "/api/v1/problems/Q-A" });
   assert.equal(afterBothWrites.overallStatus, "pending_verification");

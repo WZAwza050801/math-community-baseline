@@ -1466,6 +1466,8 @@ def _create_topic(conn, user, payload: dict) -> dict:
     if state == "published":
         reindex(conn)
     body = {"topicId": topic_id, "postNumber": 1, "state": state, "version": 1, "submissionId": f"topic-{topic_id}"}
+    if topic_kind is not None:
+        body["topicKind"] = topic_kind
     _remember(conn, user["forum_user_id"], "create-topic", payload, body)
     return body
 
@@ -2452,12 +2454,12 @@ def _submission_status(conn, user, kind: str, intent_id: str) -> dict:
     post_number = int(original.get("postNumber", 1))
     if kind in {"topic", "revision"}:
         current = conn.execute(
-            "SELECT state, version FROM topics WHERE id = ? AND author_id = ?",
+            "SELECT state, version, topic_kind FROM topics WHERE id = ? AND author_id = ?",
             (topic_id, user["forum_user_id"]),
         ).fetchone()
         if current is None:
             return {"found": False}
-        return {
+        result = {
             "found": True,
             "kind": kind,
             "topicId": topic_id,
@@ -2466,6 +2468,9 @@ def _submission_status(conn, user, kind: str, intent_id: str) -> dict:
             "version": current["version"],
             "submissionId": f"topic-{topic_id}",
         }
+        if kind == "topic" and current["topic_kind"] is not None:
+            result["topicKind"] = current["topic_kind"]
+        return result
 
     current = conn.execute(
         "SELECT id, state, version FROM posts WHERE topic_id = ? AND post_number = ? AND author_id = ?",

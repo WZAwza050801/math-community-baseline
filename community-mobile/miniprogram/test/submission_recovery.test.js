@@ -39,6 +39,100 @@ function mountComposer({ mode = "proof", draft, respond }) {
   return { definition, page, requests, get stored() { return stored; }, set stored(value) { stored = value; } };
 }
 
+test("topic kind is saved with draft and sent only after server support is confirmed", async () => {
+  const mounted = mountComposer({ draft: { title: "新问题", sourceMarkdown: "合成正文" },
+    respond(options) {
+      if (options.url.endsWith('/api/v1/capabilities')) return { status: 200, body: { topicKind: true } };
+      return { status: 200, body: { topicId: 117, state: 'pending', topicKind: 'new_question' } };
+    }
+  });
+  mounted.page.onLoad({ mode: 'proof' });
+  mounted.page.chooseTopicKind({ detail: { value: '3' } });
+  assert.equal(mounted.stored.drafts.proof.topicKind, 'new_question');
+  await mounted.page.submit();
+  assert.deepEqual(mounted.requests.map(r => r.method), ['GET', 'POST']);
+  assert.equal(mounted.requests[1].data.topicKind, 'new_question');
+  assert.equal(mounted.page.data.ok, true);
+});
+
+test("old server cannot silently discard chosen topic kind", async () => {
+  const mounted = mountComposer({ draft: { title: '新问题', sourceMarkdown: '合成正文' },
+    respond() { return { status: 404, body: {} }; }
+  });
+  mounted.page.onLoad({ mode: 'proof' });
+  mounted.page.chooseTopicKind({ detail: { value: '3' } });
+  await mounted.page.submit();
+  assert.equal(mounted.requests.length, 1);
+  assert.match(mounted.page.data.message, /类型|服务/);
+  assert.equal(mounted.stored.drafts.proof.topicKind, 'new_question');
+  assert.equal(mounted.page.data.submissionPending, false);
+});
+
+test("old pending topic is retried without adding a kind field", async () => {
+  const mounted = mountComposer({ draft: { intentId: 'old-intent', title: '旧稿', sourceMarkdown: '正文', submissionPending: true },
+    respond(options) {
+      if (options.method === 'GET') return { status: 200, body: { found: false } };
+      return { status: 200, body: { topicId: 117, state: 'pending' } };
+    }
+  });
+  mounted.page.onLoad({ mode: 'proof' });
+  await mounted.page.submit();
+  assert.deepEqual(mounted.requests.map(r => r.method), ['GET', 'POST']);
+  assert.equal(Object.hasOwn(mounted.requests[1].data, 'topicKind'), false);
+  assert.equal(mounted.requests[1].data.intentId, 'old-intent');
+});
+
+test("pending typed topic checks receipt before server capability and retains uncertainty", async () => {
+  let found = false;
+  const mounted = mountComposer({ draft: { intentId: 'typed-pending', title: '旧稿', sourceMarkdown: '正文',
+      topicKind: 'new_question', submissionPending: true },
+    respond(options) {
+      if (options.url.includes('/submissions/')) return { status: 200, body: found ? { found: true, topicId: 117, state: 'pending', topicKind: 'new_question' } : { found: false } };
+      return { status: 404, body: {} };
+    }
+  });
+  mounted.page.onLoad({ mode: 'proof' });
+  await mounted.page.submit();
+  assert.deepEqual(mounted.requests.map(r => r.method), ['GET', 'GET']);
+  assert.equal(mounted.stored.drafts.proof.submissionPending, true);
+  assert.equal(mounted.stored.drafts.proof.topicKind, 'new_question');
+  found = true;
+  await mounted.page.submit();
+  assert.equal(mounted.requests.length, 3);
+  assert.equal(mounted.page.data.ok, true);
+});
+
+test("missing type in a successful receipt never clears the pending draft", async () => {
+  const mounted = mountComposer({ draft: { title: '新问题', sourceMarkdown: '正文', topicKind: 'new_question' },
+    respond(options) {
+      if (options.url.endsWith('/api/v1/capabilities')) return { status: 200, body: { topicKind: true } };
+      return { status: 200, body: { topicId: 117, state: 'pending' } };
+    }
+  });
+  mounted.page.onLoad({ mode: 'proof' });
+  await mounted.page.submit();
+  assert.equal(mounted.page.data.ok, false);
+  assert.equal(mounted.stored.drafts.proof.submissionPending, true);
+  assert.equal(mounted.stored.drafts.proof.topicKind, 'new_question');
+  assert.match(mounted.page.data.message, /类型|核对/);
+});
+
+test("account change during capability lookup cannot post or overwrite the new account draft", async () => {
+  let finish;
+  const mounted = mountComposer({ draft: { title: 'A', sourceMarkdown: '正文', topicKind: 'new_question' },
+    respond() { return new Promise(resolve => { finish = resolve; }); }
+  });
+  mounted.page.onLoad({ mode: 'proof' });
+  const submitting = mounted.page.submit();
+  mounted.stored = { token: 'session-b', server: 'http://127.0.0.1:8000',
+    user: { forumUserId: 'user-b', emailVerified: true }, generation: 2, drafts: { proof: { title: 'B draft' } } };
+  finish({ status: 200, body: { topicKind: true } });
+  await submitting;
+  assert.equal(mounted.requests.length, 1);
+  assert.deepEqual(mounted.stored.drafts.proof, { title: 'B draft' });
+  assert.equal(mounted.page.data.topicKind, '');
+});
+
 test("switching accounts during status lookup never replays or stores the old draft", async () => {
   let finishStatus;
   const mounted = mountComposer({

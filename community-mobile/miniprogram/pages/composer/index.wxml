@@ -7,6 +7,12 @@
     <input value="{{title}}" data-field="title" bindinput="edit" disabled="{{submitting || submissionPending}}" />
   </view>
   <view wx:if="{{mode === 'proof'}}" class="field">
+    <view class="meta">主题类型</view>
+    <picker range="{{topicKindLabels}}" value="{{topicKindIndex}}" bindchange="chooseTopicKind" disabled="{{submitting || submissionPending}}">
+      <view class="row">{{topicKind && topicKindIndex === 0 ? '类型未识别，请重新选择' : topicKindLabels[topicKindIndex]}}</view>
+    </picker>
+  </view>
+  <view wx:if="{{mode === 'proof'}}" class="field">
     <view class="meta">关联已有问题编号，可留空</view>
     <input value="{{problemUid}}" data-field="problemUid" bindinput="edit" disabled="{{submitting || submissionPending}}" />
   </view>

@@ -25,6 +25,13 @@ def login(client, email):
     return {'Authorization': 'Bearer ' + result.json()['token']}
 
 
+def test_topic_kind_capability_is_explicit_and_not_cached(client):
+    response = client.get('/api/v1/capabilities')
+    assert response.status_code == 200
+    assert response.json()['topicKind'] is True
+    assert 'no-store' in response.headers['cache-control']
+
+
 @pytest.mark.parametrize('kind', ['discussion', 'proof_attempt', 'new_question'])
 def test_kind_survives_review_and_appears_only_when_public(client, kind):
     author = login(client, 'lin.an@campus.example')
@@ -33,6 +40,9 @@ def test_kind_survives_review_and_appears_only_when_public(client, kind):
     first = client.post('/api/v1/discussions', headers=author, json=payload)
     assert first.status_code == 200
     topic_id = first.json()['topicId']
+    assert first.json()['topicKind'] == kind
+    status = client.get('/api/v1/me/submissions/topic/' + payload['intentId'], headers=author).json()
+    assert status['topicKind'] == kind
     retry = client.post('/api/v1/discussions', headers=author, json=payload)
     assert retry.json()['topicId'] == topic_id
     changed = client.post('/api/v1/discussions', headers=author,
