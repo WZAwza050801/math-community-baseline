@@ -1,6 +1,8 @@
 # 数学社区 App
 
-L135 搜索支持全部、问题、新闻和讨论范围，键盘搜索键与页面入口均可提交；分页绑定范围，切换时忽略旧结果，返回搜索重新核对公开内容。离线样例使用同样的范围筛选；最终 8999 模拟器包 `build/app/outputs/flutter-apk/app-demo-8999-l135-final-debug.apk` 已在 Android 35 模拟器走查搜索范围，实体机未验。列表位置恢复仍待完成。详见 `../WINDOWS_WORKLOG_L135.md`。
+L137 搜索结果进入内容前记录首个可见结果，返回时按类型与编号重新核对并定位，最多重读此前加载的页数；结果消失、网络失败或定位未完成时提示，不把另一项当成原位置。搜索分页失效时提示重新搜索。最终 8999 模拟器包 `build/app/outputs/flutter-apk/app-demo-8999-l137-final-debug.apk` 已在 Android 35 模拟器走查，实体机未验。仅覆盖进入结果后返回，专题列表和前后台切换后的定位仍待完成。详见 `../WINDOWS_WORKLOG_L137.md`。
+
+L135 搜索支持全部、问题、新闻和讨论范围，键盘搜索键与页面入口均可提交；分页绑定范围，切换时忽略旧结果，返回搜索重新核对公开内容。离线样例使用同样的范围筛选；8999 模拟器包 `build/app/outputs/flutter-apk/app-demo-8999-l135-final-debug.apk` 曾在 Android 35 模拟器走查搜索范围，实体机未验。详见 `../WINDOWS_WORKLOG_L135.md`。
 
 L134 专题目录显示公开研究方向，可展开或收起；同一次页面会话中切换栏目、刷新或从专题返回时保留折叠选择，不同服务的选择相互隔离。8999 模拟器包 `build/app/outputs/flutter-apk/app-demo-8999-l134-debug.apk` 已在 Android 35 模拟器走查，实体机未验。列表锚点恢复仍待完成，详见 `../WINDOWS_WORKLOG_L134.md`。
 

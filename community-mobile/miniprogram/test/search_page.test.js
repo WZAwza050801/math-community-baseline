@@ -291,3 +291,36 @@ test('a stalled viewport query falls back to the selected result exactly once', 
   finishMeasurement([[{ bottom: 20, dataset: { index: 0 } }]]);
   assert.deepEqual(navigation, ['/pages/problems/detail?uid=Q-A']);
 });
+
+test('an expired search cursor is not offered for retry', async () => {
+  const { page, requests } = mount();
+  page.edit({ detail: { value: '数论' } }); const first = page.submit();
+  requests[0].success({ statusCode: 200, data: { items: [
+    { kind: 'problem', id: 'Q-A', title: '问题' }
+  ], nextCursor: 'expired' } }); await first;
+  const more = page.loadMore(); requests[1].success({ statusCode: 409, data: {
+    error: { code: 'snapshot_expired', message: '刷新列表' }
+  } }); await more;
+  assert.equal(page.data.nextCursor, null);
+  assert.match(page.data.message, /重新搜索/);
+  assert.deepEqual(page.data.items.map(item => item.id), ['Q-A']);
+});
+
+test('an expired cursor during return does not offer an impossible retry', async () => {
+  const { page, requests } = mount();
+  page.edit({ detail: { value: '数论' } }); const first = page.submit();
+  requests[0].success({ statusCode: 200, data: { items: [
+    { kind: 'problem', id: 'Q-A', title: 'A' }
+  ], nextCursor: 'old-next' } }); await first;
+  const more = page.loadMore(); requests[1].success({ statusCode: 200, data: { items: [
+    { kind: 'problem', id: 'Q-B', title: 'B' }
+  ], nextCursor: null } }); await more;
+  page.open({ currentTarget: { dataset: { index: 1 } } }); page.onHide();
+  const returned = page.onShow(); requests[2].success({ statusCode: 200, data: { items: [
+    { kind: 'problem', id: 'Q-A', title: 'A 重读' }
+  ], nextCursor: 'expired' } }); await new Promise(setImmediate);
+  requests[3].success({ statusCode: 409, data: { error: { code: 'snapshot_expired', message: '刷新列表' } } }); await returned;
+  assert.deepEqual(page.data.items.map(item => item.title), ['A 重读']);
+  assert.equal(page.data.nextCursor, null);
+  assert.match(page.data.message, /重新搜索/);
+});

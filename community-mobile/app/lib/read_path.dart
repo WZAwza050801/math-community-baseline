@@ -5154,14 +5154,36 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<SearchPage> {
   final query = RestorableTextEditingController();
   final scope = RestorableString('all');
+  final searchListKey = GlobalKey();
+  final searchScroll = ScrollController();
+  final resultKeys = <String, GlobalKey>{};
   List<Map<String, dynamic>> items = const [];
   String message = '请输入要查找的内容。';
   bool loading = false;
   bool hasSearched = false;
   String? nextCursor;
+  int pagesLoaded = 0;
+  ({String key, String query, String scope, String? origin, int pages, double offset})? returnPosition;
 
   @override
   String get restorationId => 'search-page';
+
+  @override
+  void didUpdateWidget(covariant SearchPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.api != widget.api) {
+      _readEpoch++;
+      returnPosition = null;
+      resultKeys.clear();
+      if (hasSearched) {
+        runQuery();
+      } else {
+        items = const [];
+        nextCursor = null;
+        loading = false;
+      }
+    }
+  }
 
   @override
   void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
@@ -5178,7 +5200,76 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
   void dispose() {
     query.dispose();
     scope.dispose();
+    searchScroll.dispose();
     super.dispose();
+  }
+
+  String resultKey(Map<String, dynamic> item) => jsonEncode([item['kind'], item['id']?.toString()]);
+
+  GlobalKey keyForResult(Map<String, dynamic> item) =>
+      resultKeys.putIfAbsent(resultKey(item), () => GlobalKey());
+
+  void rememberPosition(Map<String, dynamic> selected) {
+    final viewport = searchListKey.currentContext?.findRenderObject();
+    var first = selected;
+    if (viewport is RenderBox && viewport.hasSize) {
+      final bounds = viewport.localToGlobal(Offset.zero) & viewport.size;
+      for (final item in items) {
+        final box = resultKeys[resultKey(item)]?.currentContext?.findRenderObject();
+        if (box is RenderBox && box.hasSize && (box.localToGlobal(Offset.zero) & box.size).overlaps(bounds)) {
+          first = item;
+          break;
+        }
+      }
+    }
+    final api = widget.api ?? CommunityScope.of(context).api;
+    returnPosition = (key: resultKey(first), query: query.value.text.trim(), scope: scope.value,
+      origin: api?.origin, pages: pagesLoaded < 1 ? 1 : pagesLoaded,
+      offset: searchScroll.hasClients ? searchScroll.offset : 0);
+  }
+
+  void restoreResult(String key, double offset, int epoch, {int attempt = 0}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || epoch != _readEpoch || _readRoute?.isCurrent != true || !searchScroll.hasClients) return;
+      if (attempt == 0) {
+        searchScroll.jumpTo(offset.clamp(0.0, searchScroll.position.maxScrollExtent));
+        restoreResult(key, offset, epoch, attempt: 1);
+        return;
+      }
+      final target = resultKeys[key]?.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(target, alignment: 0, duration: Duration.zero);
+        return;
+      }
+      final index = items.indexWhere((item) => resultKey(item) == key);
+      if (index < 0 || items.isEmpty) return;
+      if (attempt >= 12) {
+        setState(() { message = '已重新读取结果，暂时无法定位上次阅读位置。'; });
+        return;
+      }
+      final max = searchScroll.position.maxScrollExtent;
+      var estimate = max * index / items.length;
+      if (attempt > 1) {
+        final viewport = searchListKey.currentContext?.findRenderObject();
+        if (viewport is RenderBox && viewport.hasSize) {
+          final bounds = viewport.localToGlobal(Offset.zero) & viewport.size;
+          final visible = <int>[];
+          for (var i = 0; i < items.length; i++) {
+            final box = resultKeys[resultKey(items[i])]?.currentContext?.findRenderObject();
+            if (box is RenderBox && box.hasSize && (box.localToGlobal(Offset.zero) & box.size).overlaps(bounds)) visible.add(i);
+          }
+          if (visible.isNotEmpty && (index < visible.first || index > visible.last)) {
+            final distance = index < visible.first ? visible.first - index : index - visible.last;
+            var step = distance * (max + bounds.height) / items.length;
+            if (step < bounds.height / 2) step = bounds.height / 2;
+            estimate = searchScroll.offset + (index < visible.first ? -step : step);
+          }
+        }
+      }
+      searchScroll.jumpTo(estimate.clamp(0.0, max));
+      restoreResult(key, offset, epoch, attempt: attempt + 1);
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   String searchPath(String value, String selected, [String? cursor]) {
@@ -5204,6 +5295,8 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
   void selectScope(String selected) {
     if (!['all', 'problem', 'news', 'discussion'].contains(selected) || scope.value == selected) return;
     _readEpoch++;
+    returnPosition = null;
+    resultKeys.clear();
     setState(() {
       scope.value = selected;
       items = const [];
@@ -5215,11 +5308,13 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
 
   @override
   Future<void> reload() async {
-    if (hasSearched) await runQuery();
+    if (hasSearched) await runQuery(restorePosition: true);
   }
 
   void editQuery(String value) {
     _readEpoch++;
+    returnPosition = null;
+    resultKeys.clear();
     setState(() {
       items = const [];
       nextCursor = null;
@@ -5229,10 +5324,12 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
     });
   }
 
-  Future<void> runQuery() async {
+  Future<void> runQuery({bool restorePosition = false}) async {
     final value = query.value.text.trim();
     final selected = scope.value;
     final epoch = ++_readEpoch;
+    var position = restorePosition ? returnPosition : null;
+    returnPosition = null;
     if (value.isEmpty) {
       setState(() {
         items = const [];
@@ -5245,14 +5342,22 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
     }
     hasSearched = true;
     final api = widget.api ?? CommunityScope.of(context).api;
+    if (position != null && (position.query != value || position.scope != selected || position.origin != api?.origin)) {
+      position = null;
+    }
     if (api == null) {
       final found = widget.bundle.search(value).where((item) => selected == 'all' || item['kind'] == selected).toList();
+      pagesLoaded = 1;
       setState(() {
         items = found;
         nextCursor = null;
         loading = false;
-        message = found.isEmpty ? '没有找到公开内容。' : '';
+        message = position != null && !found.any((item) => resultKey(item) == position!.key)
+            ? '上次阅读位置已变化，已显示最新结果。' : found.isEmpty ? '没有找到公开内容。' : '';
       });
+      if (position != null && found.any((item) => resultKey(item) == position!.key)) {
+        restoreResult(position.key, position.offset, epoch);
+      }
       return;
     }
     setState(() {
@@ -5263,16 +5368,50 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
     });
     try {
       final body = await api.getPublic(searchPath(value, selected));
-      final found = checkedHits(body, value, selected);
       if (!mounted || epoch != _readEpoch) return;
+      final seen = <String>{};
+      final found = checkedHits(body, value, selected).where((item) => seen.add(resultKey(item))).toList();
+      var cursor = body['nextCursor'] as String?;
+      var pages = 1;
+      String? recoveryError;
+      while (position != null && !found.any((item) => resultKey(item) == position!.key) && cursor != null && pages < position.pages) {
+        try {
+          final next = await api.getPublic(searchPath(value, selected, cursor));
+          if (!mounted || epoch != _readEpoch) return;
+          final incoming = checkedHits(next, value, selected);
+          found.addAll(incoming.where((item) => seen.add(resultKey(item))));
+          pages++;
+          final nextValue = next['nextCursor'] as String?;
+          if (nextValue == cursor) { cursor = null; recoveryError = '分页状态已变化，请重新搜索。'; break; }
+          cursor = nextValue;
+        } on ApiException catch (error) {
+          if (!mounted || epoch != _readEpoch) return;
+          if (error.status == 409 && error.code == 'snapshot_expired') {
+            cursor = null;
+            recoveryError = '搜索结果已变化，请重新搜索。';
+          } else {
+            recoveryError = '暂时无法恢复上次阅读位置，请继续加载或重新搜索。';
+          }
+          break;
+        } catch (_) {
+          if (!mounted || epoch != _readEpoch) return;
+          recoveryError = '暂时无法恢复上次阅读位置，请继续加载或重新搜索。';
+          break;
+        }
+      }
+      if (!mounted || epoch != _readEpoch) return;
+      pagesLoaded = pages;
+      final foundPosition = position != null && found.any((item) => resultKey(item) == position!.key);
       setState(() {
         items = found;
-        nextCursor = body['nextCursor'] as String?;
+        nextCursor = cursor;
         loading = false;
-        message = found.isEmpty
+        message = recoveryError ?? (position != null && !foundPosition
+            ? '上次阅读位置已变化，已显示最新结果。' : found.isEmpty
             ? (nextCursor == null ? '没有找到公开内容。' : '本页没有公开结果，可继续加载。')
-            : '与网站搜索一致。';
+            : '与网站搜索一致。');
       });
+      if (foundPosition) restoreResult(position.key, position.offset, epoch);
     } on ApiException catch (error) {
       if (!mounted || epoch != _readEpoch) return;
       setState(() {
@@ -5303,9 +5442,10 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
       final incoming = checkedHits(body, value, selected);
       final next = body['nextCursor'] as String?;
       if (!mounted || epoch != _readEpoch) return;
+      pagesLoaded++;
       setState(() {
-        final seen = items.map((item) => '${item['kind']}:${item['id']}').toSet();
-        items = [...items, ...incoming.where((item) => seen.add('${item['kind']}:${item['id']}'))];
+        final seen = items.map(resultKey).toSet();
+        items = [...items, ...incoming.where((item) => seen.add(resultKey(item)))];
         nextCursor = next == cursor ? null : next;
         message = next == cursor ? '分页状态已变化，请重新搜索。'
             : items.isEmpty ? (next == null ? '没有找到公开内容。' : '本页没有公开结果，可继续加载。') : '';
@@ -5313,7 +5453,15 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
       });
     } on ApiException catch (error) {
       if (!mounted || epoch != _readEpoch) return;
-      setState(() { loading = false; message = error.message; });
+      setState(() {
+        loading = false;
+        if (error.status == 409 && error.code == 'snapshot_expired') {
+          nextCursor = null;
+          message = '搜索结果已变化，请重新搜索。';
+        } else {
+          message = error.message;
+        }
+      });
     } catch (_) {
       if (!mounted || epoch != _readEpoch) return;
       setState(() { loading = false; message = '加载失败，请重试。'; });
@@ -5325,6 +5473,8 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
     return Scaffold(
       appBar: AppBar(title: const Text('搜索')),
       body: ListView(
+        key: searchListKey,
+        controller: searchScroll,
         restorationId: 'search-results',
         children: [
           Padding(
@@ -5355,11 +5505,14 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
           if (message.isNotEmpty)
             ListTile(key: const Key('search-message'), title: Text(message)),
           for (final item in items)
-            ListTile(
+            KeyedSubtree(
+              key: keyForResult(item),
+              child: ListTile(
               key: Key('hit-${item['id']}'),
               title: Text(item['title'] as String),
               onTap: () {
                 if (item['kind'] == 'problem') {
+                  rememberPosition(item);
                   openProblem(
                     context,
                     widget.bundle,
@@ -5369,6 +5522,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
                 } else if (item['kind'] == 'discussion') {
                   final id = int.tryParse(item['id']?.toString() ?? '');
                   if (id != null && id > 0 && id <= 9007199254740991) {
+                    rememberPosition(item);
                     openDiscussion(context, widget.bundle, id, 1, api: widget.api);
                   }
                 } else if (item['kind'] == 'news') {
@@ -5380,11 +5534,12 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
                     }
                   }
                   if (slug != null && slug.isNotEmpty && slug != '.' && slug != '..' && !RegExp(r'[/?#]').hasMatch(slug)) {
+                    rememberPosition(item);
                     _pushRestorableRoute(context, {'type': 'news', 'slug': slug});
                   }
                 }
               },
-            ),
+            )),
           if (nextCursor != null)
             ListTile(key: const Key('load-more-search'),
               title: Text(loading ? '正在加载…' : '加载更多'), onTap: loading ? null : loadMore),

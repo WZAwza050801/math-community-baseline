@@ -116,7 +116,10 @@ Page({
       const next = await request(searchPath(query, scope, cursor));
       if (!this.acceptRead(ticket)) return;
       if (!next.ok || !validResponse(next.body, query, scope)) {
-        recoveryError = "暂时无法恢复上次阅读位置，请继续加载或重新搜索。";
+        if (next.status === 409 && next.error && next.error.code === "snapshot_expired") {
+          cursor = null;
+          recoveryError = "搜索结果已变化，请重新搜索。";
+        } else recoveryError = "暂时无法恢复上次阅读位置，请继续加载或重新搜索。";
         break;
       }
       for (const item of next.body.items) {
@@ -157,7 +160,9 @@ Page({
     const result = await request(searchPath(query, scope, cursor));
     if (!this.acceptRead(ticket)) return;
     if (!result.ok || !validResponse(result.body, query, scope)) {
-      this.setData({ items: previous, nextCursor: cursor, state: "ok", message: (result.error && result.error.message) || "加载失败，请重试。", readLoading: false });
+      const expired = result.status === 409 && result.error && result.error.code === "snapshot_expired";
+      this.setData({ items: previous, nextCursor: expired ? null : cursor, state: "ok",
+        message: expired ? "搜索结果已变化，请重新搜索。" : (result.error && result.error.message) || "加载失败，请重试。", readLoading: false });
       return;
     }
     const incoming = Array.isArray(result.body.items) ? result.body.items : [];
