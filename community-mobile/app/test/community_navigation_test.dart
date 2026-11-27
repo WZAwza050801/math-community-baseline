@@ -211,6 +211,60 @@ void main() {
     expect(find.text('暂时没有公开专题。'), findsOneWidget);
   });
 
+  testWidgets('direction groups collapse and stay collapsed across tab changes and refresh', (tester) async {
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return bundle.raw['home'] as Map<String, dynamic>;
+      if (path == '/api/v1/communities') return index();
+      throw ApiException(404, '没有这个内容。');
+    });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.text('社区')); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-number-theory')), findsOneWidget);
+    await tester.tap(find.text('分类')); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-number-theory')), findsNothing);
+    await tester.tap(find.byKey(const Key('reload-communities'))); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-number-theory')), findsNothing);
+    await tester.tap(find.text('新闻')); await tester.pumpAndSettle();
+    await tester.tap(find.text('社区')); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-number-theory')), findsNothing);
+    await tester.tap(find.text('分类')); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-number-theory')), findsOneWidget);
+  });
+
+  testWidgets('fold state is isolated between different server origins', (tester) async {
+    CommunityApi source(String origin) => CommunityApi(origin: origin, send: (method, path, json, token) async => index());
+    final first = source('http://first'), second = source('http://second');
+    Widget screen(CommunityApi api) => CommunityScope(bundle: bundle, api: api,
+      child: MaterialApp(home: Scaffold(body: CommunityTab(bundle: bundle, api: api))));
+    await tester.pumpWidget(screen(first)); await tester.pumpAndSettle();
+    await tester.tap(find.text('分类')); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-number-theory')), findsNothing);
+    await tester.pumpWidget(screen(second)); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-number-theory')), findsOneWidget);
+  });
+
+  testWidgets('returning from a topic keeps another direction collapsed', (tester) async {
+    final api = CommunityApi(origin: 'http://local', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return bundle.raw['home'] as Map<String, dynamic>;
+      if (path == '/api/v1/communities') {
+        return {'groups': [
+          ...index()['groups'] as List,
+          {'name': '几何', 'communities': [{'name': '拓扑', 'slug': 'topology'}]},
+        ]};
+      }
+      if (path == '/api/v1/communities/number-theory') return page([topic(102)]);
+      throw ApiException(404, '没有这个内容。');
+    });
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.text('社区')); await tester.pumpAndSettle();
+    await tester.tap(find.text('几何')); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-topology')), findsNothing);
+    await tester.tap(find.byKey(const Key('community-number-theory'))); await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byType(CommunityPage))).pop(); await tester.pumpAndSettle();
+    expect(find.byKey(const Key('community-topology')), findsNothing);
+    expect(find.byKey(const Key('community-number-theory')), findsOneWidget);
+  });
+
   testWidgets('late older response cannot overwrite a newer reload', (tester) async {
     var reads = 0;
     final old = Completer<Map<String, dynamic>>(), fresh = Completer<Map<String, dynamic>>();

@@ -2631,10 +2631,13 @@ bool _validCommunitySlug(Object? value) => value is String &&
 
 class _CommunityTabState extends State<CommunityTab>
     with RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<CommunityTab> {
-  late List<Map<String, dynamic>> communities =
-      widget.api == null ? widget.bundle.communities : [];
+  late List<Map<String, dynamic>> groups = widget.api == null ? fixtureGroups() : [];
   String? error;
   bool loading = false;
+
+  List<Map<String, dynamic>> fixtureGroups() =>
+      ((widget.bundle.raw['communities'] as Map<String, dynamic>)['groups'] as List)
+          .cast<Map<String, dynamic>>();
 
   @override
   void initState() {
@@ -2648,7 +2651,7 @@ class _CommunityTabState extends State<CommunityTab>
     if (oldWidget.api != widget.api) {
       _readEpoch++;
       if (widget.api == null) {
-        communities = widget.bundle.communities;
+        groups = fixtureGroups();
         error = null;
         loading = false;
       } else {
@@ -2663,31 +2666,35 @@ class _CommunityTabState extends State<CommunityTab>
     if (api == null) return;
     final epoch = ++_readEpoch;
     setState(() {
-      communities = [];
+      groups = [];
       error = null;
       loading = true;
     });
     try {
       final body = await api.getPublic('/api/v1/communities');
-      final groups = body['groups'];
-      if (groups is! List) throw const FormatException('invalid groups');
+      final resultGroups = body['groups'];
+      if (resultGroups is! List) throw const FormatException('invalid groups');
       final entries = <Map<String, dynamic>>[];
-      final seen = <String>{};
-      for (final group in groups) {
-        if (group is! Map || group['name'] is! String || group['communities'] is! List) {
+      final seenGroups = <String>{};
+      final seenSlugs = <String>{};
+      for (final group in resultGroups) {
+        if (group is! Map || group['name'] is! String || (group['name'] as String).trim().isEmpty ||
+            !seenGroups.add(group['name'] as String) || group['communities'] is! List) {
           throw const FormatException('invalid group');
         }
+        final rows = <Map<String, dynamic>>[];
         for (final item in group['communities'] as List) {
           if (item is! Map<String, dynamic> || item['name'] is! String ||
               (item['name'] as String).isEmpty || !_validCommunitySlug(item['slug'])) {
             throw const FormatException('invalid community');
           }
-          if (seen.add(item['slug'] as String)) entries.add(item);
+          if (seenSlugs.add(item['slug'] as String)) rows.add(item);
         }
+        if (rows.isNotEmpty) entries.add({'name': group['name'], 'communities': rows});
       }
       if (!mounted || epoch != _readEpoch || widget.api != api) return;
       setState(() {
-        communities = entries;
+        groups = entries;
         loading = false;
       });
     } on ApiException catch (exc) {
@@ -2717,24 +2724,33 @@ class _CommunityTabState extends State<CommunityTab>
             onTap: loading ? null : reload,
           ),
         if (error != null) ListTile(title: Text(error!)),
-        if (error == null && !loading && communities.isEmpty)
+        if (error == null && !loading && groups.isEmpty)
           const ListTile(title: Text('暂时没有公开专题。')),
-        for (final item in communities)
-          ListTile(
-            key: Key('community-${item['slug']}'),
-            title: Text(item['name'] as String),
-            onTap: () {
-              if (loading || error != null || _readRoute?.isCurrent != true ||
-                  !communities.any((row) => row['slug'] == item['slug'])) {
-                return;
-              }
-              _pushRestorableRoute(context, {
-                'type': 'community',
-                'slug': item['slug'] as String,
-                'name': item['name'] as String,
-                'empty': item['empty'] == true,
-              });
-            },
+        for (final group in groups)
+          ExpansionTile(
+            key: PageStorageKey('community-group:${widget.api == null ? 'fixture' : widget.api!.origin}\u0000${group['name']}'),
+            title: Text(group['name'] as String),
+            initiallyExpanded: true,
+            children: [
+              for (final item in (group['communities'] as List).cast<Map<String, dynamic>>())
+                ListTile(
+                  key: Key('community-${item['slug']}'),
+                  title: Text(item['name'] as String),
+                  onTap: () {
+                    if (loading || error != null || _readRoute?.isCurrent != true ||
+                        !groups.any((row) => row['name'] == group['name'] &&
+                          (row['communities'] as List).any((entry) => entry['slug'] == item['slug']))) {
+                      return;
+                    }
+                    _pushRestorableRoute(context, {
+                      'type': 'community',
+                      'slug': item['slug'] as String,
+                      'name': item['name'] as String,
+                      'empty': item['empty'] == true,
+                    });
+                  },
+                ),
+            ],
           ),
       ],
     );

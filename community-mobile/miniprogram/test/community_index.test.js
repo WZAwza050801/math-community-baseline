@@ -50,3 +50,29 @@ test('changing server after loading prevents navigation using the old community 
   app.globalData.apiBase = 'http://other'; page.open({ currentTarget: { dataset: { slug: 'number-theory' } } });
   assert.equal(page.data.state, 'error'); assert.deepEqual(page.data.groups, []); assert.deepEqual(navigations, []);
 });
+
+test('direction groups collapse, block hidden entries, and keep their state after return', async () => {
+  const { page, requests, navigations } = mount(); const first = page.onLoad(); page.onShow();
+  requests[0].success({ statusCode: 200, data: { groups } }); await first;
+  assert.equal(page.data.groups[0].expanded, true);
+  page.toggleGroup({ currentTarget: { dataset: { name: '合成分类' } } });
+  assert.equal(page.data.groups[0].expanded, false);
+  page.open({ currentTarget: { dataset: { slug: 'number-theory' } } }); assert.deepEqual(navigations, []);
+  page.onHide(); const refreshed = page.onShow();
+  requests[1].success({ statusCode: 200, data: { groups } }); await refreshed;
+  assert.equal(page.data.groups[0].expanded, false);
+  page.toggleGroup({ currentTarget: { dataset: { name: '合成分类' } } });
+  page.open({ currentTarget: { dataset: { slug: 'number-theory' } } });
+  assert.equal(navigations[0], '/pages/community/detail?slug=number-theory');
+});
+
+test('fold choices do not transfer to a different server and duplicate directions fail closed', async () => {
+  const { page, requests, app } = mount(); const first = page.onLoad(); page.onShow();
+  requests[0].success({ statusCode: 200, data: { groups } }); await first;
+  page.toggleGroup({ currentTarget: { dataset: { name: '合成分类' } } });
+  app.globalData.apiBase = 'http://other'; const refreshed = page.reload();
+  requests[1].success({ statusCode: 200, data: { groups } }); await refreshed;
+  assert.equal(page.data.groups[0].expanded, true);
+  const duplicate = page.reload(); requests[2].success({ statusCode: 200, data: { groups: [...groups, ...groups] } }); await duplicate;
+  assert.equal(page.data.state, 'error'); assert.deepEqual(page.data.groups, []);
+});
