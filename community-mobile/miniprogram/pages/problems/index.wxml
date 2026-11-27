@@ -1,4 +1,6 @@
+<import src="../../templates/search-entry.wxml" />
 <view class="wrap">
+  <template is="search-entry" data="{{scope: 'problem', label: '搜索问题（可切换范围）'}}" />
   <view class="title">开放问题</view>
   <view class="panel">
     <view class="row board" bindtap="reload">刷新问题列表</view>

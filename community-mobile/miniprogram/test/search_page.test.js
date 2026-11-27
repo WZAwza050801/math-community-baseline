@@ -1,11 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-function mount() {
+function mount(options = {}, fixture = false) {
   let definition;
   const requests = [];
   const navigation = [];
-  const app = { globalData: { useFixture: false, apiBase: 'http://local' } };
+  const app = { globalData: { useFixture: fixture, apiBase: 'http://local' } };
   global.Page = (value) => { definition = value; };
   global.getApp = () => app;
   global.wx = {
@@ -18,10 +18,19 @@ function mount() {
   require(path);
   const page = Object.assign({}, definition, { data: { ...definition.data },
     setData(value, done) { Object.assign(this.data, value); if (done) done(); } });
-  page.onLoad();
+  page.onLoad(options);
   page.onShow();
   return { page, requests, navigation, app };
 }
+
+test('entry chooses the requested valid scope and ignores an invalid one', () => {
+  assert.equal(mount({ scope: 'discussion' }).page.data.scope, 'discussion');
+  assert.equal(mount({ scope: 'problem' }).page.data.scope, 'problem');
+  assert.equal(mount({ scope: '../bad' }).page.data.scope, 'all');
+  const fixture = mount({ scope: 'news' }, true);
+  assert.equal(fixture.page.data.scope, 'news');
+  assert.deepEqual(fixture.page.data.items.map(item => item.kind), ['news']);
+});
 
 test('new input cancels older results and exposes the correct news and discussion routes', async () => {
   const { page, requests, navigation } = mount();

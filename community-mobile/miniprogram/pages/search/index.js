@@ -45,17 +45,20 @@ Page({
     { items: [], nextCursor: null, state: "loading", message: "正在搜索…" },
     { items: [], nextCursor: null, state: "error", message: "数据来源已变化，请重新搜索。" }
   ),
-  onLoad() {
+  onLoad(options = {}) {
     this.initRead();
     this.hasSearched = false;
     this.pagesLoaded = 0;
     this.returnPosition = null;
+    const scope = scopes.includes(options.scope) ? options.scope : "all";
+    this.setData({ scope });
     if (fixtureMode()) {
       this.hasSearched = true;
       this.pagesLoaded = 1;
       this.loadedServer = origin();
       this.loadedFixture = true;
-      this.setData(searchView({ ...demo.searchShulun, items: displayItems(demo.searchShulun.items) }, demo.searchShulun.query));
+      const items = demo.searchShulun.items.filter(item => scope === "all" || item.kind === scope);
+      this.setData(searchView({ ...demo.searchShulun, items: displayItems(items) }, demo.searchShulun.query));
     }
   },
   reload() {

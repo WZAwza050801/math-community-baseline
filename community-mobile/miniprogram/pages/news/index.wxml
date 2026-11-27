@@ -1,4 +1,6 @@
+<import src="../../templates/search-entry.wxml" />
 <view class="wrap">
+  <template is="search-entry" data="{{scope: 'all', label: '搜索问题、新闻和讨论'}}" />
   <view class="title">学院新闻</view>
   <view class="panel">
     <view wx:if="{{newsState === 'loading'}}" class="meta">正在读取新闻。</view>
