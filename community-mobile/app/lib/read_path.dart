@@ -528,6 +528,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   final replyPending = RestorableBool(false);
   final replySubmitted = RestorableBool(false);
   bool submittingReply = false;
+  bool replyRecoveryOpen = false;
   bool replySyncScheduled = false;
   bool replySyncError = false;
   int replyOperation = 0;
@@ -615,7 +616,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     saveReplyToDisk();
   }
 
-  Future<bool> saveReplyToDisk() async {
+  Future<bool> saveReplyToDisk({String? intentOverride, bool? pendingOverride}) async {
     final api = replyApi;
     final owner = replyOwner.value;
     final store = api?.replyDraftStore;
@@ -629,7 +630,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     setState(() => replyDiskWrites++);
     final future = store.save(api.origin, owner, widget.topicId, widget.postNumber, {
       'body': replyBody.value.text, 'excerpt': replyExcerpt.value,
-      'intent': replyIntent.value, 'pending': replyPending.value,
+      'intent': intentOverride ?? replyIntent.value, 'pending': pendingOverride ?? replyPending.value,
       'submitted': replySubmitted.value,
     }, expected: replyDiskRevision!);
     replyDiskRevision = future;
@@ -647,6 +648,42 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     } finally {
       if (mounted) setState(() => replyDiskWrites--);
     }
+  }
+
+  Future<void> recoverReplyEdit() async {
+    final api = replyApi;
+    final owner = replyOwner.value;
+    final token = api?.token;
+    if (replyRecoveryOpen || submittingReply || !replyPending.value || replySubmitted.value ||
+        api == null || owner == null || token == null || !replyStorageReady(api, owner)) {
+      return;
+    }
+    final origin = api.origin;
+    final intent = replyIntent.value;
+    final body = replyBody.value.text;
+    final excerpt = replyExcerpt.value;
+    final operation = replyOperation;
+    bool current() => mounted && (ModalRoute.of(context)?.isCurrent ?? true) && identical(replyApi, api) &&
+        api.token == token && api.origin == origin && _accountKey(api.user) == owner &&
+        !api.accountClosedLocally(owner) && replyOwner.value == owner && replyOrigin.value == origin &&
+        replyOperation == operation && replyPending.value && !replySubmitted.value &&
+        replyIntent.value == intent && replyBody.value.text == body && replyExcerpt.value == excerpt;
+    replyRecoveryOpen = true;
+    final confirmed = await _confirmPendingEdit(context);
+    replyRecoveryOpen = false;
+    if (confirmed != true || !current() || submittingReply) return;
+    final nextIntent = _newReplyIntent();
+    setState(() => submittingReply = true);
+    final saved = await saveReplyToDisk(intentOverride: nextIntent, pendingOverride: false);
+    if (!mounted) return;
+    if (current() && saved) {
+      setState(() {
+        replyIntent.value = nextIntent;
+        replyPending.value = false;
+        replyMessage = '正文已保留，请核对后再提交。';
+      });
+    }
+    if (replyOperation == operation) setState(() => submittingReply = false);
   }
 
   Widget guardReplyBack(Widget child) {
@@ -1352,6 +1389,12 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
               title: Text(submittingReply ? '提交中…' : replySubmitted.value ? '已提交' : replyPending.value ? '确认 / 重试回复' : '提交回复'),
               onTap: !storageReady || submittingReply || replySubmitted.value ? null : submitReply,
             ),
+            if (replyPending.value)
+              ListTile(
+                key: const Key('recover-reply-edit'),
+                title: const Text('已核对，继续编辑'),
+                onTap: storageReady && !submittingReply ? recoverReplyEdit : null,
+              ),
             if (replyMessage.isNotEmpty) ListTile(title: Text(replyMessage)),
           ],
           if (target != null && targetState != 'withdrawn' && targetState != 'missing')
@@ -2604,6 +2647,18 @@ String _newProofIntent() =>
 String _newRevisionIntent() =>
     'app-revision-${DateTime.now().microsecondsSinceEpoch}-${_revisionIntentCounter++}';
 
+Future<bool?> _confirmPendingEdit(BuildContext context) => showDialog<bool>(
+  context: context,
+  builder: (dialogContext) => AlertDialog(
+    title: const Text('继续编辑待确认内容？'),
+    content: const Text('原提交可能已生效，请先在我的发表中核对；再次提交可能重复。恢复后保留正文，不会自动提交。'),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('取消')),
+      TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('继续编辑')),
+    ],
+  ),
+);
+
 String _submissionStateLabel(Object? state) => switch (state) {
   'published' => '已公开',
   'pending' => '待审',
@@ -2643,6 +2698,7 @@ class AccountTab extends StatefulWidget {
 }
 
 class _AccountTabState extends State<AccountTab> with RestorationMixin {
+  bool revisionRecoveryOpen = false;
   final accountProofDisk = _AccountDiskSlot();
   final accountRevisionDisk = _AccountDiskSlot();
   final email = TextEditingController(text: 'lin.an@campus.example');
@@ -2812,7 +2868,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     }
   }
 
-  Future<bool> saveAccountDraft(String kind) async {
+  Future<bool> saveAccountDraft(String kind, {Map<String, dynamic>? draftOverride}) async {
     final api = widget.api;
     final owner = currentAccountKey;
     final store = api?.accountDraftStore;
@@ -2824,7 +2880,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     final slot = accountSlot(kind);
     final key = accountDiskKey(api!, owner, kind);
     setState(() => slot.writes++);
-    final future = store.save(api.origin, owner, kind, accountDraftData(kind), expected: slot.revision!);
+    final future = store.save(api.origin, owner, kind, draftOverride ?? accountDraftData(kind), expected: slot.revision!);
     slot.revision = future;
     try {
       await future;
@@ -3562,6 +3618,47 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     });
   }
 
+  Future<void> recoverRevisionEdit() async {
+    final api = widget.api;
+    final owner = revisionOwner.value;
+    final token = api?.token;
+    if (revisionRecoveryOpen || publishingRevision || !revisionResultPending.value || revisionWasSubmitted.value ||
+        api == null || owner == null || token == null || !canUseRevisionDraft || !accountStorageReady('revision')) {
+      return;
+    }
+    final origin = api.origin;
+    final topicId = revisionTopicId.value;
+    final version = revisionExpectedVersion.value;
+    final intent = revisionIntent.value;
+    final body = revisionBody.value.text;
+    final operation = revisionOperation;
+    bool current() => mounted && (ModalRoute.of(context)?.isCurrent ?? true) && identical(widget.api, api) &&
+        api.token == token && api.origin == origin && _accountKey(api.user) == owner &&
+        !api.accountClosedLocally(owner) && revisionOwner.value == owner && revisionOrigin.value == origin &&
+        revisionOperation == operation && revisionResultPending.value && !revisionWasSubmitted.value &&
+        revisionIntent.value == intent && revisionTopicId.value == topicId &&
+        revisionExpectedVersion.value == version && revisionBody.value.text == body;
+    revisionRecoveryOpen = true;
+    final confirmed = await _confirmPendingEdit(context);
+    revisionRecoveryOpen = false;
+    if (confirmed != true || !current() || publishingRevision) return;
+    final nextIntent = _newRevisionIntent();
+    setState(() => publishingRevision = true);
+    final saved = await saveAccountDraft('revision', draftOverride: {
+      'body': body, 'topicId': topicId, 'version': version,
+      'intent': nextIntent, 'pending': false, 'submitted': false,
+    });
+    if (!mounted) return;
+    if (current() && saved) {
+      setState(() {
+        revisionIntent.value = nextIntent;
+        revisionResultPending.value = false;
+        message = '正文已保留，请核对后再提交。';
+      });
+    }
+    if (revisionOperation == operation) setState(() => publishingRevision = false);
+  }
+
   Future<void> submitRevision() async {
     if (publishingRevision || revisionWasSubmitted.value) return;
     final api = widget.api;
@@ -4231,6 +4328,12 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
                 ? null
                 : submitRevision,
           ),
+          if (revisionResultPending.value)
+            ListTile(
+              key: const Key('recover-revision-edit'),
+              title: const Text('已核对，继续编辑'),
+              onTap: revisionReady && !publishingRevision ? recoverRevisionEdit : null,
+            ),
           if (!revisionResultPending.value && !publishingRevision && !revisionWasSubmitted.value)
             ListTile(
               key: const Key('discard-revision'),

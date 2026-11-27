@@ -26,4 +26,5 @@
     <view wx:else class="post-text"><rich-text wx:if="{{content.nodes}}" nodes="{{content.nodes}}" /><text wx:else selectable="{{true}}">{{content.text}}</text></view>
   </block>
   <view class="row" bindtap="submit">{{submitting ? '提交中' : submissionPending ? '查询 / 重试上次提交' : '提交'}}</view>
+  <view wx:if="{{submissionPending && mode !== 'proof'}}" class="row" bindtap="recoverPendingEdit">已核对，继续编辑</view>
 </view>

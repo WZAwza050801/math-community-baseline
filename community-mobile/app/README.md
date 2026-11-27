@@ -57,6 +57,8 @@ Android 真机使用电脑的局域网地址，例如 `--dart-define=COMMUNITY_O
 
 回复和退回修订的提交或状态查询回执必须指向当前主题；回执不一致时保留待确认草稿，提示重试而不报告成功。检查及平台限制见 `../WINDOWS_WORKLOG_L100.md`。
 
+回复或修订结果未确认时，可先核对本人发表，再选择“已核对，继续编辑”：确认风险后保留正文并恢复编辑，不自动发送；再次提交可能重复。Windows 测试及设备限制见 `../WINDOWS_WORKLOG_L101.md`。
+
 若默认 Maven 站点访问超时，可在完成 `flutter pub get --enforce-lockfile` 后使用项目的可选镜像配置。在 `community-mobile/app/android` 执行：
 
 ```powershell

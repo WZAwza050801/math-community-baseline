@@ -2,8 +2,13 @@ const { proofBody, questionBody, rememberDraft, readDraft } = require("../../uti
 const { loadSession, saveSession, request, origin } = require("../../utils/net");
 const { previewBlocks } = require("../../utils/read_model");
 
+let intentSequence = 0;
 function newIntent(prefix) {
-  return `${prefix}-${Date.now().toString(36)}`;
+  return `${prefix}-${Date.now().toString(36)}-${(++intentSequence).toString(36)}`;
+}
+
+function validFloor(value) {
+  return Number.isSafeInteger(Number(value)) && Number(value) > 0;
 }
 
 Page({
@@ -30,11 +35,14 @@ Page({
     const mode = query.mode === "question" || query.mode === "revise" ? query.mode : "proof";
     const session = loadSession();
     const draft = readDraft(session, mode) || {};
+    const originalQuestion = mode === "question" && draft.intentId && draft.sourceMarkdown && draft.topicId && draft.postNumber;
+    const useDraftTarget = Boolean(draft.submissionPending || originalQuestion);
     this.draftOwner = session.user ? session.user.forumUserId : null;
     this.draftServer = origin();
     this.composerEpoch = 0;
     this.previewSequence = 0;
     this.previewVisible = true;
+    this.recoveryDialog = null;
     this.intentId = draft.intentId || newIntent(mode);
     this.submissionPending = Boolean(draft.submissionPending);
     this.setData({
@@ -50,11 +58,11 @@ Page({
         : query.expectedVersion || draft.expectedVersion || "",
       communityId: query.communityId || draft.communityId || "number-theory",
       problemUid: query.problemUid || draft.problemUid || "",
-      topicId: draft.submissionPending
-        ? draft.topicId || query.topicId || ""
+      topicId: useDraftTarget
+        ? draft.topicId || ""
         : query.topicId || draft.topicId || "",
-      postNumber: query.postNumber || "",
-      excerpt: query.excerpt ? decodeURIComponent(query.excerpt) : draft.excerpt || "",
+      postNumber: mode === "question" && useDraftTarget ? draft.postNumber || "" : query.postNumber || "",
+      excerpt: mode === "question" && useDraftTarget ? draft.excerpt || "" : query.excerpt ? decodeURIComponent(query.excerpt) : draft.excerpt || "",
       title: draft.title || "",
       sourceMarkdown: draft.sourceMarkdown || "",
       submissionPending: this.submissionPending,
@@ -67,10 +75,12 @@ Page({
   },
   onHide() {
     this.previewVisible = false;
+    this.recoveryDialog = null;
     this.clearPreview();
   },
   onUnload() {
     this.previewVisible = false;
+    this.recoveryDialog = null;
     this.clearPreview();
   },
   clearPreview() {
@@ -129,12 +139,62 @@ Page({
       problemUid: field === "problemUid" ? value : this.data.problemUid,
       communityId: this.data.communityId,
       topicId: this.data.topicId,
+      postNumber: this.data.postNumber,
       expectedVersion: this.data.expectedVersion,
       excerpt: this.data.excerpt,
       submissionPending: false
     });
     this.submissionPending = false;
     saveSession(session);
+  },
+  recoverPendingEdit() {
+    if (!this.previewVisible || this.recoveryDialog || this.data.submitting || !this.submissionPending ||
+        (this.data.mode !== "question" && this.data.mode !== "revise")) return;
+    const server = origin();
+    if (server !== this.draftServer) return;
+    let session, draft;
+    try {
+      session = loadSession();
+      draft = readDraft(session, this.data.mode);
+    } catch (_) {
+      this.setData({ message: "无法读取本机草稿，请检查存储。" });
+      return;
+    }
+    if (!session.user || !session.token || session.user.forumUserId !== this.draftOwner || server !== this.draftServer ||
+        !draft || draft.intentId !== this.intentId || draft.submissionPending !== true) return;
+    if (this.data.mode === "question" && !validFloor(draft.postNumber)) {
+      this.setData({ message: "旧草稿缺少原楼层，请先核对原回复；草稿已保留。" });
+      return;
+    }
+    const snapshot = JSON.stringify(draft);
+    const mode = this.data.mode;
+    const attempt = {};
+    this.recoveryDialog = attempt;
+    wx.showModal({
+      title: "继续编辑待确认内容？",
+      content: "原提交可能已生效，请先在我的发表中核对；再次提交可能重复。恢复后保留正文，不会自动提交。",
+      confirmText: "继续编辑",
+      success: (answer) => {
+        if (this.recoveryDialog !== attempt) return;
+        this.recoveryDialog = null;
+        if (!answer.confirm || !this.previewVisible || origin() !== server || this.data.submitting ||
+            this.data.mode !== mode || !this.submissionPending || this.intentId !== draft.intentId) return;
+        try {
+          const current = loadSession();
+          if (!current.user || current.user.forumUserId !== session.user.forumUserId ||
+              current.token !== session.token || current.generation !== session.generation ||
+              JSON.stringify(readDraft(current, mode)) !== snapshot) return;
+          const intent = newIntent(mode);
+          saveSession(rememberDraft(current, mode, { ...draft, intentId: intent, submissionPending: false }));
+          this.intentId = intent;
+          this.submissionPending = false;
+          this.setData({ submissionPending: false, ok: false, message: "正文已保留，请核对后再提交。" });
+        } catch (_) {
+          this.setData({ message: "草稿未能保存，请检查本机存储后重试。" });
+        }
+      },
+      fail: () => { if (this.recoveryDialog === attempt) this.recoveryDialog = null; }
+    });
   },
   async submit() {
     if (this.data.submitting) return;
@@ -182,6 +242,7 @@ Page({
         problemUid: this.data.problemUid,
         communityId: this.data.communityId,
         topicId: this.data.topicId,
+        postNumber: this.data.postNumber,
         expectedVersion: this.data.expectedVersion,
         excerpt: this.data.excerpt,
         submissionPending: true
@@ -213,6 +274,10 @@ Page({
       } else {
         statusNotFound = true;
       }
+    }
+    if (!result && this.data.mode === "question" && !validFloor(this.data.postNumber)) {
+      this.setData({ submitting: false, ok: false, message: "草稿缺少原楼层，请先核对原回复；草稿已保留。" });
+      return;
     }
     if (!result && this.data.mode === "question") {
       result = await request(`/api/v1/discussions/${this.data.topicId}/replies`, {
@@ -263,6 +328,7 @@ Page({
           problemUid: this.data.problemUid,
           communityId: this.data.communityId,
           topicId: this.data.topicId,
+          postNumber: this.data.postNumber,
           expectedVersion: this.data.expectedVersion,
           excerpt: this.data.excerpt,
           submissionPending: this.submissionPending

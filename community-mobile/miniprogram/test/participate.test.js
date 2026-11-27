@@ -529,6 +529,57 @@ test("report page recovers a lost response against the isolated site", async () 
   assert.ok(reopened.data.message.includes(acceptedId));
 });
 
+test("mismatched reply receipt can be reviewed and edited before a new isolated-site submission", async () => {
+  const session = await login("lin.an@campus.example");
+  const intent = `l101-other-topic-${process.pid}`;
+  const earlier = await as(session, "/api/v1/discussions/105/replies", {
+    method: "POST", json: { sourceMarkdown: "另一讨论的合成回复", intentId: intent }
+  });
+  assert.equal(earlier.status, 200);
+  let stored = { ...session, drafts: { ...session.drafts, question: {
+    intentId: intent, sourceMarkdown: "本楼需要核对的合成回复", topicId: "102", postNumber: "3",
+    excerpt: "仍需紧性假设", submissionPending: true
+  } } };
+  let definition, modal;
+  const methods = [];
+  global.Page = (page) => { definition = page; };
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.wx = {
+    getStorageSync: (key) => key === "community.session" ? JSON.stringify(stored) : "",
+    setStorageSync(key, value) { if (key === "community.session") stored = JSON.parse(value); },
+    showModal(options) { modal = options; },
+    request(options) {
+      methods.push(options.method);
+      fetch(options.url, { method: options.method, headers: options.header,
+        body: options.data ? JSON.stringify(options.data) : undefined })
+        .then(async (response) => options.success({ statusCode: response.status, data: await response.json() }))
+        .catch((error) => options.fail(error));
+    }
+  };
+  const modulePath = require.resolve("../pages/composer/index");
+  delete require.cache[modulePath];
+  require(modulePath);
+  const page = Object.assign({}, definition, {
+    data: { ...definition.data }, setData(next) { Object.assign(this.data, next); }
+  });
+  page.onLoad({ mode: "question", topicId: "102", postNumber: "3" });
+  await page.submit();
+  assert.deepEqual(methods, ["GET"]);
+  assert.equal(page.data.submissionPending, true);
+  assert.equal(page.data.ok, false);
+  page.recoverPendingEdit();
+  modal.success({ confirm: true });
+  assert.deepEqual(methods, ["GET"]);
+  assert.notEqual(stored.drafts.question.intentId, intent);
+  assert.equal(stored.drafts.question.sourceMarkdown, "本楼需要核对的合成回复");
+  await page.submit();
+  assert.deepEqual(methods, ["GET", "POST"]);
+  assert.equal(page.data.ok, true);
+  const discussion = await callApi(fetch, origin, { path: "/api/v1/discussions/102" });
+  assert.ok(discussion.body.posts.some((post) => post.sourceMarkdown === "本楼需要核对的合成回复" &&
+    post.quoteRef && post.quoteRef.topicId === 102 && post.quoteRef.postNumber === 3));
+});
+
 test("confirmed closure clears only its pending report against the isolated site", async () => {
   const email = "l77.report.close@outside.example";
   const secret = "mailbox-pass";
