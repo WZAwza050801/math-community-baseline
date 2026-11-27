@@ -49,6 +49,37 @@ function setup({ platform = 'devtools', version = 'develop', savedPort = null, s
 
 function typePort(page, value) { page.editDemoPort({ detail: { value } }); }
 
+test('development detection prefers the current device API and stays closed on errors', () => {
+  const { isLocalDevtools } = require('../utils/dev_environment');
+  let legacyCalls = 0;
+  global.wx = {
+    getDeviceInfo: () => ({ platform: 'devtools' }),
+    getSystemInfoSync: () => { legacyCalls++; throw new Error('deprecated API called'); },
+    getAccountInfoSync: () => ({ miniProgram: { envVersion: 'develop' } })
+  };
+  assert.equal(isLocalDevtools(), true);
+  assert.equal(legacyCalls, 0);
+  global.wx.getDeviceInfo = () => ({ platform: 'android' });
+  assert.equal(isLocalDevtools(), false);
+  global.wx.getDeviceInfo = () => { throw new Error('unavailable'); };
+  assert.equal(isLocalDevtools(), false);
+  assert.equal(legacyCalls, 0);
+  global.wx.getDeviceInfo = () => ({ platform: 'devtools' });
+  global.wx.getAccountInfoSync = () => ({ miniProgram: { envVersion: 'release' } });
+  assert.equal(isLocalDevtools(), false);
+});
+
+test('older base libraries use the legacy platform API when the current API is absent', () => {
+  const { isLocalDevtools } = require('../utils/dev_environment');
+  global.wx = {
+    getSystemInfoSync: () => ({ platform: 'devtools' }),
+    getAccountInfoSync: () => ({ miniProgram: { envVersion: 'develop' } })
+  };
+  assert.equal(isLocalDevtools(), true);
+  delete global.wx.getSystemInfoSync;
+  assert.equal(isLocalDevtools(), false);
+});
+
 test('saved local port applies only inside developer tools development mode', () => {
   assert.equal(setup({ savedPort: '8997' }).app.globalData.apiBase, 'http://127.0.0.1:8997');
   for (const values of [

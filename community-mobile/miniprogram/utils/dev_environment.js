@@ -1,9 +1,11 @@
 function isLocalDevtools() {
   try {
-    if (typeof wx.getSystemInfoSync !== 'function' || typeof wx.getAccountInfoSync !== 'function') return false;
-    const device = wx.getSystemInfoSync();
+    if (typeof wx.getAccountInfoSync !== 'function') return false;
+    const device = typeof wx.getDeviceInfo === 'function'
+      ? wx.getDeviceInfo()
+      : typeof wx.getSystemInfoSync === 'function' ? wx.getSystemInfoSync() : null;
     const account = wx.getAccountInfoSync();
-    return device.platform === 'devtools' && account.miniProgram.envVersion === 'develop';
+    return !!device && device.platform === 'devtools' && account.miniProgram.envVersion === 'develop';
   } catch (_) { return false; }
 }
 
