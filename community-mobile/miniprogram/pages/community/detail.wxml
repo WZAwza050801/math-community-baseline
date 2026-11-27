@@ -1,4 +1,8 @@
 <view class="wrap">
+  <view wx:if="{{canSort}}" class="row">
+    <button size="mini" data-sort="activity" bindtap="setSort" disabled="{{sort === 'activity'}}">最近活动</button>
+    <button size="mini" data-sort="new" bindtap="setSort" disabled="{{sort === 'new'}}">最新发表</button>
+  </view>
   <view wx:if="{{state === 'loading'}}" class="meta">正在读取专题…</view>
   <view wx:if="{{state === 'error'}}" class="state" bindtap="reload">{{message}} 点此重试。</view>
   <block wx:if="{{state === 'ok' || state === 'empty'}}">

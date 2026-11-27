@@ -1,5 +1,7 @@
 # 共用契约
 
+专题详情 `GET /api/v1/communities/{slug}` 的排序参数为 `sort=activity`（默认，最近活动）或 `sort=new`（最新发表），响应的 `sort` 标明实际排序；置顶列表独立于普通讨论排序。`nextCursor` 属于当前专题及排序，不可用于其他排序；失效返回 `409 snapshot_expired`，客户端应清空旧结果并提示重读。每页的置顶列表按当前公开状态重新核对；已打开页面是最近一次成功读取的快照，普通分页网络失败不代表旧列表仍实时有效，打开讨论时须重新核验。论坛不可核对时 `topicsState=unavailable`，不能当作空专题。
+
 讨论楼层赞同使用 `POST /api/v1/discussions/{topicId}/posts/{postNumber}/like`，`desired` 为布尔值：`true` 赞同、`false` 取消；省略时兼容原来的赞同请求。重复相同动作幂等，只影响当前用户，返回 `liked` 和公开总数 `likeCount`，响应禁止缓存。Bearer 会话使用令牌；Cookie 会话须带 `X-CSRF-Token`。隐藏专题、讨论或楼层返回 404；传入非布尔动作返回 422。网页表单另用 CSRF 字段。不同设备同时发送相反动作时以服务端实际处理顺序为准，不能据客户端先后推断结果。
 
 `GET /api/v1/me/discussions/{topicId}/likes` 只向当前登录用户返回 `topicId` 和当前公开楼层中本人赞同的 `likedPostNumbers`，成功和错误响应均为 `private, no-store`。隐藏讨论返回 404、论坛无法核对返回 503；公开讨论接口不包含用户赞同状态。客户端仅在同账号、同服务和当前页面的有效回执下展示，失败时显示未知而不是未赞同；结果是最近一次读取的快照，其他设备变更后须重读。详见 `../WINDOWS_WORKLOG_L126.md`。

@@ -14,18 +14,31 @@ const validSlug = slug => typeof slug === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]
 const validTopic = (topic, slug) => topic && Number.isSafeInteger(topic.id) && topic.id > 0 &&
   typeof topic.title === 'string' && topic.title.length > 0 && topic.communitySlug === slug;
 
-function validPage(body, slug) {
+function validPage(body, slug, sort) {
   return body && body.slug === slug && typeof body.name === 'string' && body.name.length > 0 &&
-    ['ok', 'unavailable'].includes(body.topicsState) && Array.isArray(body.pinned) && Array.isArray(body.items) &&
+    body.sort === sort && ['ok', 'unavailable'].includes(body.topicsState) && Array.isArray(body.pinned) && Array.isArray(body.items) &&
     body.pinned.every(topic => validTopic(topic, slug)) && body.items.every(topic => validTopic(topic, slug)) &&
     (body.nextCursor === null || (typeof body.nextCursor === 'string' && body.nextCursor.length > 0));
 }
 
-function fixtureCommunity(slug) {
+function communityPath(slug, sort, cursor) {
+  const query = [];
+  if (sort === 'new') query.push('sort=new');
+  if (cursor) query.push(`cursor=${encodeURIComponent(cursor)}`);
+  return `/api/v1/communities/${encodeURIComponent(slug)}${query.length ? `?${query.join('&')}` : ''}`;
+}
+
+function fixtureCommunity(slug, sort) {
   const community = demo.communities.groups.flatMap(group => group.communities).find(item => item.slug === slug);
   if (!community) return null;
-  return { ...community, topicsState: 'ok', pinned: [],
-    items: demo.home.topTopics.filter(topic => topic.communitySlug === slug), nextCursor: null };
+  const field = sort === 'new' ? 'publishedAt' : 'lastPublicActivityAt';
+  const items = demo.home.topTopics.filter(topic => topic.communitySlug === slug).slice();
+  items.sort((a, b) => {
+    const left = typeof a[field] === 'string' ? a[field] : '';
+    const right = typeof b[field] === 'string' ? b[field] : '';
+    return left === right ? a.id - b.id : left < right ? 1 : -1;
+  });
+  return { ...community, topicsState: 'ok', sort, pinned: [], items, nextCursor: null };
 }
 
 function uniqueTopics(items, seen = new Set()) {
@@ -33,25 +46,33 @@ function uniqueTopics(items, seen = new Set()) {
 }
 
 Page({
-  data: { ...blank },
+  data: { ...blank, sort: 'activity', canSort: false },
   ...readLifecycle(blank, changed),
   onLoad(query) {
     this.initRead();
     this.slug = typeof query.slug === 'string' ? query.slug : '';
+    this.setData({ sort: 'activity', canSort: validSlug(this.slug) });
+    return this.reload();
+  },
+  setSort(event) {
+    const sort = event.currentTarget.dataset.sort;
+    if (!this.readVisible || !['activity', 'new'].includes(sort) || sort === this.data.sort) return;
+    this.setData({ sort });
     return this.reload();
   },
   async reload() {
     const ticket = this.beginRead();
+    const sort = this.data.sort;
     if (!validSlug(this.slug)) {
       this.setData({ ...changed, message: '专题链接不完整，请返回专题目录。', readLoading: false });
       return;
     }
     const result = ticket.fixture
-      ? { ok: true, body: fixtureCommunity(this.slug) }
-      : await request(`/api/v1/communities/${encodeURIComponent(this.slug)}`);
+      ? { ok: true, body: fixtureCommunity(this.slug, sort) }
+      : await request(communityPath(this.slug, sort));
     if (!this.acceptRead(ticket)) return;
     const body = result.body;
-    if (!result.ok || !validPage(body, this.slug) || body.topicsState !== 'ok') {
+    if (!result.ok || !validPage(body, this.slug, sort) || body.topicsState !== 'ok') {
       this.setData({ ...changed, message: (result.error && result.error.message) || '专题讨论暂时不能读取，请稍后重试。', readLoading: false });
       return;
     }
@@ -78,10 +99,11 @@ Page({
     const cursor = this.data.nextCursor;
     if (!this.current() || this.loadedFixture || !cursor || this.data.loadingMore) return;
     const ticket = { epoch: this.readEpoch, server: this.loadedServer, fixture: false };
+    const sort = this.data.sort;
     this.setData({ loadingMore: true, moreError: '' });
-    const result = await request(`/api/v1/communities/${encodeURIComponent(this.slug)}?cursor=${encodeURIComponent(cursor)}`);
+    const result = await request(communityPath(this.slug, sort, cursor));
     if (!this.acceptRead(ticket)) return;
-    if (!result.ok || !validPage(result.body, this.slug) || result.body.topicsState !== 'ok') {
+    if (!result.ok || !validPage(result.body, this.slug, sort) || result.body.topicsState !== 'ok') {
       if ([403, 404, 503].includes(result.status) ||
           (result.status === 409 && result.error && result.error.code === 'snapshot_expired') ||
           (result.ok && result.body && result.body.topicsState === 'unavailable')) {

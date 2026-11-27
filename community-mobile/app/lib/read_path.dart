@@ -6,6 +6,7 @@ import 'package:community_app/attachments.dart';
 import 'package:community_app/community_api.dart';
 import 'package:community_app/reply_draft_store.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -2767,6 +2768,16 @@ class _CommunityPageState extends State<CommunityPage>
   bool loading = false;
   bool loadingMore = false;
   String? moreError;
+  String sort = 'activity';
+  bool userScrolling = false;
+
+  String communityPath(String order, [String? cursor]) {
+    final query = <String>[];
+    if (order == 'new') query.add('sort=new');
+    if (cursor != null) query.add('cursor=${Uri.encodeQueryComponent(cursor)}');
+    final suffix = query.isEmpty ? '' : '?${query.join('&')}';
+    return '/api/v1/communities/${Uri.encodeComponent(widget.slug)}$suffix';
+  }
 
   Map<String, dynamic> fixtureCommunity() {
     final matching = widget.bundle.communities.where((item) => item['slug'] == widget.slug);
@@ -2774,13 +2785,21 @@ class _CommunityPageState extends State<CommunityPage>
         ? <String, dynamic>{'slug': widget.slug, 'name': widget.name, 'description': ''}
         : Map<String, dynamic>.from(matching.first);
     final items = widget.bundle.topTopics.where((topic) => topic['communitySlug'] == widget.slug).toList();
-    return {...base, 'topicsState': 'ok', 'pinned': <Map<String, dynamic>>[],
+    final field = sort == 'new' ? 'publishedAt' : 'lastPublicActivityAt';
+    items.sort((a, b) {
+      final left = a[field] is String ? a[field] as String : '';
+      final right = b[field] is String ? b[field] as String : '';
+      final order = right.compareTo(left);
+      return order != 0 ? order : (a['id'] as int).compareTo(b['id'] as int);
+    });
+    return {...base, 'topicsState': 'ok', 'sort': sort, 'pinned': <Map<String, dynamic>>[],
       'items': items, 'nextCursor': null, 'empty': items.isEmpty};
   }
 
-  Map<String, dynamic> checkedCommunity(Map<String, dynamic> body) {
+  Map<String, dynamic> checkedCommunity(Map<String, dynamic> body, String requestedSort) {
     if (body['slug'] != widget.slug || body['name'] is! String || (body['name'] as String).isEmpty ||
-        !['ok', 'unavailable'].contains(body['topicsState']) || body['pinned'] is! List || body['items'] is! List ||
+        body['sort'] != requestedSort || !['ok', 'unavailable'].contains(body['topicsState']) ||
+        body['pinned'] is! List || body['items'] is! List ||
         !body.containsKey('nextCursor') || (body['nextCursor'] != null &&
           (body['nextCursor'] is! String || (body['nextCursor'] as String).isEmpty))) {
       throw const FormatException('invalid community response');
@@ -2812,6 +2831,7 @@ class _CommunityPageState extends State<CommunityPage>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.api != widget.api || oldWidget.slug != widget.slug) {
       _readEpoch++;
+      if (oldWidget.slug != widget.slug) sort = 'activity';
       if (widget.api == null) {
         community = fixtureCommunity();
         error = null;
@@ -2829,16 +2849,18 @@ class _CommunityPageState extends State<CommunityPage>
     final api = widget.api;
     if (api == null) return;
     final epoch = ++_readEpoch;
+    final requestedSort = sort;
     setState(() {
       community = null;
       error = null;
       loading = true;
       loadingMore = false;
       moreError = null;
+      userScrolling = false;
     });
     try {
       if (!_validCommunitySlug(widget.slug)) throw const FormatException('invalid slug');
-      final body = checkedCommunity(await api.getPublic('/api/v1/communities/${Uri.encodeComponent(widget.slug)}'));
+      final body = checkedCommunity(await api.getPublic(communityPath(requestedSort)), requestedSort);
       if (!mounted || epoch != _readEpoch || widget.api != api) return;
       if (body['topicsState'] != 'ok') throw ApiException(503, '专题讨论暂时不能核对，请稍后重试。');
       final seen = <int>{};
@@ -2864,6 +2886,16 @@ class _CommunityPageState extends State<CommunityPage>
     }
   }
 
+  void selectSort(String next) {
+    if (_readRoute?.isCurrent != true || next == sort || !['activity', 'new'].contains(next)) return;
+    setState(() {
+      sort = next;
+      userScrolling = false;
+      if (widget.api == null) community = fixtureCommunity();
+    });
+    if (widget.api != null) reload();
+  }
+
   Future<void> loadMore() async {
     final api = widget.api;
     final current = community;
@@ -2873,10 +2905,10 @@ class _CommunityPageState extends State<CommunityPage>
       return;
     }
     final epoch = _readEpoch;
+    final requestedSort = sort;
     setState(() { loadingMore = true; moreError = null; });
     try {
-      final body = checkedCommunity(await api.getPublic(
-        '/api/v1/communities/${Uri.encodeComponent(widget.slug)}?cursor=${Uri.encodeQueryComponent(cursor)}'));
+      final body = checkedCommunity(await api.getPublic(communityPath(requestedSort, cursor)), requestedSort);
       if (!mounted || epoch != _readEpoch || widget.api != api) return;
       if (body['topicsState'] != 'ok') throw ApiException(503, '专题讨论暂时不可用。');
       final seen = <int>{};
@@ -2908,35 +2940,66 @@ class _CommunityPageState extends State<CommunityPage>
     }
   }
 
+  Widget sortSelector() => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    child: Wrap(spacing: 12, children: [
+      ChoiceChip(key: const Key('community-sort-activity'), label: const Text('最近活动'),
+        selected: sort == 'activity', onSelected: (_) => selectSort('activity')),
+      ChoiceChip(key: const Key('community-sort-new'), label: const Text('最新发表'),
+        selected: sort == 'new', onSelected: (_) => selectSort('new')),
+    ]),
+  );
+
+  bool onCommunityScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is UserScrollNotification && notification.direction != ScrollDirection.idle) {
+      userScrolling = true;
+    } else if (notification is ScrollStartNotification && notification.dragDetails != null) {
+      userScrolling = true;
+    } else if (notification is ScrollEndNotification) {
+      final atEnd = userScrolling && notification.metrics.extentAfter <= 96;
+      userScrolling = false;
+      if (atEnd) loadMore();
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = community;
-    if (item == null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('专题')),
-        body: Center(
-          child: loading
-              ? const CircularProgressIndicator()
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(error ?? '专题暂时不能读取。'),
-                    if (widget.api != null)
-                      TextButton(onPressed: reload, child: const Text('重试')),
-                  ],
-                ),
-        ),
+    final pinned = (item?['pinned'] as List? ?? const [])
+        .cast<Map<String, dynamic>>();
+    final topics = (item?['items'] as List? ?? const [])
+        .cast<Map<String, dynamic>>();
+    Widget topicTile(Map<String, dynamic> topic, {required bool isPinned}) {
+      final count = topic['replyCount'] is int ? '${topic['replyCount']} 条回复' : '回复数暂不可用';
+      return ListTile(
+        key: Key('community-topic-${topic['id']}'),
+        title: Text(topic['title'] as String),
+        subtitle: Text(isPinned ? '置顶 · $count' : count),
+        onTap: () {
+          if (_readRoute?.isCurrent != true || community != item || loading || error != null) return;
+          openDiscussion(context, widget.bundle, topic['id'] as int, 1, api: widget.api);
+        },
       );
     }
-    final pinned = (item['pinned'] as List? ?? const [])
-        .cast<Map<String, dynamic>>();
-    final topics = (item['items'] as List? ?? const [])
-        .cast<Map<String, dynamic>>();
     return Scaffold(
-      appBar: AppBar(title: Text(item['name'] as String? ?? widget.name)),
-      body: ListView(
-        restorationId: 'community-${widget.slug}',
-        children: [
+      appBar: AppBar(title: Text(item?['name'] as String? ?? '专题')),
+      body: Column(children: [
+        sortSelector(),
+        Expanded(child: item == null
+          ? Center(child: loading
+              ? const CircularProgressIndicator()
+              : Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(error ?? '专题暂时不能读取。'),
+                  if (widget.api != null) TextButton(onPressed: reload, child: const Text('重试')),
+                ]))
+          : NotificationListener<ScrollNotification>(
+            onNotification: onCommunityScroll,
+            child: ListView(
+              key: const Key('community-topic-list'),
+              restorationId: 'community-${widget.slug}-$sort',
+              children: [
           if ((item['description'] as String?)?.isNotEmpty == true &&
               !(item['empty'] == true && item['description'] == '这个专题还没有公开主题。'))
             ListTile(title: Text(item['description'] as String)),
@@ -2950,22 +3013,16 @@ class _CommunityPageState extends State<CommunityPage>
             const ListTile(title: Text('这个专题还没有公开主题。')),
           if (pinned.isEmpty && topics.isEmpty && item['nextCursor'] != null)
             const ListTile(title: Text('本页没有公开讨论，可继续加载。')),
-          for (final topic in [...pinned, ...topics])
-            ListTile(
-              key: Key('community-topic-${topic['id']}'),
-              title: Text(topic['title'] as String),
-              subtitle: Text(topic['replyCount'] is int ? '${topic['replyCount']} 条回复' : '回复数暂不可用'),
-              onTap: () {
-                if (_readRoute?.isCurrent != true || community != item || loading || error != null) return;
-                openDiscussion(context, widget.bundle, topic['id'] as int, 1, api: widget.api);
-              },
-            ),
+          for (final topic in pinned) topicTile(topic, isPinned: true),
+          for (final topic in topics) topicTile(topic, isPinned: false),
           if (loadingMore) const ListTile(title: Text('正在加载更多…')),
           if (moreError != null) ListTile(title: Text(moreError!)),
           if (item['nextCursor'] != null && !loadingMore)
             ListTile(key: const Key('community-load-more'), title: const Text('加载更多'), onTap: loadMore),
-        ],
-      ),
+              ],
+            ),
+          )),
+      ]),
     );
   }
 }

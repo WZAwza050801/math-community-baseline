@@ -23,7 +23,7 @@ function mount() {
 
 const topic = (id, slug = 'number-theory') => ({ id, title: `讨论 ${id}`, communitySlug: slug, replyCount: 1 });
 const response = (items = [], extras = {}) => ({ slug: 'number-theory', name: '数论', description: '合成专题',
-  topicsState: 'ok', pinned: [topic(101)], items, nextCursor: null, ...extras });
+  topicsState: 'ok', sort: 'activity', pinned: [topic(101)], items, nextCursor: null, ...extras });
 
 test('loads real community, pinned and regular discussions, and opens only a listed topic', async () => {
   const { page, requests, navigations } = mount();
@@ -129,6 +129,39 @@ test('changing server after loading prevents old discussion and compose actions'
   assert.equal(page.data.state, 'error'); assert.deepEqual(page.data.items, []); assert.deepEqual(navigations, []);
 });
 
+test('rapid sort changes keep only the latest response', async () => {
+  const { page, requests } = mount();
+  const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  const newer = page.setSort({ currentTarget: { dataset: { sort: 'new' } } });
+  assert.match(requests[1].url, /\?sort=new$/);
+  const activity = page.setSort({ currentTarget: { dataset: { sort: 'activity' } } });
+  requests[2].success({ statusCode: 200, data: response([topic(104)]) }); await activity;
+  requests[1].success({ statusCode: 200, data: response([topic(103)], { sort: 'new' }) }); await newer;
+  requests[0].success({ statusCode: 200, data: response([topic(102)]) }); await first;
+  assert.equal(page.data.sort, 'activity'); assert.deepEqual(page.data.items.map(item => item.id), [104]);
+});
+
+test('latest sort keeps its own pagination cursor and rejects a mismatched result', async () => {
+  const { page, requests } = mount(); const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)]) }); await first;
+  const newer = page.setSort({ currentTarget: { dataset: { sort: 'new' } } });
+  requests[1].success({ statusCode: 200, data: response([topic(103)], { sort: 'new', nextCursor: 'new-cursor' }) }); await newer;
+  const more = page.loadMore(); const duplicate = page.onReachBottom();
+  assert.equal(requests.length, 3); assert.match(requests[2].url, /sort=new&cursor=new-cursor/);
+  requests[2].success({ statusCode: 200, data: response([topic(104)], { sort: 'activity' }) }); await Promise.all([more, duplicate]);
+  assert.deepEqual(page.data.items.map(item => item.id), [103]); assert.match(page.data.moreError, /失败/);
+});
+
+test('changing sort while an older page is loading discards that old page', async () => {
+  const { page, requests } = mount(); const first = page.onLoad({ slug: 'number-theory' }); page.onShow();
+  requests[0].success({ statusCode: 200, data: response([topic(102)], { nextCursor: 'old-cursor' }) }); await first;
+  const olderPage = page.loadMore();
+  const newer = page.setSort({ currentTarget: { dataset: { sort: 'new' } } });
+  requests[2].success({ statusCode: 200, data: response([topic(104)], { sort: 'new' }) }); await newer;
+  requests[1].success({ statusCode: 200, data: response([topic(103)]) }); await olderPage;
+  assert.equal(page.data.sort, 'new'); assert.deepEqual(page.data.items.map(item => item.id), [104]);
+});
+
 test('offline fixtures retain the selected community and invalid links do not guess a default', async () => {
   const { page, requests, navigations, app } = mount(); app.globalData.useFixture = true;
   await page.onLoad({ slug: 'homotopy' }); page.onShow();
@@ -137,4 +170,12 @@ test('offline fixtures retain the selected community and invalid links do not gu
   page.onHide(); page.compose(); assert.deepEqual(navigations, []);
   const invalid = mount(); await invalid.page.onLoad({ slug: '../bad' });
   assert.equal(invalid.page.data.state, 'error'); assert.equal(invalid.requests.length, 0);
+});
+
+test('offline fixture sort uses publication time or activity time with stable ties', async () => {
+  const { page, app } = mount(); app.globalData.useFixture = true;
+  await page.onLoad({ slug: 'number-theory' }); page.onShow();
+  assert.deepEqual(page.data.items.slice(0, 3).map(item => item.id), [101, 102, 103]);
+  await page.setSort({ currentTarget: { dataset: { sort: 'new' } } });
+  assert.deepEqual(page.data.items.slice(0, 3).map(item => item.id), [102, 103, 104]);
 });

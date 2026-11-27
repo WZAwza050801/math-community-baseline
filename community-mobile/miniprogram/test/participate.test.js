@@ -25,6 +25,45 @@ const password = "fixture-password";
 let child;
 let origin;
 
+test('community sort matches the website on an isolated live site', async () => {
+  const sql = (code, ...args) => execFileSync('uv', ['run', '--locked', 'python', '-c', code, dbPath, ...args],
+    { cwd: webRoot, encoding: 'utf8' });
+  const before = sql('import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); print(json.dumps(c.execute("SELECT id,published_at,last_public_activity_at FROM topics WHERE id IN (102,103) ORDER BY id").fetchall())); c.close()');
+  const update = 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("UPDATE topics SET published_at=?,last_public_activity_at=? WHERE id=?",(sys.argv[3],sys.argv[4],int(sys.argv[2]))); c.commit(); c.close()';
+  let definition;
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.Page = value => { definition = value; };
+  global.wx = { getStorageSync: () => '', request(options) {
+    const url = new URL(options.url);
+    if (url.pathname === '/api/v1/communities/number-theory') url.searchParams.set('limit', '2');
+    fetch(url, { method: options.method, headers: options.header })
+      .then(async result => options.success({ statusCode: result.status, data: await result.json() }))
+      .catch(error => options.fail(error));
+  }};
+  const modulePath = require.resolve('../pages/community/detail'); delete require.cache[modulePath]; require(modulePath);
+  const page = Object.assign({}, definition, { data: { ...definition.data }, setData(value) { Object.assign(this.data, value); } });
+  try {
+    sql(update, '102', '2098-01-01T00:00:00Z', '2100-01-01T00:00:00Z');
+    sql(update, '103', '2100-01-01T00:00:00Z', '2098-01-01T00:00:00Z');
+    const first = page.onLoad({ slug: 'number-theory' }); page.onShow(); await first;
+    assert.deepEqual(page.data.items.map(item => item.id), [102, 103]);
+    const webActivity = await (await fetch(`${origin}/communities/number-theory?sort=activity`)).text();
+    assert.ok(webActivity.includes('紧性假设是否还能省去') && webActivity.includes('公开笔记：零点分布'));
+    assert.ok(webActivity.indexOf('紧性假设是否还能省去') < webActivity.indexOf('公开笔记：零点分布'));
+    await page.setSort({ currentTarget: { dataset: { sort: 'new' } } });
+    assert.deepEqual(page.data.items.map(item => item.id), [103, 102]);
+    assert.ok(page.data.nextCursor);
+    await page.loadMore();
+    assert.equal(page.data.state, 'ok'); assert.ok(page.data.items.length > 2);
+    const webNew = await (await fetch(`${origin}/communities/number-theory?sort=new`)).text();
+    assert.ok(webNew.includes('紧性假设是否还能省去') && webNew.includes('公开笔记：零点分布'));
+    assert.ok(webNew.indexOf('公开笔记：零点分布') < webNew.indexOf('紧性假设是否还能省去'));
+  } finally {
+    for (const [id, published, activity] of JSON.parse(before)) sql(update, String(id), published, activity);
+    page.onUnload();
+  }
+});
+
 test('community pagination removes a pinned topic withdrawn on the isolated live site', async () => {
   let definition;
   global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
