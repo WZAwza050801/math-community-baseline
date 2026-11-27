@@ -192,6 +192,11 @@ async function main() {
       expectedVersion: 1, intentId: 'joint-adjust-decision' } });
   const appeal = await request(origin, subject, { method: 'POST', path: '/api/v1/me/appeals',
     json: { decisionId: decision.decisionId, reason: '联合验收合成申诉' } });
+  assert.equal(appeal.duplicate, false);
+  const duplicateAppeal = await request(origin, subject, { method: 'POST', path: '/api/v1/me/appeals',
+    json: { decisionId: decision.decisionId, reason: '未另行提交的合成理由' } });
+  assert.equal(duplicateAppeal.duplicate, true);
+  assert.equal(duplicateAppeal.appealId, appeal.appealId);
   await request(origin, reviewer, { method: 'POST', path: `/api/v1/staff/appeals/${appeal.appealId}/decisions`,
     json: { outcome: 'adjust', adjustedPointsDelta: -1, reason: '联合验收合成复核',
       expectedVersion: 1, intentId: 'joint-adjust-review' } });

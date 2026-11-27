@@ -114,8 +114,12 @@ def test_staff_moderation_ui_report_and_independent_appeal(client):
     reputation = client.get('/api/v1/me/reputation').json()
     assert reputation['netPoints'] == 5
     decision_id = next(entry['decisionId'] for entry in reputation['entries'] if entry['reason'] == '私有处理理由')
-    for reason in ('请独立复核 <证据>', '重复申请'):
-        assert client.post('/account/appeals', data={'decisionId': decision_id, 'reason': reason}, follow_redirects=False).status_code == 303
+    appeal_page = client.get('/account/reputation')
+    appeal_csrf = re.search(r'name="appealCsrf" value="([^"]+)"', appeal_page.text).group(1)
+    assert client.post('/account/appeals', data={'decisionId': decision_id, 'reason': '请独立复核 <证据>',
+                       'appealCsrf': appeal_csrf}, follow_redirects=False).status_code == 303
+    duplicate = client.post('/account/appeals', data={'decisionId': decision_id, 'reason': '重复申请', 'appealCsrf': appeal_csrf})
+    assert duplicate.status_code == 200 and '重复申请' in duplicate.text and '未另行提交' in duplicate.text
     with sqlite3.connect(client.app.state.settings.db_path) as conn:
         appeal_id, count = conn.execute('SELECT MIN(id), COUNT(*) FROM appeals WHERE decision_id = ?', (decision_id,)).fetchone()
     assert count == 1

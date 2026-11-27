@@ -2715,7 +2715,7 @@ void main() {
           };
         }
         if (path == '/api/v1/me/appeals') {
-          return {'appealId': 'apl-widget', 'state': 'open'};
+          return {'appealId': 'apl-widget', 'state': 'open', 'duplicate': false};
         }
         if (path == '/api/v1/auth/logout') {
           return {'ok': true, 'accountClosed': false};

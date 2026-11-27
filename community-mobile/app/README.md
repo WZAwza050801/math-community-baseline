@@ -1,5 +1,7 @@
 # 数学社区 App
 
+L161 申诉显示新提交、已有申诉和未确认回执；已有申诉时本次理由未另行提交，输入保留供复制。提交中的后续编辑不会被说成已送达；理由仅保留在当前页面，并非持久草稿。8996 Android 模拟器调试包为 `build/app/outputs/flutter-apk/app-demo-8996-l161-debug.apk`；实体机不能直接使用 `10.0.2.2`。具体测试与设备限制见 `../WINDOWS_WORKLOG_L161.md`。
+
 L155 最新 8996 本机演示的 Android 模拟器包为 `build/app/outputs/flutter-apk/app-demo-8996-l155-debug.apk`；仅 Android 模拟器可用 `10.0.2.2:8996` 访问开发机，实体手机不能直接使用该地址。模拟器已打开合成主题 117 第 1 楼并显示“新问题”，详见 `../WINDOWS_WORKLOG_L155.md`。
 
 L154 专题列表、讨论详情和本人发表显示已标注主题类型；旧记录不猜测，未知类型显示“类型未识别”，讨论或专题撤下时不保留旧标签。Flutter 测试与 Android debug 构建通过，类型页面真实设备和 iOS 待验，详见 `../WINDOWS_WORKLOG_L154.md`。

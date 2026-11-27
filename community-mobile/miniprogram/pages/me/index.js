@@ -48,7 +48,7 @@ function emptyPrivate() {
     signedIn: false, handle: "", emailVerified: false, topics: [], replies: [],
     entries: [], notifications: [], trust: "", netPoints: "", nickname: "",
     bio: "", researchAreas: "", campusBadgeVisible: false, campusEligible: false,
-    decisionId: "", reason: "", blockHandle: "", closureEmail: "",
+    decisionId: "", reason: "", appealSending: false, blockHandle: "", closureEmail: "",
     closurePassword: "", confirmation: "", publicView: "", message: "", hasSuspendedDrafts: false, hasLegacyDrafts: false,
     postsState: "loading", reputationState: "loading", notificationsState: "loading", profileState: "loading", openingNotice: "",
     hasRevisionDraft: false, revisionDraftPending: false,
@@ -75,6 +75,7 @@ Page({
     campusEligible: false,
     decisionId: "",
     reason: "",
+    appealSending: false,
     blockHandle: "",
     closureEmail: "",
     closurePassword: "",
@@ -815,16 +816,47 @@ Page({
   async appeal() {
     const context = this.privateContext();
     if (!context) return;
-    const result = await request("/api/v1/me/appeals", {
-      method: "POST",
-      json: appealBody({ decisionId: this.data.decisionId, reason: this.data.reason })
-    });
-    if (!this.privateCurrent(context)) return;
-    this.setData({
-      message: result.ok
-        ? `申诉 ${result.body.appealId} 已交给另一位站务。`
-        : ((result.error && result.error.message) || "申诉没有提交。")
-    });
-    if (result.ok) this.refresh();
+    if (this.appealInFlight && this.privateCurrent(this.appealInFlight)) return;
+    this.appealInFlight = context;
+    const submitted = appealBody({ decisionId: this.data.decisionId, reason: this.data.reason });
+    this.setData({ appealSending: true });
+    try {
+      const result = await request("/api/v1/me/appeals", {
+        method: "POST",
+        json: submitted
+      });
+      if (!this.privateCurrent(context)) return;
+      if (!result.ok) {
+        this.setData({ message: result.status === 0 || result.status >= 500
+          ? "申诉结果尚未确认，理由已保留；请先核对已有申诉。"
+          : (result.error && result.error.message) || "申诉没有提交。" });
+        return;
+      }
+      const body = result.body;
+      if (!body || typeof body.appealId !== "string" || !body.appealId || typeof body.duplicate !== "boolean" ||
+          (!body.duplicate && body.state !== "open")) {
+        this.setData({ message: "申诉结果未确认，理由已保留，请核对后再操作。" });
+        return;
+      }
+      if (body.duplicate) {
+        this.setData({ message: "已有申诉，本次理由未另行提交；请保存理由并核对已有申诉。" });
+        return;
+      }
+      try {
+        await this.refresh();
+      } catch (_) {
+        if (this.privateCurrent(context)) this.setData({ message: "先前申诉已提交，但状态刷新失败；请核对当前输入。" });
+        return;
+      }
+      if (this.privateCurrent(context)) this.setData({ message:
+        this.data.decisionId === submitted.decisionId && this.data.reason === submitted.reason
+          ? `申诉 ${body.appealId} 已交给另一位站务。`
+          : `先前填写的申诉 ${body.appealId} 已提交，当前修改未提交。` });
+    } finally {
+      if (this.appealInFlight === context) {
+        this.appealInFlight = null;
+        if (this.privateCurrent(context)) this.setData({ appealSending: false });
+      }
+    }
   }
 });

@@ -306,3 +306,82 @@ def test_old_server_hides_block_forms(client, monkeypatch, page_kind):
         assert '林安' in page.text
     assert '当前服务尚未加载屏蔽保护' in page.text
     assert 'name="blockCsrf"' not in page.text
+
+
+def appeal_decision(client):
+    reporter = login(client, 'lin.an@campus.example')
+    submitted = client.post('/api/v1/reports', headers={'Authorization': 'Bearer ' + reporter}, json={
+        'topicId': 102, 'postNumber': 2, 'ruleCode': 'abuse', 'note': '合成举报', 'intentId': 'csrf-appeal-report-01'})
+    assert submitted.status_code == 200
+    staff = login(client, 's1@campus.example')
+    decision = client.post('/api/v1/staff/decisions', headers={'Authorization': 'Bearer ' + staff}, json={
+        'reportId': submitted.json()['reportId'], 'action': 'uphold', 'pointsDelta': -1,
+        'reason': '合成处理', 'expectedVersion': 1, 'intentId': 'csrf-appeal-decision-01'})
+    assert decision.status_code == 200
+    return decision.json()['decisionId']
+
+
+def appeal_csrf(page):
+    assert page.headers['cache-control'] == 'private, no-store'
+    return re.search(r'name="appealCsrf" value="([^"]+)"', page.text).group(1)
+
+
+def test_appeal_form_preserves_reason_after_session_change_or_duplicate(client):
+    decision = appeal_decision(client)
+    login(client, 'qiao.bei@outside.example')
+    old = appeal_csrf(client.get('/account/reputation'))
+    data = {'decisionId': decision, 'reason': '申请复核 <合成理由>'}
+    missing = client.post('/account/appeals', data=data)
+    assert missing.status_code == 403 and '申请复核 &lt;合成理由&gt;' in missing.text
+    assert missing.headers['cache-control'] == 'private, no-store'
+    client.post('/logout', follow_redirects=False)
+    expired = client.post('/account/appeals', data={**data, 'appealCsrf': old})
+    assert expired.status_code == 401 and '申请复核 &lt;合成理由&gt;' in expired.text
+    assert expired.headers['cache-control'] == 'private, no-store'
+    login(client, 'lin.an@campus.example')
+    stale = client.post('/account/appeals', data={**data, 'appealCsrf': old})
+    assert stale.status_code == 403 and '申请复核 &lt;合成理由&gt;' in stale.text
+    assert '请核对当前账号' in stale.text
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        assert db.execute('SELECT COUNT(*) FROM appeals WHERE decision_id=?', (decision,)).fetchone()[0] == 0
+    login(client, 'qiao.bei@outside.example')
+    token = appeal_csrf(client.get('/account/reputation'))
+    first = client.post('/account/appeals', data={**data, 'appealCsrf': token}, follow_redirects=False)
+    assert first.status_code == 303
+    duplicate = client.post('/account/appeals', data={**data, 'reason': '新增的 <理由>', 'appealCsrf': token})
+    assert duplicate.status_code == 200 and '已有申诉' in duplicate.text
+    assert '新增的 &lt;理由&gt;' in duplicate.text and '未另行提交' in duplicate.text
+    assert duplicate.headers['cache-control'] == 'private, no-store'
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        assert db.execute('SELECT reason, COUNT(*) FROM appeals WHERE decision_id=?', (decision,)).fetchone() == (data['reason'], 1)
+
+
+def test_appeal_api_cookie_needs_csrf_bearer_remains_compatible(client):
+    decision = appeal_decision(client)
+    token = login(client, 'qiao.bei@outside.example')
+    csrf_token = csrf(client.get('/communities/number-theory/compose'))
+    body = {'decisionId': decision, 'reason': '合成理由'}
+    assert client.post('/api/v1/me/appeals', json=body).status_code == 403
+    assert client.post('/api/v1/me/appeals', json=body, headers={'X-CSRF-Token': 'bad'}).status_code == 403
+    assert client.post('/api/v1/me/appeals', json=body, headers={'Authorization': 'Bearer invalid'}).status_code == 401
+    accepted = client.post('/api/v1/me/appeals', json=body, headers={'X-CSRF-Token': csrf_token})
+    assert accepted.status_code == 200 and accepted.json()['duplicate'] is False
+    repeat = client.post('/api/v1/me/appeals', json=body, headers={'Authorization': 'Bearer ' + token})
+    assert repeat.status_code == 200 and repeat.json()['duplicate'] is True
+    assert repeat.json()['appealId'] == accepted.json()['appealId']
+
+
+def test_old_server_hides_appeal_form(client, monkeypatch):
+    import site_app.writes as writes
+
+    appeal_decision(client)
+    login(client, 'qiao.bei@outside.example')
+    original = writes._html
+    def old_process(request, name, context, status=200):
+        if name == 'reputation.html':
+            context.pop('appealCsrfSupported', None)
+        return original(request, name, context, status=status)
+    monkeypatch.setattr(writes, '_html', old_process)
+    page = client.get('/account/reputation')
+    assert '当前服务尚未加载申诉保护' in page.text
+    assert 'name="appealCsrf"' not in page.text

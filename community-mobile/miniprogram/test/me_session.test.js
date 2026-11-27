@@ -261,3 +261,85 @@ test("a delayed closure cannot erase the next account session", async () => {
   assert.equal(mounted.stored.token, "session-b");
   assert.equal(mounted.stored.drafts.proof.title, "B draft");
 });
+
+test("duplicate appeal keeps the new reason and makes clear it was not submitted", async () => {
+  const mounted = mount((options) => options.url.endsWith('/me/appeals')
+    ? { appealId: 'apl-1', state: 'open', duplicate: true } : otherResponses(options.url));
+  mounted.page.data.decisionId = 'decision-1';
+  mounted.page.data.reason = '本次新增的合成理由';
+  await mounted.page.appeal();
+  assert.match(mounted.page.data.message, /已有申诉/);
+  assert.match(mounted.page.data.message, /未另行提交/);
+  assert.equal(mounted.page.data.reason, '本次新增的合成理由');
+});
+
+test("a successful appeal message survives refresh and concurrent taps send once", async () => {
+  let finish;
+  const mounted = mount((options) => {
+    if (options.url.endsWith('/me/appeals')) return new Promise((resolve) => { finish = resolve; });
+    if (options.url.endsWith('/me/posts')) return { topics: [], replies: [] };
+    return otherResponses(options.url);
+  });
+  mounted.page.data.decisionId = 'decision-1';
+  mounted.page.data.reason = '合成理由';
+  const first = mounted.page.appeal();
+  const second = mounted.page.appeal();
+  assert.equal(mounted.requests.filter((x) => x.url.endsWith('/me/appeals')).length, 1);
+  finish({ appealId: 'apl-1', state: 'open', duplicate: false });
+  await Promise.all([first, second]);
+  assert.match(mounted.page.data.message, /申诉 apl-1 已交给另一位站务/);
+  assert.equal(mounted.page.data.reason, '合成理由');
+});
+
+test("an incomplete appeal receipt is not presented as confirmed", async () => {
+  const mounted = mount(() => ({ appealId: 'apl-1' }));
+  mounted.page.data.decisionId = 'decision-1';
+  mounted.page.data.reason = '尚需核对的理由';
+  await mounted.page.appeal();
+  assert.match(mounted.page.data.message, /未确认/);
+  assert.equal(mounted.page.data.reason, '尚需核对的理由');
+});
+
+test("edits made while an appeal is in flight are not claimed as submitted", async () => {
+  let finish;
+  const mounted = mount((options) => {
+    if (options.url.endsWith('/me/appeals')) return new Promise((resolve) => { finish = resolve; });
+    if (options.url.endsWith('/me/posts')) return { topics: [], replies: [] };
+    return otherResponses(options.url);
+  });
+  mounted.page.data.decisionId = 'decision-1';
+  mounted.page.data.reason = '先前理由';
+  const pending = mounted.page.appeal();
+  mounted.page.data.reason = '后来修改的理由';
+  finish({ appealId: 'apl-1', state: 'open', duplicate: false });
+  await pending;
+  assert.match(mounted.page.data.message, /当前修改未提交/);
+  assert.equal(mounted.page.data.reason, '后来修改的理由');
+});
+
+test("an old appeal result cannot replace the new account message", async () => {
+  let finish;
+  const mounted = mount((options) => options.url.endsWith('/me/appeals')
+    ? new Promise((resolve) => { finish = resolve; }) : otherResponses(options.url));
+  mounted.page.data.decisionId = 'decision-a';
+  mounted.page.data.reason = '上一账号的理由';
+  const pending = mounted.page.appeal();
+  mounted.stored = sessionB();
+  mounted.page.displayOwner = 'http://127.0.0.1:8000\u0000b';
+  mounted.page.setData({ message: '新账号当前状态', reason: '', appealSending: false });
+  finish({ appealId: 'apl-a', state: 'open', duplicate: true });
+  await pending;
+  assert.equal(mounted.page.data.message, '新账号当前状态');
+  assert.equal(mounted.page.data.reason, '');
+});
+
+test("a lost appeal response is uncertain and keeps the reason", async () => {
+  for (const reply of [() => Promise.reject(new Error('network')), () => ({ __status: 503 })]) {
+    const mounted = mount(reply);
+    mounted.page.data.decisionId = 'decision-a';
+    mounted.page.data.reason = '网络中断时的理由';
+    await mounted.page.appeal();
+    assert.match(mounted.page.data.message, /未确认/);
+    assert.equal(mounted.page.data.reason, '网络中断时的理由');
+  }
+});

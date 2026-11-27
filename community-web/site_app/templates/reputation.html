@@ -16,11 +16,16 @@
     {% endif %}
     {% if entry.reviewReason %}<p>复核理由：{{ entry.reviewReason }}</p>{% endif %}
     {% if entry.appealState == "none" %}
+    {% if appealCsrfSupported | default(false) and appealCsrf | default('') %}
     <form class="stack" method="post" action="/account/appeals">
+      <input type="hidden" name="appealCsrf" value="{{ appealCsrf }}">
       <input type="hidden" name="decisionId" value="{{ entry.decisionId }}">
       <label>申诉理由 <textarea name="reason" required></textarea></label>
       <button type="submit">提交申诉</button>
     </form>
+    {% else %}
+    <p class="state error">当前服务尚未加载申诉保护，请保存当前内容后重启本机演示。</p>
+    {% endif %}
     {% endif %}
   </section>
   {% else %}

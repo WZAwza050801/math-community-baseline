@@ -5036,17 +5036,38 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     }
     final epoch = privateOperationEpoch;
     bool current() => currentPrivateSession(api, token, owner, epoch);
+    final submittedDecision = appealDecisionId.text.trim();
+    final submittedReason = appealReason.text.trim();
     setState(() => submittingAppeal = true);
     try {
       final result = await api.appeal(
-        decisionId: appealDecisionId.text.trim(),
-        reason: appealReason.text.trim(),
+        decisionId: submittedDecision,
+        reason: submittedReason,
       );
       if (!current()) return;
-      setState(() => message = '申诉 ${result['appealId']} 已交给另一位站务。');
+      final appealId = result['appealId'];
+      final duplicate = result['duplicate'];
+      if (appealId is! String || appealId.isEmpty || duplicate is! bool ||
+          (!duplicate && result['state'] != 'open')) {
+        setState(() => message = '申诉结果未确认，理由已保留，请核对后再操作。');
+        return;
+      }
+      if (duplicate) {
+        setState(() => message = '已有申诉，本次理由未另行提交；请保存理由并核对已有申诉。');
+        return;
+      }
       await loadReputation();
+      if (!current()) return;
+      setState(() => message = appealDecisionId.text.trim() == submittedDecision &&
+              appealReason.text.trim() == submittedReason
+          ? '申诉 $appealId 已交给另一位站务。'
+          : '先前填写的申诉 $appealId 已提交，当前修改未提交。');
     } on ApiException catch (error) {
-      if (current()) setState(() => message = error.message);
+      if (current()) {
+        setState(() => message = error.status == 0 || error.status >= 500
+            ? '申诉结果尚未确认，理由已保留；请先核对已有申诉。'
+            : error.message);
+      }
     } finally {
       if (mounted && privateOperationEpoch == epoch) setState(() => submittingAppeal = false);
     }

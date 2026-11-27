@@ -292,6 +292,115 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('duplicate appeal preserves reason and is not reported as newly submitted', (tester) async {
+    final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/me/appeals') return {'appealId': 'apl-1', 'state': 'open', 'duplicate': true};
+      if (path == '/api/v1/me/reputation') return {'netPoints': 0, 'publicTrustLevel': '普通', 'entries': []};
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.appealDecisionId.text = 'decision-a';
+    state.appealReason.text = '本次新增的合成理由';
+    await state.submitAppeal();
+    await tester.pump();
+    expect(state.message, contains('已有申诉'));
+    expect(state.message, contains('未另行提交'));
+    expect(state.appealReason.text, '本次新增的合成理由');
+  });
+
+  testWidgets('appeal refresh preserves receipt and distinguishes later edits', (tester) async {
+    final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
+    final pending = Completer<Map<String, dynamic>>();
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/me/appeals') return pending.future;
+      if (path == '/api/v1/me/reputation') return {'netPoints': 0, 'publicTrustLevel': '普通', 'entries': []};
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.appealDecisionId.text = 'decision-a';
+    state.appealReason.text = '先前理由';
+    final operation = state.submitAppeal() as Future<void>;
+    state.appealReason.text = '后来修改的理由';
+    pending.complete({'appealId': 'apl-1', 'state': 'open', 'duplicate': false});
+    await operation;
+    await tester.pump();
+    expect(state.message, contains('当前修改未提交'));
+    expect(state.appealReason.text, '后来修改的理由');
+  });
+
+  testWidgets('incomplete appeal receipt is not presented as confirmed', (tester) async {
+    final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/me/appeals') return {'appealId': 'apl-1'};
+      if (path == '/api/v1/me/reputation') return {'netPoints': 0, 'publicTrustLevel': '普通', 'entries': []};
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.appealDecisionId.text = 'decision-a';
+    state.appealReason.text = '尚需核对的理由';
+    await state.submitAppeal();
+    await tester.pump();
+    expect(state.message, contains('未确认'));
+    expect(state.appealReason.text, '尚需核对的理由');
+  });
+
+  testWidgets('new appeal confirmation stays visible after reputation refresh', (tester) async {
+    final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/me/appeals') return {'appealId': 'apl-1', 'state': 'open', 'duplicate': false};
+      if (path == '/api/v1/me/reputation') return {'netPoints': 0, 'publicTrustLevel': '普通', 'entries': []};
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.appealDecisionId.text = 'decision-a';
+    state.appealReason.text = '合成理由';
+    await state.submitAppeal();
+    await tester.pump();
+    expect(state.message, contains('申诉 apl-1 已交给另一位站务'));
+    expect(state.appealReason.text, '合成理由');
+  });
+
+  testWidgets('lost appeal response is uncertain and keeps the reason', (tester) async {
+    final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/me/appeals') throw ApiException(0, '网络错误');
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    state.appealDecisionId.text = 'decision-a';
+    state.appealReason.text = '网络中断时的理由';
+    await state.submitAppeal();
+    await tester.pump();
+    expect(state.message, contains('未确认'));
+    expect(state.appealReason.text, '网络中断时的理由');
+  });
+
   testWidgets('old service notification cannot navigate or unlock newer request', (tester) async {
     final bundle = DemoBundle.loadFile('../contracts/v1/demo.json');
     final firstPending = Completer<Map<String, dynamic>>();

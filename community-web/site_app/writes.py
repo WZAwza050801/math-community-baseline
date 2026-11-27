@@ -319,9 +319,15 @@ def install(app: FastAPI) -> None:
     @app.post("/api/v1/me/appeals")
     async def appeal(request: Request):
         payload = await _body(request)
-        with _db(request) as conn:
-            user = _require_user(conn, request)
-            return _run(conn, lambda: _appeal(conn, user, payload))
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                if not request.headers.get('authorization', '').lower().startswith('bearer '):
+                    _check_staff_csrf(user, {'csrf': request.headers.get('x-csrf-token')})
+                result = _run(conn, lambda: _appeal(conn, user, payload))
+        except ApiError as exc:
+            return JSONResponse(exc.body(), status_code=exc.status, headers={'Cache-Control': 'private, no-store'})
+        return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
 
     @app.post("/api/v1/staff/appeals/{appeal_id}/decisions")
     async def review_appeal(appeal_id: str, request: Request):
@@ -962,21 +968,34 @@ def install(app: FastAPI) -> None:
         with _db(request) as conn:
             user = _optional_user(conn, request)
             if user is None:
-                return RedirectResponse("/login?next=/account/reputation", status_code=303)
+                response = RedirectResponse("/login?next=/account/reputation", status_code=303)
+                response.headers['Cache-Control'] = 'private, no-store'
+                return response
             reputation = _reputation(conn, user, include_private=True)
-        response = _html(request, "reputation.html", {"reputation": reputation})
+        response = _html(request, "reputation.html", {"reputation": reputation, "appealCsrf": user['csrf'],
+                                                        "appealCsrfSupported": True})
         response.headers["Cache-Control"] = "private, no-store"
         return response
 
     @app.post("/account/appeals")
     async def appeal_form(request: Request):
         payload = await _body(request)
+        csrf = payload.pop('appealCsrf', '')
         try:
             with _db(request) as conn:
                 user = _require_user(conn, request)
-                _run(conn, lambda: _appeal(conn, user, payload))
+                _check_staff_csrf(user, {'csrf': csrf}, '会话已变更，理由已保留；请核对当前账号后再次提交。')
+                result = _run(conn, lambda: _appeal(conn, user, payload))
         except ApiError as exc:
-            return _html(request, "reputation.html", {"message": exc.message, "reputation": {"publicTrustLevel": "", "netPoints": "", "entries": []}}, status=exc.status)
+            response = _html(request, 'appeal_error.html', {'message': exc.message,
+                'reason': str(payload.get('reason', '')), 'decisionId': str(payload.get('decisionId', ''))}, status=exc.status)
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
+        if result['duplicate']:
+            response = _html(request, 'appeal_error.html', {'message': '该处理决定已有申诉，本次理由未另行提交。',
+                'reason': str(payload.get('reason', '')), 'decisionId': str(payload.get('decisionId', ''))})
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
         return RedirectResponse("/account/reputation", status_code=303)
 
     @app.get("/communities/{slug}/compose")

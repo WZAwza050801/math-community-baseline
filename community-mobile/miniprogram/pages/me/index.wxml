@@ -126,7 +126,8 @@
       <view class="meta">申诉理由</view>
       <textarea value="{{reason}}" bindinput="editReason" />
     </view>
-    <view class="row" bindtap="appeal">提交申诉</view>
+    <view wx:if="{{appealSending}}" class="row">正在提交申诉…</view>
+    <view wx:else class="row" bindtap="appeal">提交申诉</view>
     <view class="field">
       <view class="meta">屏蔽用户名</view>
       <input value="{{blockHandle}}" bindinput="editBlock" />
