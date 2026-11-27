@@ -1070,7 +1070,7 @@ void main() {
     );
     await tester.drag(restoredAccountScroll, const Offset(0, 1200));
     await tester.pumpAndSettle();
-    expect(find.text('重新登录后恢复该账号的证明草稿。'), findsOneWidget);
+    expect(find.text('重新登录后恢复该账号的主题草稿。'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('login-button')));
     await tester.pumpAndSettle();
@@ -1081,6 +1081,7 @@ void main() {
           .text,
       '可恢复证明',
     );
+    await tester.scrollUntilVisible(find.byKey(const Key('publish-proof')), 200, scrollable: restoredAccountScroll);
     await Scrollable.ensureVisible(tester.element(find.byKey(const Key('publish-proof'))), alignment: 0.3);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('publish-proof')));
@@ -1189,7 +1190,6 @@ void main() {
     await tester.tap(find.byKey(const Key('login-button')));
     await tester.pumpAndSettle();
     expect(api.token, 'session-a');
-    expect(find.byKey(const Key('load-my-posts')), findsOneWidget);
     expect(paths, contains('/api/v1/me/posts'));
     final accountScroll = find.descendant(
       of: find.byType(AccountTab),
@@ -1198,6 +1198,8 @@ void main() {
             widget is Scrollable && widget.axisDirection == AxisDirection.down,
       ),
     );
+    await tester.scrollUntilVisible(find.byKey(const Key('load-my-posts')), 200, scrollable: accountScroll);
+    expect(find.byKey(const Key('load-my-posts')), findsOneWidget);
     await tester.scrollUntilVisible(
       find.byKey(const Key('revise-topic-221')),
       300,
@@ -1205,6 +1207,8 @@ void main() {
     );
     expect(find.text('退回的证明'), findsOneWidget);
     expect(find.text('请补充关键假设。'), findsOneWidget);
+    await Scrollable.ensureVisible(tester.element(find.byKey(const Key('revise-topic-221'))), alignment: 0.3);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('revise-topic-221')));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
@@ -1577,6 +1581,8 @@ void main() {
       matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down),
     );
     await tester.scrollUntilVisible(find.byKey(const Key('notice-notice-1')), 300, scrollable: scroll.first);
+    await Scrollable.ensureVisible(tester.element(find.byKey(const Key('notice-notice-1'))), alignment: 0.3);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('notice-notice-1')));
     await tester.pumpAndSettle();
     expect(reads, 1);
@@ -1588,6 +1594,8 @@ void main() {
     expect(read, isTrue);
     withdrawn = true;
     await tester.scrollUntilVisible(find.byKey(const Key('notice-notice-1')), 300, scrollable: scroll.first);
+    await Scrollable.ensureVisible(tester.element(find.byKey(const Key('notice-notice-1'))), alignment: 0.3);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('notice-notice-1')));
     await tester.pumpAndSettle();
     expect(find.text('这一楼已经撤下。'), findsOneWidget);
@@ -2902,6 +2910,7 @@ void main() {
             true,
         isFalse,
       );
+      await tester.scrollUntilVisible(find.byKey(const Key('publish-proof')), 200, scrollable: accountScroll);
       expect(
         tester.widget<ListTile>(find.byKey(const Key('publish-proof'))).onTap,
         isNull,

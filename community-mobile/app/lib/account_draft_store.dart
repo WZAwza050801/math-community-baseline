@@ -38,7 +38,8 @@ class AccountDraftStore {
         value['submitted'] is bool && !(value['pending'] == true && value['submitted'] == true);
     if (!common) return false;
     return switch (kind) {
-      'proof' => value.length == 5 && value['title'] is String,
+      'proof' => value['title'] is String &&
+          (value.length == 5 || value.length == 6 && value['problemUid'] is String),
       'revision' => value.length == 6 && value['topicId'] is int &&
           (value['topicId'] as int) > 0 && value['version'] is int && (value['version'] as int) > 0,
       _ => false,

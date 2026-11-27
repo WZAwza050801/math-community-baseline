@@ -41,6 +41,11 @@ Future<void> waitAccountDisk(WidgetTester tester) async {
 
 Future<void> tapCentered(WidgetTester tester, Key key) async {
   final finder = find.byKey(key);
+  if (finder.evaluate().isEmpty) {
+    final scroll = find.descendant(of: find.byType(AccountTab), matching: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(finder, 200, scrollable: scroll);
+  }
   await Scrollable.ensureVisible(tester.element(finder), alignment: 0.3);
   await tester.pumpAndSettle();
   await tester.tap(finder);
@@ -59,6 +64,61 @@ void cleanupTemp(Directory dir) {
 void main() {
   late DemoBundle bundle;
   setUp(() => bundle = DemoBundle.loadFile('../contracts/v1/demo.json'));
+
+  testWidgets('new topics do not silently link a demo problem', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    final writes = <Map<String, dynamic>>[];
+    final api = CommunityApi(origin: 'http://test.example',
+      accountDraftStore: AccountDraftStore(ReplyDraftStore(directory: () async => dir)),
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (method == 'POST' && path == '/api/v1/discussions') {
+          writes.add(Map.of(json!));
+          return {'topicId': 117, 'state': 'pending'};
+        }
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的')); await tester.pumpAndSettle(); await waitAccountDisk(tester);
+    await tester.enterText(find.byKey(const Key('proof-title')), '提出一个新问题');
+    await tester.enterText(find.byKey(const Key('proof-body')), '问题的具体陈述');
+    await waitAccountDisk(tester);
+    await tapCentered(tester, const Key('publish-proof'));
+    await waitUntil(tester, () => writes.isNotEmpty);
+    expect(writes.single['problemUid'], isNull);
+    await waitAccountDisk(tester);
+  });
+
+  testWidgets('legacy pending topic retains its original problem on retry', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    final store = AccountDraftStore(ReplyDraftStore(directory: () async => dir));
+    await tester.runAsync(() => store.save('http://test.example', 'a', 'proof', {
+      'title': '旧稿', 'body': '旧正文', 'intent': 'old-intent', 'pending': true, 'submitted': false,
+    }, expected: Future.value(null)));
+    final writes = <Map<String, dynamic>>[];
+    final api = CommunityApi(origin: 'http://test.example', accountDraftStore: store,
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path.startsWith('/api/v1/me/submissions/topic/')) return {'found': false};
+        if (method == 'POST' && path == '/api/v1/discussions') {
+          writes.add(Map.of(json!));
+          return {'topicId': 118, 'state': 'pending'};
+        }
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的')); await tester.pumpAndSettle(); await waitAccountDisk(tester);
+    expect(tester.widget<TextField>(find.byKey(const Key('proof-problem'))).controller!.text, 'Q-A');
+    await tapCentered(tester, const Key('publish-proof'));
+    await waitUntil(tester, () => writes.isNotEmpty);
+    expect(writes.single['problemUid'], 'Q-A');
+    expect(writes.single['intentId'], 'old-intent');
+    await waitAccountDisk(tester);
+  });
 
   testWidgets('my topics distinguish public and private and recheck visibility when opened', (tester) async {
     final dir = Directory.systemTemp.createTempSync('account-draft-test-');
@@ -285,12 +345,13 @@ void main() {
     await waitAccountDisk(tester);
     await tester.enterText(find.byKey(const Key('proof-title')), '重启证明');
     await tester.enterText(find.byKey(const Key('proof-body')), '重启正文');
+    await tester.enterText(find.byKey(const Key('proof-problem')), 'Q-B');
     await waitAccountDisk(tester);
-    await tester.ensureVisible(find.byKey(const Key('publish-proof')));
     await tapCentered(tester, const Key('publish-proof'));
     await waitUntil(tester, () => writes.length == 1);
     await waitAccountDisk(tester);
     final intent = writes.single['intentId'];
+    expect(writes.single['problemUid'], 'Q-B');
     await tester.pumpWidget(const SizedBox());
     api = apiFor('b');
     await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
@@ -308,7 +369,7 @@ void main() {
     await waitAccountDisk(tester);
     expect(tester.widget<TextField>(find.byKey(const Key('proof-title'))).controller!.text, '重启证明');
     expect(tester.widget<TextField>(find.byKey(const Key('proof-body'))).controller!.text, '重启正文');
-    await tester.ensureVisible(find.byKey(const Key('publish-proof')));
+    expect(tester.widget<TextField>(find.byKey(const Key('proof-problem'))).controller!.text, 'Q-B');
     await tapCentered(tester, const Key('publish-proof'));
     await waitUntil(tester, () => queries.isNotEmpty);
     expect(queries, ['/api/v1/me/submissions/topic/$intent']);
@@ -335,7 +396,6 @@ void main() {
     await tester.enterText(find.byKey(const Key('proof-title')), '故障证明');
     await tester.enterText(find.byKey(const Key('proof-body')), '故障正文');
     await waitAccountDisk(tester);
-    await tester.ensureVisible(find.byKey(const Key('publish-proof')));
     await tapCentered(tester, const Key('publish-proof'));
     await waitUntil(tester, () {
       final state = tester.state(find.byType(AccountTab)) as dynamic;

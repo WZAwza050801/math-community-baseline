@@ -126,3 +126,7 @@ Mac / iOS：见 `app/MAC_HANDOFF.md`。
 - 长块公式局部滚动区域宽 975 px，小于 AVD 1080 px 屏幕宽；金额 `$100`、代码 `card_uid` 与正文可读。
 - APK 为 182,582,994 字节，SHA-256 `3B60954A2A3471BF34D5B91B14737ABEAD8A5E05BA5EE642C82CD0792C41FE3D`，使用 `COMMUNITY_ORIGIN=http://10.0.2.2:8000`。详见 `community-mobile/WINDOWS_WORKLOG_L18.md`。
 - AVD 验收后已关闭；无实体 Android 手机，厂商键盘/导航、TalkBack、进程回收和签名链接仍待真机或平台条件。
+
+# L146（2026-11-28）
+
+Flutter 主题发表不再默认挂到演示问题，关联编号可选；旧草稿和待确认提交保持旧关联。完整 Flutter 测试 257 passed、2 项联合验收另跑通过，analyze 与 Android debug 构建成功。实体机、iOS 和本轮模拟器操作待验；新问题自动编目不在本次功能内。详见 `WINDOWS_WORKLOG_L146.md`。
