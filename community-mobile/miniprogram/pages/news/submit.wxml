@@ -8,5 +8,7 @@
   <view class="field"><view class="meta">正文</view><textarea value="{{body}}" data-field="body" bindinput="edit" maxlength="10000" disabled="{{!signedIn || submitting || submissionPending}}" /></view>
   <view class="field"><view class="meta">来源名称</view><input value="{{sourceName}}" data-field="sourceName" bindinput="edit" disabled="{{!signedIn || submitting || submissionPending}}" /></view>
   <view class="field"><view class="meta">来源地址</view><input value="{{sourceUrl}}" data-field="sourceUrl" bindinput="edit" disabled="{{!signedIn || submitting || submissionPending}}" /></view>
-  <button bindtap="submit" disabled="{{!signedIn || submitting || ok}}">{{submitting ? '提交中…' : submissionPending ? '确认 / 重试上次投稿' : ok ? '已提交，修改后可再发' : '提交给编辑'}}</button>
+  <button bindtap="submit" disabled="{{!signedIn || submitting || ok || submissionConflict}}">{{submitting ? '处理中…' : submissionConflict ? '请先核对已有投稿' : submissionPending ? '确认 / 重试上次投稿' : ok ? '已提交，修改后可再发' : '提交给编辑'}}</button>
+  <view wx:if="{{submissionConflict}}" class="row" bindtap="checkPriorSubmission">查询已有稿件编号</view>
+  <view wx:if="{{submissionPending}}" class="row" bindtap="recoverPendingEdit">已核对，继续编辑</view>
 </view>

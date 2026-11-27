@@ -549,6 +549,15 @@ def test_member_news_submission_stays_in_editor_queue(client):
     assert posted.status_code == 200, posted.text
     assert "已进入编辑草稿" in posted.text
     assert "页面投稿" not in client.get("/").text
+    duplicate = client.post("/account/news", data={
+        "title": "另一份新闻", "summary": "另一份摘要", "body": "需要保留的正文 <草稿>",
+        "sourceName": "会员", "sourceUrl": "https://example.test/page-lead", "intentId": "html-news-submit-02",
+    })
+    assert duplicate.status_code == 200
+    assert "未作为新稿送出" in duplicate.text
+    assert "已进入编辑草稿" not in duplicate.text
+    assert "需要保留的正文 &lt;草稿&gt;" in duplicate.text
+    assert 'value="另一份新闻"' in duplicate.text
     client.post("/logout", follow_redirects=False)
     client.post(
         "/login",

@@ -397,6 +397,47 @@ test("news receipt survives a lost response, logout and account switches", async
   assert.deepEqual(stored.drafts.news, {});
 });
 
+test("news conflicts and duplicate sources never confirm unsent text on the isolated site", async () => {
+  let stored = await login("lin.an@campus.example");
+  const original = { title: "原始合成新闻", summary: "摘要", body: "原始正文", sourceName: "合成来源",
+    sourceUrl: "https://example.test/l113-existing", intentId: "news-l113-original" };
+  const first = await as(stored, "/api/v1/news/submissions", { method: "POST", json: original });
+  assert.equal(first.body.duplicate, false);
+  stored.drafts = { news: { ...original, body: "需要保留的新正文", submissionPending: false } };
+  let definition;
+  global.Page = (value) => { definition = value; };
+  global.getApp = () => ({ globalData: { apiBase: origin } });
+  global.wx = {
+    getStorageSync: () => JSON.stringify(stored),
+    setStorageSync: (_, value) => { stored = JSON.parse(value); },
+    showModal: ({ success }) => success({ confirm: true }),
+    request(options) {
+      fetch(options.url, { method: options.method, headers: options.header,
+        body: options.data ? JSON.stringify(options.data) : undefined })
+        .then(async (response) => options.success({ statusCode: response.status, data: await response.json() }))
+        .catch((error) => options.fail(error));
+    }
+  };
+  const modulePath = require.resolve("../pages/news/submit");
+  delete require.cache[modulePath];
+  require(modulePath);
+  const page = Object.assign({}, definition, { data: { ...definition.data }, setData(next) { Object.assign(this.data, next); } });
+  page.onLoad();
+  await page.submit();
+  assert.equal(page.data.submissionConflict, true);
+  await page.checkPriorSubmission();
+  assert.match(page.data.message, /不能证明/);
+  page.recoverPendingEdit();
+  await page.submit();
+  assert.equal(page.data.ok, false);
+  assert.match(page.data.message, /未作为新稿送出/);
+  assert.equal(stored.drafts.news.body, "需要保留的新正文");
+  page.edit({ currentTarget: { dataset: { field: "sourceUrl" } }, detail: { value: "https://example.test/l113-new" } });
+  await page.submit();
+  assert.equal(page.data.ok, true);
+  assert.deepEqual(stored.drafts.news, {});
+});
+
 test("two isolated servers with the same account id do not exchange tokens or drafts", async () => {
   const port = await freePort();
   const secondOrigin = `http://127.0.0.1:${port}`;

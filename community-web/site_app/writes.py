@@ -373,11 +373,13 @@ def install(app: FastAPI) -> None:
                 },
                 status=exc.status,
             )
-        return _html(
-            request,
-            "news_submit.html",
-            {"message": "已进入编辑草稿，还没有公开。", "saved": saved, "intent": _new_intent(), "blocked": False},
-        )
+        context = {"saved": saved, "intent": _new_intent(), "blocked": False}
+        if saved.get("duplicate"):
+            context.update({key: payload.get(key, "") for key in ("title", "summary", "body", "sourceName", "sourceUrl")})
+            context["message"] = "该来源已有稿件，当前内容未作为新稿送出；请核对来源，正文已保留。"
+        else:
+            context["message"] = "已进入编辑草稿，还没有公开。"
+        return _html(request, "news_submit.html", context)
 
     @app.get("/api/v1/staff/news")
     def staff_news(request: Request):
@@ -2358,7 +2360,10 @@ def _submission_status(conn, user, kind: str, intent_id: str) -> dict:
     if kind == "report":
         return {"found": True, "kind": "report", "reportId": original["reportId"]}
     if kind == "news":
-        return {"found": True, "kind": "news", "newsId": original["newsId"]}
+        result = {"found": True, "kind": "news", "newsId": original["newsId"]}
+        if isinstance(original.get("duplicate"), bool):
+            result["duplicate"] = original["duplicate"]
+        return result
     topic_id = int(original["topicId"])
     post_number = int(original.get("postNumber", 1))
     if kind in {"topic", "revision"}:

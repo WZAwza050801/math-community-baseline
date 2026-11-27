@@ -1049,7 +1049,7 @@ def test_news_submission_status_is_private_minimal_and_idempotent(client):
     status = client.get(path, headers=author)
     assert status.status_code == 200
     assert status.headers["cache-control"] == "private, no-store"
-    assert status.json() == {"found": True, "kind": "news", "newsId": submitted.json()["newsId"]}
+    assert status.json() == {"found": True, "kind": "news", "newsId": submitted.json()["newsId"], "duplicate": False}
     assert "不应出现在状态查询" not in status.text
     assert client.get(path, headers=other).json() == {"found": False}
     client.cookies.clear()
@@ -1077,6 +1077,8 @@ def test_w28_three_news_sources_stay_drafts_until_edited(client):
     )
     assert again.json()["newsId"] == first.json()["newsId"]
     assert again.json()["duplicate"] is True
+    receipt = client.get("/api/v1/me/submissions/news/w28-member-submit-02", headers=member)
+    assert receipt.json() == {"found": True, "kind": "news", "newsId": first.json()["newsId"], "duplicate": True}
     assert client.get(f"/news/{first.json()['slug']}").status_code == 404
     editor = login(client, "e@campus.example")
     manual = client.post(
