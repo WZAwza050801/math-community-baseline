@@ -12,7 +12,7 @@
   <view class="row" bindtap="submit">搜索</view>
   <view wx:if="{{state === 'error' || state === 'loading'}}" class="state">{{message}}</view>
   <view wx:elif="{{state === 'empty'}}" class="empty">{{message}}</view>
-  <view wx:if="{{state === 'ok' || state === 'loadingMore'}}" class="row" wx:for="{{items}}" wx:key="id" data-index="{{index}}" bindtap="open">{{item.title}}</view>
+  <view wx:if="{{state === 'ok' || state === 'loadingMore'}}" class="row search-result" id="search-row-{{index}}" wx:for="{{items}}" wx:key="_searchKey" data-index="{{index}}" bindtap="open">{{item.title}}</view>
   <view wx:if="{{(state === 'ok' || state === 'loadingMore') && message}}" class="state">{{message}}</view>
   <button wx:if="{{nextCursor}}" size="mini" disabled="{{readLoading}}" bindtap="loadMore">{{readLoading ? '正在加载…' : '加载更多'}}</button>
 </view>

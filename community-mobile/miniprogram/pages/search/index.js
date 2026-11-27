@@ -1,5 +1,5 @@
 const { demo } = require("../../utils/logic");
-const { request } = require("../../utils/net");
+const { origin, request } = require("../../utils/net");
 const { searchView } = require("../../utils/read_model");
 const { readLifecycle } = require("../../utils/read_lifecycle");
 
@@ -31,6 +31,13 @@ function validResponse(body, query, scope) {
     (body.scope === undefined ? scope === "all" : body.scope === scope) &&
     (scope === "all" || body.items.every(item => item && item.kind === scope));
 }
+function itemKey(item) {
+  return item && typeof item.kind === "string" && (typeof item.id === "string" || Number.isSafeInteger(item.id))
+    ? JSON.stringify([item.kind, String(item.id)]) : "";
+}
+function displayItems(items) {
+  return items.map(item => ({ ...item, _searchKey: itemKey(item) }));
+}
 
 Page({
   data: { items: [], query: "", scope: "all", nextCursor: null, state: "empty", message: "请输入要查找的内容。" },
@@ -41,27 +48,38 @@ Page({
   onLoad() {
     this.initRead();
     this.hasSearched = false;
+    this.pagesLoaded = 0;
+    this.returnPosition = null;
     if (fixtureMode()) {
       this.hasSearched = true;
-      this.setData(searchView(demo.searchShulun, demo.searchShulun.query));
+      this.pagesLoaded = 1;
+      this.loadedServer = origin();
+      this.loadedFixture = true;
+      this.setData(searchView({ ...demo.searchShulun, items: displayItems(demo.searchShulun.items) }, demo.searchShulun.query));
     }
   },
   reload() {
-    if (this.hasSearched) return this.submit();
+    if (this.hasSearched) return this.runSearch(this.returnPosition);
   },
   edit(event) {
     this.readEpoch++;
     this.hasSearched = false;
+    this.returnPosition = null;
     this.setData({ query: event.detail.value, items: [], nextCursor: null, state: "empty", message: "输入已变化，请重新搜索。", readLoading: false });
   },
   setScope(event) {
     const scope = event.currentTarget.dataset.scope;
     if (!this.readVisible || !scopes.includes(scope) || scope === this.data.scope) return;
     this.readEpoch++;
+    this.returnPosition = null;
     this.setData({ scope, items: [], nextCursor: null, readLoading: false });
     if (this.hasSearched) return this.submit();
   },
-  async submit() {
+  submit() {
+    this.returnPosition = null;
+    return this.runSearch(null);
+  },
+  async runSearch(position) {
     const query = String(this.data.query || "").trim();
     const scope = this.data.scope;
     if (!query) {
@@ -72,14 +90,61 @@ Page({
     }
     this.hasSearched = true;
     const ticket = this.beginRead();
+    if (!position || position.query !== query || position.scope !== scope ||
+        position.server !== ticket.server || position.fixture !== ticket.fixture) position = null;
     if (fixtureMode()) {
       const fixture = query === demo.searchShulun.query ? demo.searchShulun.items : [];
-      this.setData({ ...searchView({ items: fixture.filter(item => scope === "all" || item.kind === scope) }, query), readLoading: false });
+      const items = fixture.filter(item => scope === "all" || item.kind === scope);
+      this.pagesLoaded = 1;
+      this.loadedServer = ticket.server;
+      this.loadedFixture = ticket.fixture;
+      this.showResults({ items, nextCursor: null }, query, position, ticket);
       return;
     }
     const result = await request(searchPath(query, scope));
     if (!this.acceptRead(ticket)) return;
-    this.setData({ ...(result.ok && validResponse(result.body, query, scope) ? searchView(result.body, query) : searchView(null, query, (result.error && result.error.message) || "搜索暂时不能使用。")), readLoading: false });
+    if (!result.ok || !validResponse(result.body, query, scope)) {
+      this.setData({ ...searchView(null, query, (result.error && result.error.message) || "搜索暂时不能使用。"), readLoading: false });
+      return;
+    }
+    const items = result.body.items.slice();
+    let cursor = typeof result.body.nextCursor === "string" ? result.body.nextCursor : null;
+    let pages = 1;
+    let recoveryError = "";
+    const seen = new Set(items.map(itemKey));
+    while (position && !items.some(item => itemKey(item) === position.key) && cursor && pages < position.pages) {
+      const next = await request(searchPath(query, scope, cursor));
+      if (!this.acceptRead(ticket)) return;
+      if (!next.ok || !validResponse(next.body, query, scope)) {
+        recoveryError = "暂时无法恢复上次阅读位置，请继续加载或重新搜索。";
+        break;
+      }
+      for (const item of next.body.items) {
+        const key = itemKey(item);
+        if (!seen.has(key)) { seen.add(key); items.push(item); }
+      }
+      pages++;
+      const nextCursor = typeof next.body.nextCursor === "string" ? next.body.nextCursor : null;
+      if (nextCursor === cursor) { cursor = null; recoveryError = "分页状态已变化，请重新搜索。"; break; }
+      cursor = nextCursor;
+    }
+    this.pagesLoaded = pages;
+    this.loadedServer = ticket.server;
+    this.loadedFixture = ticket.fixture;
+    this.showResults({ items, nextCursor: cursor }, query, position, ticket, recoveryError);
+  },
+  showResults(body, query, position, ticket, recoveryError = "") {
+    const index = position ? body.items.findIndex(item => itemKey(item) === position.key) : -1;
+    const view = searchView(body, query);
+    view.items = displayItems(view.items);
+    if (recoveryError) view.message = recoveryError;
+    else if (position && index < 0) view.message = "上次阅读位置已变化，已显示最新结果。";
+    this.returnPosition = null;
+    this.setData({ ...view, readLoading: false }, () => {
+      if (index >= 0 && this.acceptRead(ticket) && typeof wx.pageScrollTo === "function") {
+        wx.pageScrollTo({ selector: `#search-row-${index}`, duration: 0 });
+      }
+    });
   },
   async loadMore() {
     const cursor = this.data.nextCursor;
@@ -103,21 +168,50 @@ Page({
       if (!seen.has(key)) { seen.add(key); items.push(item); }
     }
     const next = typeof result.body.nextCursor === "string" ? result.body.nextCursor : null;
-    this.setData({ items, nextCursor: next === cursor ? null : next, state: items.length ? "ok" : "empty",
+    this.pagesLoaded++;
+    this.setData({ items: displayItems(items), nextCursor: next === cursor ? null : next, state: items.length ? "ok" : "empty",
       message: next === cursor ? "分页状态已变化，请重新搜索。" : items.length ? "" : next ? "本页没有公开结果，可继续加载。" : "没有找到公开内容。", readLoading: false });
   },
   open(event) {
     const index = Number(event.currentTarget.dataset.index);
     const item = Number.isInteger(index) && index >= 0 ? this.data.items[index] : null;
-    if (!item) return;
+    if (!item || !this.readVisible || this.data.readLoading || origin() !== this.loadedServer || fixtureMode() !== this.loadedFixture) return;
+    let url = "";
     if (item.kind === "problem" && typeof item.id === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(item.id)) {
-      wx.navigateTo({ url: `/pages/problems/detail?uid=${encodeURIComponent(item.id)}` });
+      url = `/pages/problems/detail?uid=${encodeURIComponent(item.id)}`;
     } else if (item.kind === "discussion" && /^\d+$/.test(String(item.id))) {
       const id = Number(item.id);
-      if (Number.isSafeInteger(id) && id > 0) wx.navigateTo({ url: `/pages/discussion/detail?topicId=${id}&postNumber=1` });
+      if (Number.isSafeInteger(id) && id > 0) url = `/pages/discussion/detail?topicId=${id}&postNumber=1`;
     } else if (item.kind === "news") {
       const slug = newsSlug(item);
-      if (slug) wx.navigateTo({ url: `/pages/news/detail?slug=${encodeURIComponent(slug)}` });
+      if (slug) url = `/pages/news/detail?slug=${encodeURIComponent(slug)}`;
     }
+    if (!url) return;
+    const items = this.data.items;
+    const epoch = this.readEpoch;
+    const navigate = key => {
+      if (!this.readVisible || this.readEpoch !== epoch || this.data.items !== items ||
+          origin() !== this.loadedServer || fixtureMode() !== this.loadedFixture) return;
+      this.returnPosition = { key, query: String(this.data.query || "").trim(), scope: this.data.scope,
+        server: this.loadedServer, fixture: this.loadedFixture, pages: Math.max(1, this.pagesLoaded) };
+      wx.navigateTo({ url });
+    };
+    if (typeof wx.createSelectorQuery !== "function") return navigate(itemKey(item));
+    let finished = false;
+    const finish = key => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      navigate(key);
+    };
+    const timer = setTimeout(() => finish(itemKey(item)), 250);
+    try {
+      wx.createSelectorQuery().in(this).selectAll(".search-result").boundingClientRect().exec(result => {
+        const rects = result && result[0];
+        const first = Array.isArray(rects) && rects.find(rect => rect && rect.bottom > 0 && rect.dataset);
+        const visible = first && items[Number(first.dataset.index)];
+        finish(itemKey(visible) || itemKey(item));
+      });
+    } catch (_) { finish(itemKey(item)); }
   }
 });
