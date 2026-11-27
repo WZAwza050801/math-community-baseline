@@ -65,6 +65,99 @@ void main() {
   late DemoBundle bundle;
   setUp(() => bundle = DemoBundle.loadFile('../contracts/v1/demo.json'));
 
+  testWidgets('typed topic is saved and retried with the original type after restart', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    final writes = <Map<String, dynamic>>[];
+    Future<Map<String, dynamic>> send(String method, String path, Map<String, dynamic>? json, String? token) async {
+      if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+      if (path == '/api/v1/capabilities') return {'topicKind': true};
+      if (path.startsWith('/api/v1/me/submissions/topic/')) return {'found': false};
+      if (method == 'POST' && path == '/api/v1/discussions') {
+        writes.add(Map.of(json!));
+        if (writes.length == 1) throw ApiException(503, '响应丢失');
+        return {'topicId': 117, 'state': 'pending', 'topicKind': 'new_question'};
+      }
+      return {};
+    }
+    CommunityApi api() => CommunityApi(origin: 'http://test.example', send: send,
+        accountDraftStore: AccountDraftStore(ReplyDraftStore(directory: () async => dir)))
+      ..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api())); await tester.pumpAndSettle();
+    await tester.tap(find.text('我的')); await tester.pumpAndSettle(); await waitAccountDisk(tester);
+    await tester.enterText(find.byKey(const Key('proof-title')), '分类问题');
+    await tester.enterText(find.byKey(const Key('proof-body')), '合成正文');
+    tester.widget<DropdownButton<String>>(find.byKey(const Key('proof-kind'))).onChanged!('new_question');
+    await tester.pumpAndSettle(); await waitAccountDisk(tester);
+    await tapCentered(tester, const Key('publish-proof')); await waitUntil(tester, () => writes.isNotEmpty);
+    await waitAccountDisk(tester);
+    expect(writes.single['topicKind'], 'new_question');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api())); await tester.pumpAndSettle();
+    await tester.tap(find.text('我的')); await tester.pumpAndSettle(); await waitAccountDisk(tester);
+    expect(tester.widget<DropdownButton<String>>(find.byKey(const Key('proof-kind'))).value, 'new_question');
+    await tapCentered(tester, const Key('publish-proof')); await waitUntil(tester, () => writes.length == 2);
+    await waitAccountDisk(tester);
+    expect(writes[1], writes[0]);
+  });
+
+  testWidgets('older server cannot silently drop a selected topic kind', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    var posts = 0;
+    final api = CommunityApi(origin: 'http://test.example',
+      accountDraftStore: AccountDraftStore(ReplyDraftStore(directory: () async => dir)),
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/capabilities') throw ApiException(404, '旧服务');
+        if (method == 'POST' && path == '/api/v1/discussions') posts++;
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.text('我的')); await tester.pumpAndSettle(); await waitAccountDisk(tester);
+    await tester.enterText(find.byKey(const Key('proof-title')), '新问题');
+    await tester.enterText(find.byKey(const Key('proof-body')), '合成正文');
+    tester.widget<DropdownButton<String>>(find.byKey(const Key('proof-kind'))).onChanged!('new_question');
+    await tester.pumpAndSettle(); await waitAccountDisk(tester);
+    await tapCentered(tester, const Key('publish-proof'));
+    await waitUntil(tester, () => ((tester.state(find.byType(AccountTab)) as dynamic).message as String).contains('无法确认支持主题类型'));
+    await waitAccountDisk(tester);
+    expect(posts, 0);
+    expect((tester.state(find.byType(AccountTab)) as dynamic).proofResultPending.value, isFalse);
+    expect((tester.state(find.byType(AccountTab)) as dynamic).proofTopicKind.value, 'new_question');
+  });
+
+  testWidgets('a receipt without the selected type keeps the draft pending', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('account-draft-test-');
+    addTearDown(() => cleanupTemp(dir));
+    var posts = 0;
+    final api = CommunityApi(origin: 'http://test.example',
+      accountDraftStore: AccountDraftStore(ReplyDraftStore(directory: () async => dir)),
+      send: (method, path, json, token) async {
+        if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
+        if (path == '/api/v1/capabilities') return {'topicKind': true};
+        if (method == 'POST' && path == '/api/v1/discussions') {
+          posts++;
+          return {'topicId': 117, 'state': 'pending'};
+        }
+        return {};
+      })..token = 'session-a'..user = {'forumUserId': 'a', 'handle': 'alice'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api)); await tester.pumpAndSettle();
+    await tester.tap(find.text('我的')); await tester.pumpAndSettle(); await waitAccountDisk(tester);
+    await tester.enterText(find.byKey(const Key('proof-title')), '新问题');
+    await tester.enterText(find.byKey(const Key('proof-body')), '合成正文');
+    tester.widget<DropdownButton<String>>(find.byKey(const Key('proof-kind'))).onChanged!('new_question');
+    await tester.pumpAndSettle(); await waitAccountDisk(tester);
+    await tapCentered(tester, const Key('publish-proof'));
+    await waitUntil(tester, () => ((tester.state(find.byType(AccountTab)) as dynamic).message as String).contains('回执未确认'));
+    await waitAccountDisk(tester);
+    final state = tester.state(find.byType(AccountTab)) as dynamic;
+    expect(posts, 1);
+    expect(state.proofResultPending.value, isTrue);
+    expect(state.proofWasSubmitted.value, isFalse);
+    expect(state.proofTopicKind.value, 'new_question');
+  });
+
   testWidgets('new topics do not silently link a demo problem', (tester) async {
     final dir = Directory.systemTemp.createTempSync('account-draft-test-');
     addTearDown(() => cleanupTemp(dir));
@@ -309,7 +402,7 @@ void main() {
         (w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first;
     await tester.scrollUntilVisible(find.byKey(const Key('revision-body')), 200, scrollable: newScroll);
     expect(tester.widget<TextField>(find.byKey(const Key('revision-body'))).controller!.text, '修订后的正文');
-    await tester.scrollUntilVisible(find.byKey(const Key('submit-revision')), 200, scrollable: newScroll);
+    await tester.scrollUntilVisible(find.byKey(const Key('submit-revision')), 40, scrollable: newScroll);
     await tapCentered(tester, const Key('submit-revision'));
     await waitUntil(tester, () => queries.isNotEmpty);
     await waitAccountDisk(tester);

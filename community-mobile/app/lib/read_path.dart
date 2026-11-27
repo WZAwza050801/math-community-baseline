@@ -3442,6 +3442,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   final title = RestorableTextEditingController();
   final body = RestorableTextEditingController();
   final proofProblem = RestorableTextEditingController();
+  final proofTopicKind = RestorableString('');
   final proofProblemVersion = RestorableBool(false);
   final proofIntent = RestorableString(_newProofIntent());
   final proofWasSubmitted = RestorableBool(false);
@@ -3499,6 +3500,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     registerForRestoration(title, 'proof-title');
     registerForRestoration(body, 'proof-body');
     registerForRestoration(proofProblem, 'proof-problem');
+    registerForRestoration(proofTopicKind, 'proof-topic-kind');
     registerForRestoration(proofProblemVersion, 'proof-problem-version');
     registerForRestoration(proofIntent, 'proof-intent');
     registerForRestoration(proofWasSubmitted, 'proof-submitted');
@@ -3589,12 +3591,12 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
   }
 
   bool accountHasDraft(String kind) => kind == 'proof'
-      ? title.value.text.isNotEmpty || body.value.text.isNotEmpty || proofProblem.value.text.isNotEmpty || proofResultPending.value || proofWasSubmitted.value
+      ? title.value.text.isNotEmpty || body.value.text.isNotEmpty || proofProblem.value.text.isNotEmpty || proofTopicKind.value.isNotEmpty || proofResultPending.value || proofWasSubmitted.value
       : revisionTopicId.value >= 0 || revisionBody.value.text.isNotEmpty ||
           revisionResultPending.value || revisionWasSubmitted.value;
 
   Map<String, dynamic> accountDraftData(String kind) => kind == 'proof'
-      ? {'title': title.value.text, 'body': body.value.text, 'problemUid': proofProblem.value.text, 'intent': proofIntent.value,
+      ? {'title': title.value.text, 'body': body.value.text, 'problemUid': proofProblem.value.text, 'topicKind': proofTopicKind.value, 'intent': proofIntent.value,
           'pending': proofResultPending.value, 'submitted': proofWasSubmitted.value}
       : {'body': revisionBody.value.text, 'topicId': revisionTopicId.value,
           'version': revisionExpectedVersion.value, 'intent': revisionIntent.value,
@@ -3605,6 +3607,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       title.value.text = data['title'] as String;
       body.value.text = data['body'] as String;
       proofProblem.value.text = data['problemUid'] as String? ?? 'Q-A';
+      proofTopicKind.value = data['topicKind'] as String? ?? '';
       proofIntent.value = data['intent'] as String;
       proofResultPending.value = data['pending'] as bool;
       proofWasSubmitted.value = data['submitted'] as bool;
@@ -3838,7 +3841,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         if (proof != null && (proof is! Map<String, dynamic> ||
             proof['title'] is! String || proof['body'] is! String || proof['intent'] is! String ||
             proof['pending'] is! bool || proof['submitted'] is! bool ||
-            (proof.containsKey('problemUid') && proof['problemUid'] is! String))) {
+            (proof.containsKey('problemUid') && proof['problemUid'] is! String) ||
+            (proof.containsKey('topicKind') && proof['topicKind'] is! String))) {
           return null;
         }
         if (revision != null && (revision is! Map<String, dynamic> ||
@@ -3867,9 +3871,9 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         records[index] = record;
       }
     }
-    if (title.value.text.isNotEmpty || body.value.text.isNotEmpty || proofProblem.value.text.isNotEmpty || proofResultPending.value) {
+    if (title.value.text.isNotEmpty || body.value.text.isNotEmpty || proofProblem.value.text.isNotEmpty || proofTopicKind.value.isNotEmpty || proofResultPending.value) {
       save(proofOwner.value, proofOrigin.value, 'proof', {
-        'title': title.value.text, 'body': body.value.text, 'problemUid': proofProblem.value.text, 'intent': proofIntent.value,
+        'title': title.value.text, 'body': body.value.text, 'problemUid': proofProblem.value.text, 'topicKind': proofTopicKind.value, 'intent': proofIntent.value,
         'pending': proofResultPending.value, 'submitted': proofWasSubmitted.value,
       });
     }
@@ -3893,7 +3897,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     if (proof != null && (proof is! Map<String, dynamic> ||
         proof['title'] is! String || proof['body'] is! String || proof['intent'] is! String ||
         proof['pending'] is! bool || proof['submitted'] is! bool ||
-        (proof.containsKey('problemUid') && proof['problemUid'] is! String))) {
+        (proof.containsKey('problemUid') && proof['problemUid'] is! String) ||
+        (proof.containsKey('topicKind') && proof['topicKind'] is! String))) {
       return false;
     }
     if (revision != null && (revision is! Map<String, dynamic> ||
@@ -3913,6 +3918,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       title.value.text = proof['title'] as String? ?? '';
       body.value.text = proof['body'] as String? ?? '';
       proofProblem.value.text = proof['problemUid'] as String? ?? 'Q-A';
+      proofTopicKind.value = proof['topicKind'] as String? ?? '';
       proofIntent.value = proof['intent'] as String? ?? _newProofIntent();
       proofResultPending.value = proof['pending'] == true;
       proofWasSubmitted.value = proof['submitted'] == true;
@@ -3962,7 +3968,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     }
     final index = records.indexWhere((entry) => entry['owner'] == owner && entry['origin'] == null);
     if (index < 0) return;
-    if (title.value.text.isNotEmpty || body.value.text.isNotEmpty || proofProblem.value.text.isNotEmpty || proofResultPending.value ||
+    if (title.value.text.isNotEmpty || body.value.text.isNotEmpty || proofProblem.value.text.isNotEmpty || proofTopicKind.value.isNotEmpty || proofResultPending.value ||
         revisionBody.value.text.isNotEmpty || revisionTopicId.value >= 0 || revisionResultPending.value ||
         records.any((entry) => entry['owner'] == owner && entry['origin'] == api.origin)) {
       setState(() => message = '当前已有草稿，请先处理当前草稿，再恢复旧版草稿。');
@@ -4009,6 +4015,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     title.value.clear();
     body.value.clear();
     proofProblem.value.clear();
+    proofTopicKind.value = '';
     proofIntent.value = _newProofIntent();
     proofWasSubmitted.value = false;
     proofResultPending.value = false;
@@ -4099,6 +4106,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     title.dispose();
     body.dispose();
     proofProblem.dispose();
+    proofTopicKind.dispose();
     proofProblemVersion.dispose();
     proofIntent.dispose();
     proofWasSubmitted.dispose();
@@ -4599,6 +4607,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       setState(() => message = '请等待本机主题草稿读取完成，或先解决存储错误。');
       return;
     }
+    if (!{'', 'discussion', 'proof_attempt', 'new_question'}.contains(proofTopicKind.value)) {
+      setState(() => message = '草稿中的主题类型无法识别，请先选择有效类型。');
+      return;
+    }
     final requestToken = api.token;
     final requestOwner = proofOwner.value;
     final operation = ++proofOperation;
@@ -4625,6 +4637,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
       return;
     }
     var checkingStatus = recoveringUnknown;
+    var checkingCapability = false;
     try {
       if (recoveringUnknown) {
         final status = await api.submissionStatus(
@@ -4634,6 +4647,9 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         checkingStatus = false;
         if (!current()) return;
         if (status['found'] == true) {
+          if (proofTopicKind.value.isNotEmpty && status['topicKind'] != proofTopicKind.value) {
+            throw const FormatException('回执未确认所选主题类型，请先在我的发表核对。');
+          }
           setState(() {
             message = '主题 ${status['topicId']} ${status['state']}';
             proofWasSubmitted.value = true;
@@ -4646,13 +4662,24 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
           throw const FormatException('提交状态无法识别。');
         }
       }
+      if (proofTopicKind.value.isNotEmpty) {
+        checkingCapability = true;
+        final capability = await api.getPublic('/api/v1/capabilities');
+        if (!current()) return;
+        if (capability['topicKind'] != true) throw const FormatException('无法确认支持主题类型。');
+        checkingCapability = false;
+      }
       final result = await api.createProof(
         title: title.value.text.trim(),
         sourceMarkdown: body.value.text.trim(),
         intentId: proofIntent.value,
         problemUid: proofProblem.value.text.trim().isEmpty ? null : proofProblem.value.text.trim(),
+        topicKind: proofTopicKind.value,
       );
       if (!current()) return;
+      if (proofTopicKind.value.isNotEmpty && result['topicKind'] != proofTopicKind.value) {
+        throw const FormatException('回执未确认所选主题类型，请先在我的发表核对。');
+      }
       setState(() {
         message = '主题 ${result['topicId']} ${result['state']}';
         proofWasSubmitted.value = true;
@@ -4662,8 +4689,10 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
     } on ApiException catch (error) {
       if (current()) {
         setState(() {
-          message = error.message;
-          if (!checkingStatus &&
+          message = checkingCapability ? '无法确认支持主题类型，草稿已保留；请检查服务后重试。' : error.message;
+          if (checkingCapability) {
+            proofResultPending.value = recoveringUnknown;
+          } else if (!checkingStatus &&
               error.status >= 400 &&
               error.status < 500 &&
               error.status != 409) {
@@ -4672,9 +4701,21 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
         });
         saveAccountDraft('proof');
       }
+    } on FormatException catch (error) {
+      if (current()) {
+        setState(() {
+          message = checkingCapability ? '无法确认支持主题类型，草稿已保留；请检查服务后重试。' : error.message;
+          if (checkingCapability) proofResultPending.value = recoveringUnknown;
+        });
+        saveAccountDraft('proof');
+      }
     } catch (_) {
       if (current()) {
-        setState(() => message = '提交遇到网络错误。请保持内容不变后重试。');
+        setState(() {
+          message = checkingCapability ? '无法确认支持主题类型，草稿已保留；请检查服务后重试。' : '提交遇到网络错误。请保持内容不变后重试。';
+          if (checkingCapability) proofResultPending.value = recoveringUnknown;
+        });
+        if (checkingCapability) saveAccountDraft('proof');
       }
     } finally {
       if (mounted && proofOperation == operation) setState(() => publishingProof = false);
@@ -5076,6 +5117,24 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             readOnly: !proofReady,
             decoration: const InputDecoration(labelText: '关联问题编号（可留空）'),
             onChanged: (_) { proofDraftChanged(); saveAccountDraft('proof'); },
+          ),
+          DropdownButton<String>(
+            key: const Key('proof-kind'),
+            value: proofTopicKind.value,
+            items: [
+              const DropdownMenuItem(value: '', child: Text('类型：暂不标注')),
+              const DropdownMenuItem(value: 'discussion', child: Text('普通讨论')),
+              const DropdownMenuItem(value: 'proof_attempt', child: Text('证明尝试')),
+              const DropdownMenuItem(value: 'new_question', child: Text('新问题')),
+              if (!{'', 'discussion', 'proof_attempt', 'new_question'}.contains(proofTopicKind.value))
+                DropdownMenuItem(value: proofTopicKind.value, child: const Text('类型未识别，请重新选择')),
+            ],
+            onChanged: !proofReady || publishingProof || proofResultPending.value ? null : (value) {
+              if (value == null || value == proofTopicKind.value) return;
+              setState(() => proofTopicKind.value = value);
+              proofDraftChanged();
+              saveAccountDraft('proof');
+            },
           ),
           _ContentPreview(controller: body.value, api: widget.api, name: 'proof'),
           ListTile(

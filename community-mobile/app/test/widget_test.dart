@@ -1202,7 +1202,7 @@ void main() {
     expect(find.byKey(const Key('load-my-posts')), findsOneWidget);
     await tester.scrollUntilVisible(
       find.byKey(const Key('revise-topic-221')),
-      300,
+      40,
       scrollable: accountScroll,
     );
     expect(find.text('退回的证明'), findsOneWidget);
@@ -2929,7 +2929,7 @@ void main() {
       expect(requests[1]['intentId'], requests[0]['intentId']);
       await tester.drag(accountScroll, const Offset(0, 1200));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('publish-proof')));
+      await tester.scrollUntilVisible(find.byKey(const Key('publish-proof')), 40, scrollable: accountScroll);
       expect(
         tester.widget<ListTile>(find.byKey(const Key('publish-proof'))).onTap,
         isNull,

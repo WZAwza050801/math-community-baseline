@@ -347,12 +347,14 @@ async function main() {
   const appMine = await request(origin, miniAgain, { path: "/api/v1/me/posts" });
   const appPost = appMine.topics.find((topic) => topic.title === appTitle);
   assert.ok(appPost, "Mini Program client could not read the proof created by Flutter");
+  assert.equal(appPost.topicKind, 'proof_attempt');
   const appStatus = await request(origin, miniAgain, {
     path: "/api/v1/me/submissions/topic/joint-app-proof-01",
   });
   assert.equal(appStatus.found, true);
   assert.equal(appStatus.topicId, appPost.topicId);
   assert.equal(appStatus.state, "pending");
+  assert.equal(appStatus.topicKind, 'proof_attempt');
   const webPosts = await getPage(origin, "/account/posts", webCookie);
   assert.ok(webPosts.includes(miniTitle), "website session could not read the Mini Program proof");
   assert.ok(webPosts.includes("证明尝试"), "website session could not read the Mini Program topic kind");

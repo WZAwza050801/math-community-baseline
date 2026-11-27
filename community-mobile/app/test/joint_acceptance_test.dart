@@ -104,9 +104,11 @@ void main() {
         title: _appTitle,
         sourceMarkdown: '联合验收合成证明：由 Flutter API 客户端创建。',
         problemUid: 'Q-A',
+        topicKind: 'proof_attempt',
         intentId: _appIntentId,
       );
       expect(first['state'], 'pending');
+      expect(first['topicKind'], 'proof_attempt');
       final appStatus = await api.submissionStatus(
         kind: 'topic',
         intentId: _appIntentId,
@@ -114,6 +116,7 @@ void main() {
       expect(appStatus['found'], isTrue);
       expect(appStatus['topicId'], first['topicId']);
       expect(appStatus['state'], 'pending');
+      expect(appStatus['topicKind'], 'proof_attempt');
       final retryApi = CommunityApi(origin: origin);
       final retryLogin = await retryApi.login(
         'lin.an@campus.example',
@@ -127,6 +130,7 @@ void main() {
         title: _appTitle,
         sourceMarkdown: '联合验收合成证明：由 Flutter API 客户端创建。',
         problemUid: 'Q-A',
+        topicKind: 'proof_attempt',
         intentId: _appIntentId,
       );
       expect(retry['topicId'], first['topicId']);

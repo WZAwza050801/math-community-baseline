@@ -267,12 +267,14 @@ class CommunityApi {
     required String intentId,
     String communityId = 'number-theory',
     String? problemUid,
+    String? topicKind,
   }) {
     return _send('POST', '/api/v1/discussions', {
       'communityId': communityId,
       'title': title,
       'sourceMarkdown': sourceMarkdown,
       'problemUid': problemUid,
+      if (topicKind != null && topicKind.isNotEmpty) 'topicKind': topicKind,
       'intentId': intentId,
     }, token);
   }
