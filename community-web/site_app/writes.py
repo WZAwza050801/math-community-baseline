@@ -236,6 +236,8 @@ def install(app: FastAPI) -> None:
         payload = await _body(request)
         with _db(request) as conn:
             user = _require_user(conn, request)
+            if not request.headers.get("authorization", "").lower().startswith("bearer "):
+                _check_staff_csrf(user, {"csrf": request.headers.get("x-csrf-token")})
             return _run(conn, lambda: _revise(conn, user, topic_id, payload))
 
     @app.post("/api/v1/discussions/{topic_id}/posts/{post_number}/like")
@@ -925,7 +927,8 @@ def install(app: FastAPI) -> None:
             topics = _my_posts(conn, user)["topics"]
         for topic in topics:
             topic["label"] = "未公开" if topic["state"] == "published" and not topic["publiclyListed"] else _topic_label(topic["state"], topic["visibility"])
-        response = _html(request, "posts.html", {"topics": topics, "intent": _new_intent(), "message": message})
+        response = _html(request, "posts.html", {"topics": topics, "intent": _new_intent(), "message": message,
+                                                  "writeCsrf": user['csrf'], "revisionCsrfSupported": True})
         response.headers["Cache-Control"] = "private, no-store"
         return response
 
@@ -1106,9 +1109,11 @@ def install(app: FastAPI) -> None:
     @app.post("/discussions/{topic_id}/revisions")
     async def revise_form(request: Request, topic_id: int):
         payload = await _body(request)
+        csrf = payload.pop('writeCsrf', '')
         try:
             with _db(request) as conn:
                 user = _require_user(conn, request)
+                _check_staff_csrf(user, {'csrf': csrf}, '会话已变更，内容已保留；请核对当前账号后再次提交。')
                 _run(conn, lambda: _revise(conn, user, topic_id, payload))
         except ApiError as exc:
             response = _html(

@@ -85,3 +85,85 @@ def test_csrf_is_available_without_demo_images_and_does_not_bypass_verification(
     denied = client.post('/communities/number-theory/compose', data={
         'writeCsrf': value, 'title': '未验证测试', 'sourceMarkdown': '内容', 'intentId': 'unverified-csrf-test'})
     assert denied.status_code == 403 and '验证邮箱后才能发表' in denied.text
+
+
+def returned_topic(client):
+    author = login(client, 'lin.an@campus.example')
+    created = client.post('/api/v1/discussions', headers={'Authorization': 'Bearer ' + author}, json={
+        'communityId': 'number-theory', 'title': '修订会话测试', 'sourceMarkdown': '原来的合成正文',
+        'intentId': 'csrf-revision-topic-01',
+    })
+    assert created.status_code == 200
+    topic = created.json()['topicId']
+    staff = login(client, 's1@campus.example')
+    returned = client.post(f'/api/v1/staff/topics/{topic}/decision', headers={'Authorization': 'Bearer ' + staff}, json={
+        'action': 'return', 'reason': '请补充', 'expectedVersion': 1, 'intentId': 'csrf-revision-return-01',
+    })
+    assert returned.status_code == 200
+    return topic
+
+
+def test_revision_form_rejects_stale_session_preserves_text_and_retries(client):
+    topic = returned_topic(client)
+    login(client, 'lin.an@campus.example')
+    page = client.get('/account/posts')
+    old_csrf = csrf(page)
+    data = {'sourceMarkdown': '保留的修订 <内容>', 'expectedVersion': '2', 'intentId': 'csrf-revision-form-01'}
+    denied = client.post(f'/discussions/{topic}/revisions', data=data)
+    assert denied.status_code == 403 and '保留的修订 &lt;内容&gt;' in denied.text
+    assert denied.headers['cache-control'] == 'private, no-store'
+    client.post('/logout', follow_redirects=False)
+    expired = client.post(f'/discussions/{topic}/revisions', data={**data, 'writeCsrf': old_csrf})
+    assert expired.status_code == 401 and '保留的修订 &lt;内容&gt;' in expired.text
+    assert expired.headers['cache-control'] == 'private, no-store'
+    login(client, 'qiao.bei@outside.example')
+    denied = client.post(f'/discussions/{topic}/revisions', data={**data, 'writeCsrf': old_csrf})
+    assert denied.status_code == 403 and '保留的修订 &lt;内容&gt;' in denied.text
+    assert '请核对当前账号后再次提交' in denied.text
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        assert db.execute('SELECT state, version FROM topics WHERE id=?', (topic,)).fetchone() == ('needs_revision', 2)
+    login(client, 'lin.an@campus.example')
+    new_csrf = csrf(client.get('/account/posts'))
+    assert new_csrf != old_csrf
+    response = client.post(f'/discussions/{topic}/revisions', data={**data, 'writeCsrf': new_csrf}, follow_redirects=False)
+    assert response.status_code == 303
+    login(client, 'lin.an@campus.example')
+    newer_csrf = csrf(client.get('/communities/number-theory/compose'))
+    repeat = client.post(f'/discussions/{topic}/revisions', data={**data, 'writeCsrf': newer_csrf}, follow_redirects=False)
+    assert repeat.status_code == 303
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        assert db.execute('SELECT state, version FROM topics WHERE id=?', (topic,)).fetchone() == ('pending', 3)
+        assert db.execute('SELECT COUNT(*) FROM post_versions WHERE post_id=(SELECT id FROM posts WHERE topic_id=? AND post_number=1)', (topic,)).fetchone()[0] == 1
+
+
+def test_revision_api_cookie_needs_csrf_and_bearer_retry_is_compatible(client):
+    topic = returned_topic(client)
+    author = login(client, 'lin.an@campus.example')
+    token = csrf(client.get('/communities/number-theory/compose'))
+    body = {'sourceMarkdown': 'API 修订正文', 'expectedVersion': 2, 'intentId': 'csrf-revision-api-01'}
+    target = f'/api/v1/discussions/{topic}/revisions'
+    assert client.post(target, json=body).status_code == 403
+    assert client.post(target, headers={'X-CSRF-Token': 'wrong'}, json=body).status_code == 403
+    accepted = client.post(target, headers={'X-CSRF-Token': token}, json=body)
+    assert accepted.status_code == 200
+    retry = client.post(target, headers={'Authorization': 'Bearer ' + author}, json=body)
+    assert retry.status_code == 200 and retry.json() == accepted.json()
+
+
+def test_old_server_hides_revision_form_but_preserves_original_text(client, monkeypatch):
+    import site_app.writes as writes
+
+    returned_topic(client)
+    login(client, 'lin.an@campus.example')
+    original = writes._html
+
+    def old_process(request, name, context, status=200):
+        if name == 'posts.html':
+            context.pop('revisionCsrfSupported', None)
+        return original(request, name, context, status=status)
+
+    monkeypatch.setattr(writes, '_html', old_process)
+    page = client.get('/account/posts')
+    assert '当前服务尚未加载修订保护' in page.text
+    assert '原来的合成正文' in page.text
+    assert 'name="sourceMarkdown"' not in page.text

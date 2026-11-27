@@ -390,10 +390,12 @@ def test_returned_draft_prefills_and_conflict_preserves_edits(client):
     assert "原稿 $$x^2$$" not in client.get("/account/posts").text
     client.post("/logout", follow_redirects=False)
     client.post("/login", data={"email": "lin.an@campus.example", "password": "fixture-password"})
+    revision_page = client.get('/account/posts')
+    revision_csrf = re.search(r'name="writeCsrf" value="([^"]+)"', revision_page.text).group(1)
 
     conflict = client.post(
         f"/discussions/{topic_id}/revisions",
-        data={"sourceMarkdown": "修订内容 <保留>", "expectedVersion": "1", "intentId": "html-conflict-01"},
+        data={"sourceMarkdown": "修订内容 <保留>", "expectedVersion": "1", "intentId": "html-conflict-01", "writeCsrf": revision_csrf},
     )
     assert conflict.status_code == 409
     assert conflict.headers["cache-control"] == "private, no-store"
@@ -402,7 +404,7 @@ def test_returned_draft_prefills_and_conflict_preserves_edits(client):
 
     saved = client.post(
         f"/discussions/{topic_id}/revisions",
-        data={"sourceMarkdown": "修订内容 <保留>", "expectedVersion": "2", "intentId": "html-revision-01"},
+        data={"sourceMarkdown": "修订内容 <保留>", "expectedVersion": "2", "intentId": "html-revision-01", "writeCsrf": revision_csrf},
         follow_redirects=False,
     )
     assert saved.status_code == 303
