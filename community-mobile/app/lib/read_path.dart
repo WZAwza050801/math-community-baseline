@@ -2778,19 +2778,48 @@ class CommunityPage extends StatefulWidget {
 }
 
 class _CommunityPageState extends State<CommunityPage>
-    with RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<CommunityPage> {
+    with RestorationMixin, RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<CommunityPage> {
   Map<String, dynamic>? community;
   String? error;
   bool loading = false;
   bool loadingMore = false;
   String? moreError;
-  String sort = 'activity';
+  final restoredSort = RestorableString('activity');
+  final savedPosition = RestorableStringN(null);
+  String get sort => restoredSort.value;
+  set sort(String value) => restoredSort.value = value;
   bool userScrolling = false;
   final topicViewportKey = GlobalKey();
   final topicScroll = ScrollController();
   final topicKeys = <int, GlobalKey>{};
   int pagesLoaded = 0;
   ({int id, String slug, String sort, String? origin, int pages, double offset})? returnPosition;
+
+  @override
+  String get restorationId => 'community-page';
+
+  @override
+  void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
+    registerForRestoration(restoredSort, 'sort');
+    registerForRestoration(savedPosition, 'position');
+    if (!['activity', 'new'].contains(sort)) sort = 'activity';
+    if (widget.api == null) { community = fixtureCommunity(); pagesLoaded = 1; }
+    try {
+      final value = jsonDecode(savedPosition.value ?? 'null');
+      if (value is Map && value['id'] is int && value['id'] > 0 && value['id'] <= 9007199254740991 &&
+          value['slug'] is String && value['sort'] is String &&
+          (value['origin'] == null || value['origin'] is String) && value['pages'] is int &&
+          value['pages'] > 0 && value['pages'] <= 1000 && value['offset'] is num &&
+          (value['offset'] as num).isFinite && value['offset'] >= 0) {
+        returnPosition = (id: value['id'] as int, slug: value['slug'] as String, sort: value['sort'] as String,
+          origin: value['origin'] as String?, pages: value['pages'] as int, offset: (value['offset'] as num).toDouble());
+      } else { savedPosition.value = null; }
+    } catch (_) { savedPosition.value = null; }
+    final epoch = _readEpoch;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && epoch == _readEpoch && _readRoute?.isCurrent == true) reload();
+    });
+  }
 
   GlobalKey keyForTopic(int id) => topicKeys.putIfAbsent(id, () => GlobalKey());
 
@@ -2799,7 +2828,7 @@ class _CommunityPageState extends State<CommunityPage>
     ...((community?['items'] as List?) ?? const []).cast<Map<String, dynamic>>(),
   ];
 
-  void rememberTopicPosition(int selected) {
+  void rememberTopicPosition(int selected, {bool onlySave = false}) {
     final viewport = topicViewportKey.currentContext?.findRenderObject();
     var first = selected;
     if (viewport is RenderBox && viewport.hasSize) {
@@ -2813,8 +2842,11 @@ class _CommunityPageState extends State<CommunityPage>
         }
       }
     }
-    returnPosition = (id: first, slug: widget.slug, sort: sort, origin: widget.api?.origin,
-      pages: pagesLoaded < 1 ? 1 : pagesLoaded, offset: topicScroll.hasClients ? topicScroll.offset : 0);
+    final position = (id: first, slug: widget.slug, sort: sort, origin: widget.api?.origin,
+      pages: pagesLoaded < 1 ? 1 : pagesLoaded, offset: topicScroll.hasClients ? topicScroll.offset : 0.0);
+    if (!onlySave) returnPosition = position;
+    savedPosition.value = jsonEncode({'id': position.id, 'slug': position.slug, 'sort': position.sort,
+      'origin': position.origin, 'pages': position.pages, 'offset': position.offset});
   }
 
   @override
@@ -2920,14 +2952,9 @@ class _CommunityPageState extends State<CommunityPage>
   ];
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.api == null) { community = fixtureCommunity(); pagesLoaded = 1; }
-    reload();
-  }
-
-  @override
   void dispose() {
+    restoredSort.dispose();
+    savedPosition.dispose();
     topicScroll.dispose();
     super.dispose();
   }
@@ -2938,6 +2965,7 @@ class _CommunityPageState extends State<CommunityPage>
     if (oldWidget.api != widget.api || oldWidget.slug != widget.slug) {
       _readEpoch++;
       returnPosition = null;
+      savedPosition.value = null;
       topicKeys.clear();
       if (oldWidget.slug != widget.slug) sort = 'activity';
       if (widget.api == null) {
@@ -2962,6 +2990,7 @@ class _CommunityPageState extends State<CommunityPage>
     if (position != null && (position.slug != widget.slug || position.sort != requestedSort || position.origin != api?.origin)) {
       position = null;
       returnPosition = null;
+      savedPosition.value = null;
     }
     if (api == null) {
       returnPosition = null;
@@ -3015,6 +3044,7 @@ class _CommunityPageState extends State<CommunityPage>
       }
       if (!mounted || epoch != _readEpoch || widget.api != api) return;
       final foundPosition = position != null && [...pinned, ...items].any((item) => item['id'] == position!.id);
+      if (position != null && !foundPosition && recoveryError == null) savedPosition.value = null;
       returnPosition = null;
       pagesLoaded = pages;
       setState(() {
@@ -3045,6 +3075,7 @@ class _CommunityPageState extends State<CommunityPage>
     if (_readRoute?.isCurrent != true || next == sort || !['activity', 'new'].contains(next)) return;
     _readEpoch++;
     returnPosition = null;
+    savedPosition.value = null;
     topicKeys.clear();
     setState(() {
       sort = next;
@@ -3117,6 +3148,16 @@ class _CommunityPageState extends State<CommunityPage>
       userScrolling = true;
     } else if (notification is ScrollEndNotification) {
       final atEnd = userScrolling && notification.metrics.extentAfter <= 96;
+      if (userScrolling) {
+        final epoch = _readEpoch;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && epoch == _readEpoch && _readRoute?.isCurrent == true &&
+              !loading && currentTopics().isNotEmpty) {
+            rememberTopicPosition(currentTopics().first['id'] as int, onlySave: true);
+          }
+        });
+        WidgetsBinding.instance.scheduleFrame();
+      }
       userScrolling = false;
       if (atEnd) loadMore();
     }
@@ -3163,7 +3204,6 @@ class _CommunityPageState extends State<CommunityPage>
               child: ListView(
               key: const Key('community-topic-list'),
               controller: topicScroll,
-              restorationId: 'community-${widget.slug}-$sort',
               children: [
           if ((item['description'] as String?)?.isNotEmpty == true &&
               !(item['empty'] == true && item['description'] == '这个专题还没有公开主题。'))
@@ -5304,6 +5344,7 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAware, WidgetsBindingObserver, _PublicReadLifecycle<SearchPage> {
   final query = RestorableTextEditingController();
   final scope = RestorableString('all');
+  final savedPosition = RestorableStringN(null);
   final searchListKey = GlobalKey();
   final searchScroll = ScrollController();
   final resultKeys = <String, GlobalKey>{};
@@ -5313,6 +5354,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
   bool hasSearched = false;
   String? nextCursor;
   int pagesLoaded = 0;
+  bool userScrolling = false;
   ({String key, String query, String scope, String? origin, int pages, double offset})? returnPosition;
 
   @override
@@ -5324,6 +5366,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
     if (oldWidget.api != widget.api) {
       _readEpoch++;
       returnPosition = null;
+      savedPosition.value = null;
       resultKeys.clear();
       if (hasSearched) {
         runQuery();
@@ -5339,9 +5382,22 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
   void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
     registerForRestoration(scope, 'scope');
     registerForRestoration(query, 'query');
+    registerForRestoration(savedPosition, 'position');
+    try {
+      final value = jsonDecode(savedPosition.value ?? 'null');
+      if (value is Map && value['key'] is String && value['query'] is String && value['scope'] is String &&
+          (value['origin'] == null || value['origin'] is String) && value['pages'] is int &&
+          value['pages'] > 0 && value['pages'] <= 1000 && value['offset'] is num &&
+          (value['offset'] as num).isFinite && value['offset'] >= 0) {
+        returnPosition = (key: value['key'] as String, query: value['query'] as String, scope: value['scope'] as String,
+          origin: value['origin'] as String?, pages: value['pages'] as int, offset: (value['offset'] as num).toDouble());
+      } else { savedPosition.value = null; }
+    } catch (_) { savedPosition.value = null; }
     if (query.value.text.isNotEmpty) {
+      hasSearched = true;
+      final epoch = _readEpoch;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) runQuery();
+        if (mounted && epoch == _readEpoch && _readRoute?.isCurrent == true) runQuery(restorePosition: true);
       });
     }
   }
@@ -5350,6 +5406,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
   void dispose() {
     query.dispose();
     scope.dispose();
+    savedPosition.dispose();
     searchScroll.dispose();
     super.dispose();
   }
@@ -5359,7 +5416,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
   GlobalKey keyForResult(Map<String, dynamic> item) =>
       resultKeys.putIfAbsent(resultKey(item), () => GlobalKey());
 
-  void rememberPosition(Map<String, dynamic> selected) {
+  void rememberPosition(Map<String, dynamic> selected, {bool onlySave = false}) {
     final viewport = searchListKey.currentContext?.findRenderObject();
     var first = selected;
     if (viewport is RenderBox && viewport.hasSize) {
@@ -5373,9 +5430,12 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
       }
     }
     final api = widget.api ?? CommunityScope.of(context).api;
-    returnPosition = (key: resultKey(first), query: query.value.text.trim(), scope: scope.value,
+    final position = (key: resultKey(first), query: query.value.text.trim(), scope: scope.value,
       origin: api?.origin, pages: pagesLoaded < 1 ? 1 : pagesLoaded,
-      offset: searchScroll.hasClients ? searchScroll.offset : 0);
+      offset: searchScroll.hasClients ? searchScroll.offset : 0.0);
+    if (!onlySave) returnPosition = position;
+    savedPosition.value = jsonEncode({'key': position.key, 'query': position.query, 'scope': position.scope,
+      'origin': position.origin, 'pages': position.pages, 'offset': position.offset});
   }
 
   @override
@@ -5455,6 +5515,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
     if (!['all', 'problem', 'news', 'discussion'].contains(selected) || scope.value == selected) return;
     _readEpoch++;
     returnPosition = null;
+    savedPosition.value = null;
     resultKeys.clear();
     setState(() {
       scope.value = selected;
@@ -5473,6 +5534,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
   void editQuery(String value) {
     _readEpoch++;
     returnPosition = null;
+    savedPosition.value = null;
     resultKeys.clear();
     setState(() {
       items = const [];
@@ -5488,7 +5550,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
     final selected = scope.value;
     final epoch = ++_readEpoch;
     var position = restorePosition ? returnPosition : null;
-    if (!restorePosition) returnPosition = null;
+    if (!restorePosition) { returnPosition = null; savedPosition.value = null; }
     if (value.isEmpty) {
       returnPosition = null;
       setState(() {
@@ -5505,6 +5567,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
     if (position != null && (position.query != value || position.scope != selected || position.origin != api?.origin)) {
       position = null;
       returnPosition = null;
+      savedPosition.value = null;
     }
     if (api == null) {
       returnPosition = null;
@@ -5564,6 +5627,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
       if (!mounted || epoch != _readEpoch) return;
       pagesLoaded = pages;
       final foundPosition = position != null && found.any((item) => resultKey(item) == position!.key);
+      if (position != null && !foundPosition && recoveryError == null) savedPosition.value = null;
       returnPosition = null;
       setState(() {
         items = found;
@@ -5637,10 +5701,29 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('搜索')),
-      body: ListView(
+      body: NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.depth != 0) return false;
+        if (notification is ScrollStartNotification && notification.dragDetails != null) {
+          userScrolling = true;
+        } else if (notification is ScrollEndNotification) {
+          if (userScrolling) {
+            final epoch = _readEpoch;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && epoch == _readEpoch && _readRoute?.isCurrent == true &&
+                  hasSearched && items.isNotEmpty && !loading) {
+                rememberPosition(items.first, onlySave: true);
+              }
+            });
+            WidgetsBinding.instance.scheduleFrame();
+          }
+          userScrolling = false;
+        }
+        return false;
+      },
+      child: ListView(
         key: searchListKey,
         controller: searchScroll,
-        restorationId: 'search-results',
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
@@ -5709,7 +5792,7 @@ class _SearchPageState extends State<SearchPage> with RestorationMixin, RouteAwa
             ListTile(key: const Key('load-more-search'),
               title: Text(loading ? '正在加载…' : '加载更多'), onTap: loading ? null : loadMore),
         ],
-      ),
+      )),
     );
   }
 }
