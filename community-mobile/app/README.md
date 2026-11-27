@@ -44,10 +44,10 @@ flutter run -d windows
 
 ```shell
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-flutter build apk --debug
+flutter build apk --debug --dart-define=COMMUNITY_ORIGIN=http://10.0.2.2:8000
 ```
 
-APK 默认在 `build/app/outputs/flutter-apk/app-debug.apk`。真机需开启 USB 调试，并把 App 请求 origin 改成电脑局域网地址。仍没有 Mac / Xcode，iOS 模拟器与 TestFlight 见 `MAC_HANDOFF.md`。
+以上命令生成的模拟器演示 APK 在 `build/app/outputs/flutter-apk/app-debug.apk`。启动本机网站演示服务后，Android 模拟器通过 `10.0.2.2:8000` 访问电脑。没有指定 `COMMUNITY_ORIGIN` 的构建默认访问 `127.0.0.1:8000`，在 Android 上指设备自身，不会自动连接电脑网站；每次构建的地址以该次命令为准。仍没有 Mac / Xcode，iOS 模拟器与 TestFlight 见 `MAC_HANDOFF.md`。
 
 Android 模拟器通过 `10.0.2.2` 访问宿主机网站：
 
@@ -55,7 +55,7 @@ Android 模拟器通过 `10.0.2.2` 访问宿主机网站：
 flutter run -d emulator-5554 --dart-define=COMMUNITY_ORIGIN=http://10.0.2.2:8000
 ```
 
-Android 真机使用电脑的局域网地址，例如 `--dart-define=COMMUNITY_ORIGIN=http://192.168.1.20:8000`。不要把模拟器或真机地址写入源码。当前工作区生成的 debug APK 配置为 Android 模拟器地址；实体设备请按上述命令重新构建。
+Android 真机需开启 USB 调试，并使用手机能够访问的电脑局域网地址重新构建，例如 `flutter build apk --debug --dart-define=COMMUNITY_ORIGIN=http://192.168.1.20:8000`。电脑网站还须监听该局域网接口并允许相应连接；默认演示启动器只监听本机回环，不能直接供手机访问。不要把设备专用地址写入源码；实体设备网络尚待验收。
 
 回复和退回修订的提交或状态查询回执必须指向当前主题；回执不一致时保留待确认草稿，提示重试而不报告成功。检查及平台限制见 `../WINDOWS_WORKLOG_L100.md`。
 
