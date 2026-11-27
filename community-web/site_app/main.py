@@ -197,8 +197,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/discussions/{topic_id}", response_class=HTMLResponse)
     def page_discussion(topic_id: int, request: Request, postNumber: int | None = None):
+        from site_app.writes import _optional_user
+
         with _conn(request) as conn:
             item = discussion_detail(conn, _origin(request), topic_id, post_number=postNumber, forum_ok=_forum_ok(request))
+            user = _optional_user(conn, request)
+            if user is not None:
+                liked = {row['post_number'] for row in conn.execute(
+                    'SELECT post_number FROM likes WHERE user_id = ? AND topic_id = ?', (user['forum_user_id'], topic_id)
+                )}
+                for post in item['posts']:
+                    post['likedByViewer'] = post['postNumber'] in liked
         for post in item["posts"]:
             post["html"] = render_blocks(post["blocks"])
             post["reportIntent"] = "floor-report-" + secrets.token_hex(4)

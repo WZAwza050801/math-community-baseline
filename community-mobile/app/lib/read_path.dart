@@ -518,6 +518,12 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   int attachmentOperation = 0;
   String attachmentMessage = '';
   bool likeBusy = false;
+  bool? myLiked;
+  String likeStatus = 'idle';
+  String? likeOwner;
+  String? likeToken;
+  String? likeOrigin;
+  int likeReadSequence = 0;
   ModalRoute<dynamic>? observedRoute;
   final replyBody = RestorableTextEditingController();
   final replyExcerpt = RestorableString('');
@@ -593,6 +599,12 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
   void onSessionInvalidated() {
     if (!mounted) return;
     setState(() {
+      likeReadSequence++;
+      myLiked = null;
+      likeStatus = 'idle';
+      likeOwner = null;
+      likeToken = null;
+      likeOrigin = null;
       if (replyDiskLoading) {
         replyDiskEpoch++;
         replyDiskLoading = false;
@@ -1304,6 +1316,12 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
       loading = true;
       error = null;
       discussion = null;
+      likeReadSequence++;
+      myLiked = null;
+      likeStatus = 'idle';
+      likeOwner = null;
+      likeToken = null;
+      likeOrigin = null;
       attachmentOperation++;
       attachmentBusy = false;
       attachmentMessage = '';
@@ -1317,6 +1335,7 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         discussion = body;
         loading = false;
       });
+      unawaited(refreshMyLike());
     } on ApiException catch (exc) {
       if (!mounted || epoch != requestEpoch) return;
       setState(() {
@@ -1329,6 +1348,50 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
         loading = false;
         error = '讨论暂时不能读取，请重试。';
       });
+    }
+  }
+
+  Future<void> refreshMyLike() async {
+    final api = replyApi;
+    final token = api?.token;
+    final owner = _accountKey(api?.user);
+    final epoch = requestEpoch;
+    final sequence = ++likeReadSequence;
+    if (api == null || token == null || owner == null) {
+      if (mounted) setState(() { myLiked = null; likeStatus = 'idle'; likeOwner = null; likeToken = null; likeOrigin = null; });
+      return;
+    }
+    final server = api.origin;
+    bool current() => mounted && epoch == requestEpoch && likeReadSequence == sequence &&
+        identical(replyApi, api) && api.token == token && _accountKey(api.user) == owner && api.origin == server;
+    if (likeBusy) {
+      setState(() { myLiked = null; likeStatus = 'unavailable'; likeOwner = null; likeToken = null; likeOrigin = null; });
+      return;
+    }
+    setState(() { myLiked = null; likeStatus = 'loading'; likeOwner = null; likeToken = null; likeOrigin = null; });
+    try {
+      final result = await api.getMyDiscussionLikes(widget.topicId);
+      if (!current()) {
+        if (mounted && epoch == requestEpoch && likeReadSequence == sequence) {
+          setState(() { myLiked = null; likeStatus = 'unavailable'; });
+        }
+        return;
+      }
+      final ids = result['likedPostNumbers'];
+      if (result['topicId'] != widget.topicId || ids is! List ||
+          ids.any((item) => item is! int || item < 1) || ids.toSet().length != ids.length) {
+        setState(() { myLiked = null; likeStatus = 'unavailable'; });
+        return;
+      }
+      setState(() {
+        myLiked = ids.contains(widget.postNumber);
+        likeStatus = 'ready';
+        likeOwner = owner;
+        likeToken = token;
+        likeOrigin = server;
+      });
+    } catch (_) {
+      if (current()) setState(() { myLiked = null; likeStatus = 'unavailable'; });
     }
   }
 
@@ -1345,28 +1408,38 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
     final epoch = requestEpoch;
     bool current() => mounted && epoch == requestEpoch && identical(replyApi, api) &&
         api.token == token && _accountKey(api.user) == owner && api.origin == server;
-    setState(() => likeBusy = true);
+    var refreshStatus = false;
+    setState(() { likeBusy = true; likeReadSequence++; myLiked = null; likeStatus = 'loading'; likeOwner = null; likeToken = null; likeOrigin = null; });
     try {
       final result = await api.likeFloor(topicId: widget.topicId, postNumber: widget.postNumber, desired: desired);
       if (!mounted || !current()) return;
       final count = result['likeCount'];
       if (result['liked'] != desired || count is! int || count < 0) {
+        setState(() => likeStatus = 'unavailable');
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('操作结果无法核对，请重试相同操作。')));
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${desired ? '已赞同' : '已取消赞同'}第 ${widget.postNumber} 楼，当前赞同 $count。')));
+      refreshStatus = true;
       await reload();
     } on ApiException catch (error) {
       if (mounted && current()) {
+        setState(() => likeStatus = 'unavailable');
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
           error.status == 0 || error.status >= 500 ? '操作结果未确认，请重试相同操作。' : error.message)));
       }
     } catch (_) {
       if (mounted && current()) {
+        setState(() => likeStatus = 'unavailable');
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('操作结果未确认，请重试相同操作。')));
       }
     } finally {
-      if (mounted) setState(() => likeBusy = false);
+      if (mounted) {
+        setState(() => likeBusy = false);
+        if (refreshStatus && identical(replyApi, api) && api.token == token && _accountKey(api.user) == owner && api.origin == server && discussion != null) {
+          unawaited(refreshMyLike());
+        }
+      }
     }
   }
 
@@ -1591,7 +1664,8 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
             ListTile(
               key: const Key('like-floor'),
               title: Text('赞同第 ${widget.postNumber} 楼'),
-              subtitle: Text('当前赞同 ${target['likeCount'] ?? 0}'),
+              subtitle: Text('当前赞同 ${target['likeCount'] ?? 0}'
+                  '${likeStatus == 'ready' && likeOwner == _accountKey(replyApi?.user) && likeToken == replyApi?.token && likeOrigin == replyApi?.origin ? (myLiked == true ? ' · 你已赞同' : ' · 你尚未赞同') : likeStatus == 'unavailable' ? ' · 赞同状态暂不可用' : ''}'),
               onTap: likeBusy ? null : () => setFloorLike(true),
               trailing: TextButton(
                 key: const Key('unlike-floor'),

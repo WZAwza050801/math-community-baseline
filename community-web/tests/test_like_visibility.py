@@ -85,3 +85,45 @@ def test_old_web_form_cannot_apply_to_a_new_account(client):
     assert response.status_code == 403
     assert response.headers['cache-control'] == 'private, no-store'
     assert client.get('/api/v1/discussions/102?postNumber=3').json()['posts'][2]['likeCount'] == 0
+
+
+def test_private_like_state_is_per_account_no_store_and_public_data_stays_anonymous(client):
+    a = login(client, 'lin.an@campus.example')
+    b = login(client, 'qiao.bei@outside.example')
+    endpoint = '/api/v1/me/discussions/102/likes'
+    client.cookies.clear()
+    anonymous = client.get(endpoint)
+    assert anonymous.status_code == 401
+    assert anonymous.headers['cache-control'] == 'private, no-store'
+    assert client.post('/api/v1/discussions/102/posts/3/like', headers=a, json={'desired': True}).status_code == 200
+    mine = client.get(endpoint, headers=a)
+    assert mine.json() == {'topicId': 102, 'likedPostNumbers': [3]}
+    assert mine.headers['cache-control'] == 'private, no-store'
+    assert client.get(endpoint, headers=b).json() == {'topicId': 102, 'likedPostNumbers': []}
+    public = client.get('/api/v1/discussions/102', headers=a)
+    assert 'likedByViewer' not in public.text and 'likedPostNumbers' not in public.text
+    unavailable = client.get(endpoint, headers={**a, 'x-demo-forum': 'down'})
+    assert unavailable.status_code == 503 and unavailable.headers['cache-control'] == 'private, no-store'
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        db.execute("UPDATE posts SET state='withdrawn' WHERE topic_id=102 AND post_number=3")
+    assert client.get(endpoint, headers=a).json() == {'topicId': 102, 'likedPostNumbers': []}
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        db.execute("UPDATE topics SET visibility='private' WHERE id=102")
+    hidden = client.get(endpoint, headers=a)
+    assert hidden.status_code == 404 and hidden.headers['cache-control'] == 'private, no-store'
+
+
+def test_website_shows_only_the_current_account_like_state(client):
+    client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'}, follow_redirects=False)
+    first_page = client.get('/discussions/102')
+    assert '你尚未赞同这一楼' in first_page.text
+    csrf = re.search(r'name="likeCsrf" value="([^"]+)"', first_page.text).group(1)
+    assert client.post('/discussions/102/posts/3/like', data={'desired': '1', 'likeCsrf': csrf}, follow_redirects=False).status_code == 303
+    page = client.get('/discussions/102?postNumber=3')
+    floor = page.text.split('id="post-3"', 1)[1].split('</section>', 1)[0]
+    assert '你已赞同这一楼' in floor
+    assert page.headers['cache-control'] == 'private, no-store'
+    client.post('/login', data={'email': 'qiao.bei@outside.example', 'password': 'fixture-password'}, follow_redirects=False)
+    page_b = client.get('/discussions/102?postNumber=3')
+    floor_b = page_b.text.split('id="post-3"', 1)[1].split('</section>', 1)[0]
+    assert '你尚未赞同这一楼' in floor_b and '你已赞同这一楼' not in floor_b

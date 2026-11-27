@@ -246,6 +246,25 @@ def install(app: FastAPI) -> None:
             return JSONResponse(exc.body(), status_code=exc.status, headers={'Cache-Control': 'private, no-store'})
         return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
 
+    @app.get('/api/v1/me/discussions/{topic_id}/likes')
+    def my_discussion_likes(topic_id: int, request: Request):
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                if request.app.state.settings.demo_fixtures and request.headers.get('x-demo-forum', 'ok') == 'down':
+                    raise ApiError(503, 'forum_unavailable', '讨论暂时不能核对，请稍后再试。')
+                if not 1 <= topic_id <= 2**63 - 1 or _public_topic(conn, topic_id) is None:
+                    raise ApiError(404, 'not_found', '这个讨论已经撤下或不存在。')
+                rows = conn.execute(
+                    "SELECT l.post_number FROM likes l JOIN posts p ON p.topic_id = l.topic_id AND p.post_number = l.post_number "
+                    "WHERE l.user_id = ? AND l.topic_id = ? AND p.state = 'published' ORDER BY l.post_number",
+                    (user['forum_user_id'], topic_id),
+                ).fetchall()
+                body = {'topicId': topic_id, 'likedPostNumbers': [row['post_number'] for row in rows]}
+        except ApiError as exc:
+            return JSONResponse(exc.body(), status_code=exc.status, headers={'Cache-Control': 'private, no-store'})
+        return JSONResponse(body, headers={'Cache-Control': 'private, no-store'})
+
     @app.get("/api/v1/staff/topics")
     def staff_topics(request: Request):
         with _db(request) as conn:

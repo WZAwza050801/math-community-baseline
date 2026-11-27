@@ -27,6 +27,7 @@ void main() {
     final api = CommunityApi(origin: 'http://test', reportStore: FailingUnsentStore(), send: (_, path, _, _) async {
       if (path == '/api/v1/home') return {'news': bundle.news, 'topTopics': bundle.topTopics, 'topicsState': 'ok'};
       if (path == '/api/v1/discussions/102?postNumber=3') return bundle.discussion(102)!;
+      if (path == '/api/v1/me/discussions/102/likes') return {'topicId': 102, 'likedPostNumbers': <int>[]};
       throw ApiException(401, '登录已失效');
     })..token = 'token-a'..user = {'forumUserId': 'a'};
     await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));

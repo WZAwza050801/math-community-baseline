@@ -411,6 +411,10 @@ class CommunityApi {
     }, token);
   }
 
+  Future<Map<String, dynamic>> getMyDiscussionLikes(int topicId) {
+    return _send('GET', '/api/v1/me/discussions/$topicId/likes', null, token);
+  }
+
   Future<Map<String, dynamic>> decideReport({
     required String reportId,
     required String reason,

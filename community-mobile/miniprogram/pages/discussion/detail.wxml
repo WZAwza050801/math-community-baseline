@@ -30,6 +30,8 @@
         <button size="mini" data-number="{{post.postNumber}}" bindtap="copyFloorSource">复制本楼正文</button>
         <view class="floor-actions">
           <view class="meta">赞同 {{post.likeCount || 0}}</view>
+          <view wx:if="{{likeStatus === 'ready'}}" class="meta">{{post.myLiked ? '你已赞同' : '你尚未赞同'}}</view>
+          <view wx:elif="{{likeStatus === 'unavailable'}}" class="meta">赞同状态暂不可用</view>
           <button size="mini" disabled="{{likeBusy}}" data-number="{{post.postNumber}}" data-desired="1" bindtap="likeFloor">赞同这一楼</button>
           <button size="mini" disabled="{{likeBusy}}" data-number="{{post.postNumber}}" data-desired="0" bindtap="likeFloor">取消赞同</button>
           <view class="meta" data-number="{{post.postNumber}}" data-excerpt="{{post.excerpt}}" bindtap="question">提出质疑</view>

@@ -45,11 +45,15 @@ void main() {
           ['demo-image-1', 'demo-pdf-1']);
       expect((third['sourceMarkdown'] as String).contains('仍需紧性假设'), isTrue);
       expect(third['likeCount'], 1);
+      final myLikes = await api.getMyDiscussionLikes(102);
+      expect(myLikes['topicId'], 102);
+      expect(myLikes['likedPostNumbers'], contains(3));
       final duplicateLike = await api.likeFloor(topicId: 102, postNumber: 3, desired: true);
       expect(duplicateLike['likeCount'], 1);
       final unlike = await api.likeFloor(topicId: 102, postNumber: 3, desired: false);
       expect(unlike['liked'], false);
       expect(unlike['likeCount'], 0);
+      expect((await api.getMyDiscussionLikes(102))['likedPostNumbers'], isNot(contains(3)));
       final imagePost = (floor['posts'] as List).cast<Map<String, dynamic>>()
           .firstWhere((post) => post['postNumber'] == imageFloor);
       final image = publicAttachments(imagePost['attachments']).single;

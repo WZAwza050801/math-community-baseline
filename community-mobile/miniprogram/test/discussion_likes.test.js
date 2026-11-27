@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-function setup() {
+function setup({ autoLikeRead = true } = {}) {
   let definition;
   let stored = { token: 'token-a', server: 'http://127.0.0.1:8000', generation: 1, user: { forumUserId: 'user-a' } };
   let server = stored.server;
@@ -12,7 +12,11 @@ function setup() {
   global.wx = {
     getStorageSync: () => JSON.stringify(stored),
     setStorageSync: (_key, value) => { storageWrites++; stored = JSON.parse(value); },
-    request: options => { requests.push(options); },
+    request: options => {
+      if (autoLikeRead && options.url.endsWith('/likes')) {
+        options.success({ statusCode: 200, data: { topicId: 102, likedPostNumbers: [] } });
+      } else requests.push(options);
+    },
     navigateTo() {}
   };
   const modulePath = require.resolve('../pages/discussion/detail');
@@ -97,4 +101,51 @@ test('refresh does not allow an opposite action while the old request is unresol
   assert.equal(x.requests.length, 2);
   reply(x.requests[1], { liked: false, likeCount: 0 });
   await cancel;
+});
+
+test('private like state is read separately and not confused across accounts', async () => {
+  const x = setup({ autoLikeRead: false });
+  x.page.data.posts.push({ postNumber: 4, likeCount: 0 });
+  const pending = x.page.refreshMyLikes();
+  assert.match(x.requests[0].url, /\/api\/v1\/me\/discussions\/102\/likes$/);
+  reply(x.requests[0], { topicId: 102, likedPostNumbers: [3] });
+  await pending;
+  assert.equal(x.page.data.likeStatus, 'ready');
+  assert.equal(x.page.data.posts[0].myLiked, true);
+  assert.equal(x.page.data.posts[1].myLiked, false);
+  const old = x.page.refreshMyLikes();
+  x.switchAccount();
+  reply(x.requests[1], { topicId: 102, likedPostNumbers: [3] });
+  await old;
+  assert.notEqual(x.page.data.likeStatus, 'ready');
+});
+
+test('missing or stale private-state responses never invent an unlike state', async () => {
+  const x = setup({ autoLikeRead: false });
+  const pending = x.page.refreshMyLikes();
+  x.requests[0].success({ statusCode: 404, data: { error: { message: '旧服务' } } });
+  await pending;
+  assert.equal(x.page.data.likeStatus, 'unavailable');
+  assert.equal(x.page.data.posts[0].myLiked, undefined);
+  const older = x.page.refreshMyLikes();
+  const action = x.page.likeFloor(event('1'));
+  reply(x.requests[1], { topicId: 102, likedPostNumbers: [] });
+  await older;
+  assert.notEqual(x.page.data.likeStatus, 'ready');
+  reply(x.requests[2], { liked: true, likeCount: 1 });
+  await action;
+  assert.equal(x.page.data.likeStatus, 'loading');
+  reply(x.requests[3], { topicId: 102, likedPostNumbers: [3] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(x.page.data.posts[0].myLiked, true);
+});
+
+test('a failed stale private read clears loading after account switch', async () => {
+  const x = setup({ autoLikeRead: false });
+  const pending = x.page.refreshMyLikes();
+  x.switchAccount();
+  x.requests[0].fail(new Error('network unavailable'));
+  await pending;
+  assert.equal(x.page.data.likeStatus, 'unavailable');
+  assert.equal(x.page.data.posts[0].myLiked, undefined);
 });

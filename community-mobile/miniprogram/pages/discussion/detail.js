@@ -18,12 +18,13 @@ function positiveId(value) {
 }
 
 Page({
-  data: { ...discussionView(null), showNewsFallback: false, attachmentBusy: false, likeBusy: false },
+  data: { ...discussionView(null), showNewsFallback: false, attachmentBusy: false, likeBusy: false, likeStatus: 'idle' },
   ...readLifecycle(
     (page) => {
       page.attachmentSequence = (page.attachmentSequence || 0) + 1;
       page.attachmentInFlight = false;
-      return { title: "", posts: [], targetState: "loading", targetPostNumber: page.postNumber, problemUid: "", problemUids: [], message: "", notice: "", attachmentBusy: false, likeBusy: Boolean(page.likeInFlight) };
+      page.likeStatusSequence = (page.likeStatusSequence || 0) + 1;
+      return { title: "", posts: [], targetState: "loading", targetPostNumber: page.postNumber, problemUid: "", problemUids: [], message: "", notice: "", attachmentBusy: false, likeBusy: Boolean(page.likeInFlight), likeStatus: 'idle' };
     },
     { ...discussionView(null, "数据来源已变化，请重试。"), notice: "" }
   ),
@@ -77,6 +78,42 @@ Page({
         wx.pageScrollTo({ selector: `#post-${this.postNumber}`, duration: 0 });
       }
     });
+    void this.refreshMyLikes();
+  },
+  async refreshMyLikes() {
+    const sequence = this.likeStatusSequence = (this.likeStatusSequence || 0) + 1;
+    const epoch = this.readEpoch;
+    const server = origin();
+    const clear = () => (this.data.posts || []).map(({ myLiked, ...post }) => post);
+    this.setData({ posts: clear(), likeStatus: 'idle' });
+    if (!this.readVisible || this.data.readLoading || fixtureMode() || !this.topicId || !(this.data.posts || []).length) return;
+    if (this.likeInFlight) { this.setData({ likeStatus: 'unavailable' }); return; }
+    let session;
+    try { session = loadSession(); } catch (_) { this.setData({ likeStatus: 'unavailable' }); return; }
+    if (!session?.token || !session.user?.forumUserId) return;
+    const current = () => {
+      try {
+        if (!this.readVisible || this.readEpoch !== epoch || this.likeStatusSequence !== sequence || origin() !== server) return false;
+        const next = loadSession();
+        return next?.token === session.token && next.generation === session.generation && next.user?.forumUserId === session.user.forumUserId;
+      } catch (_) { return false; }
+    };
+    this.setData({ likeStatus: 'loading' });
+    try {
+      const result = await request(`/api/v1/me/discussions/${this.topicId}/likes`);
+      if (!current()) {
+        if (this.readVisible && this.readEpoch === epoch && this.likeStatusSequence === sequence) this.setData({ likeStatus: 'unavailable' });
+        return;
+      }
+      const ids = result.body?.likedPostNumbers;
+      if (!result.ok || result.body?.topicId !== this.topicId || !Array.isArray(ids) ||
+          ids.some(id => !Number.isSafeInteger(id) || id < 1) || new Set(ids).size !== ids.length) {
+        this.setData({ likeStatus: 'unavailable' });
+        return;
+      }
+      const liked = new Set(ids);
+      this.setData({ posts: (this.data.posts || []).map(post => ({ ...post, myLiked: liked.has(Number(post.postNumber)) })), likeStatus: 'ready' });
+    } catch (_) { if (current()) this.setData({ likeStatus: 'unavailable' }); }
   },
   openProblem(event) {
     const uid = event.currentTarget.dataset.uid;
@@ -227,6 +264,8 @@ Page({
     }
     const server = origin();
     const operation = this.likeSequence = (this.likeSequence || 0) + 1;
+    this.likeStatusSequence = (this.likeStatusSequence || 0) + 1;
+    let refreshStatus = false;
     const current = () => {
       try {
         if (!this.readVisible || epoch !== this.readEpoch || this.likeSequence !== operation || origin() !== server) return false;
@@ -236,31 +275,35 @@ Page({
       } catch (_) { return false; }
     };
     this.likeInFlight = true;
-    this.setData({ likeBusy: true, notice: '' });
+    this.setData({ likeBusy: true, likeStatus: 'loading', notice: '' });
     try {
       const result = await request(`/api/v1/discussions/${this.topicId}/posts/${postNumber}/like`, {
         method: "POST", json: { desired }
       });
       if (!current()) return;
       if (!result.ok) {
-        this.setData({ notice: result.status === 0 || result.status >= 500
+        this.setData({ likeStatus: 'unavailable', notice: result.status === 0 || result.status >= 500
           ? '操作结果未确认，请重试相同操作。'
           : (result.error && result.error.message) || '操作未完成，请重试。' });
         return;
       }
       if (result.body?.liked !== desired || !Number.isSafeInteger(result.body?.likeCount) || result.body.likeCount < 0) {
-        this.setData({ notice: '操作结果无法核对，请重试相同操作。' });
+        this.setData({ likeStatus: 'unavailable', notice: '操作结果无法核对，请重试相同操作。' });
         return;
       }
       const posts = (this.data.posts || []).map((post) => Number(post.postNumber) === postNumber
         ? { ...post, likeCount: result.body.likeCount } : post);
       this.setData({ posts, notice: `${desired ? '已赞同' : '已取消赞同'}第 ${postNumber} 楼，当前赞同 ${result.body.likeCount}。` });
+      refreshStatus = true;
     } catch (_) {
-      if (current()) this.setData({ notice: '操作结果未确认，请重试相同操作。' });
+      if (current()) this.setData({ likeStatus: 'unavailable', notice: '操作结果未确认，请重试相同操作。' });
     } finally {
       if (this.likeSequence === operation) {
         this.likeInFlight = false;
-        if (this.readVisible) this.setData({ likeBusy: false });
+        if (this.readVisible) {
+          this.setData({ likeBusy: false });
+          if (refreshStatus && current()) void this.refreshMyLikes();
+        }
       }
     }
   },

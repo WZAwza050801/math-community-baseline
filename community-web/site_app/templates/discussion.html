@@ -49,6 +49,7 @@
         <span>赞同 {{ post.likeCount }}</span>
       </p>
       {% if viewer %}
+      <p class="meta">{% if post.likedByViewer %}你已赞同这一楼{% else %}你尚未赞同这一楼{% endif %}</p>
       <form method="post" action="/discussions/{{ item.topic.id }}/posts/{{ post.postNumber }}/like">
         <input type="hidden" name="likeCsrf" value="{{ likeCsrf }}">
         <button type="submit" name="desired" value="1">赞同这一楼</button>
