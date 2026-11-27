@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "topic_kind.html" import topic_kind %}
 {% block title %}我的发表 · 数学社区{% endblock %}
 {% block head %}{% include "math_assets.html" %}{% endblock %}
 {% block body %}
@@ -8,7 +9,7 @@
   {% if message %}<p>{{ message }}</p>{% endif %}
   <ul>
     {% for topic in topics %}
-    <li>{{ topic.title }}，{{ topic.label }}{% if topic.reviewReason %}。退回理由：{{ topic.reviewReason }}{% endif %}
+    <li>{{ topic.title }}{% if topic.topicKind %} · {{ topic_kind(topic.topicKind) }}{% endif %}，{{ topic.label }}{% if topic.reviewReason %}。退回理由：{{ topic.reviewReason }}{% endif %}
       {% if topic.state == "needs_revision" %}
       <form class="stack" method="post" action="/discussions/{{ topic.topicId }}/revisions">
         <input type="hidden" name="expectedVersion" value="{{ topic.version }}">

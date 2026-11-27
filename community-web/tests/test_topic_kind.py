@@ -1,4 +1,5 @@
 import sqlite3
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -79,3 +80,46 @@ def test_migration_preserves_old_topics_without_inventing_kind(tmp_path):
     init_db(path)
     with sqlite3.connect(path) as conn:
         assert conn.execute('SELECT title, topic_kind FROM topics WHERE id = 42').fetchone() == ('旧主题', None)
+
+
+def test_website_can_choose_and_display_topic_kind_without_losing_failed_draft(client):
+    assert client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'},
+                       follow_redirects=False).status_code == 303
+    page = client.get('/communities/number-theory/compose')
+    assert 'name="topicKind"' in page.text
+    csrf = re.search(r'name="writeCsrf" value="([^"]+)"', page.text).group(1)
+    base = {'title': '分类测试问题', 'problemUid': '', 'topicKind': 'new_question',
+            'writeCsrf': csrf, 'intentId': 'html-topic-kind'}
+    failed = client.post('/communities/number-theory/compose', data={**base, 'sourceMarkdown': ''})
+    assert failed.status_code == 422
+    assert re.search(r'<option value="new_question"\s+selected', failed.text)
+    assert '分类测试问题' in failed.text
+    created = client.post('/communities/number-theory/compose', data={**base, 'sourceMarkdown': '问题的合成陈述。'},
+                          follow_redirects=False)
+    assert created.status_code == 303
+    mine = client.get('/api/v1/me/posts').json()['topics']
+    item = next(row for row in mine if row['title'] == '分类测试问题')
+    assert item['topicKind'] == 'new_question'
+    assert '新问题' in client.get('/account/posts').text
+    assert client.get(f"/discussions/{item['topicId']}").status_code == 404
+    staff = login(client, 's1@campus.example')
+    assert client.post(f"/api/v1/staff/topics/{item['topicId']}/decision", headers=staff,
+                       json={'action': 'approve', 'reason': '合成审核', 'expectedVersion': 1,
+                             'intentId': 'approve-html-topic-kind'}).status_code == 200
+    assert '新问题' in client.get(f"/discussions/{item['topicId']}").text
+    assert '新问题' in client.get('/communities/number-theory?sort=new').text
+
+
+def test_website_hides_kind_picker_when_older_server_cannot_save_it(client, monkeypatch):
+    import site_app.writes as writes
+
+    original = writes._html
+
+    def old_process(request, name, context, status=200):
+        context.pop('topicKindSupported', None)
+        return original(request, name, context, status=status)
+
+    monkeypatch.setattr(writes, '_html', old_process)
+    page = client.get('/communities/number-theory/compose')
+    assert 'name="topicKind"' not in page.text
+    assert '当前服务尚未加载主题类型功能' in page.text

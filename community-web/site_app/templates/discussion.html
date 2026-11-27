@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "topic_kind.html" import topic_kind %}
 {% block title %}{{ item.topic.title }} · 数学社区{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
@@ -14,6 +15,7 @@
   </p>
   <header class="thread-head">
     <h1>{{ item.topic.title }}</h1>
+    {% if item.topic.topicKind %}<p class="meta">{{ topic_kind(item.topic.topicKind) }}</p>{% endif %}
     <p><a class="board" href="/communities/{{ item.topic.communitySlug }}">{{ item.topic.communityName }}</a></p>
     {% for uid in item.problemUids %}
     <p><a href="/problems/{{ uid }}">相关问题 {{ uid }}</a></p>

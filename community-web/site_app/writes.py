@@ -952,13 +952,15 @@ def install(app: FastAPI) -> None:
     def compose_page(request: Request, slug: str):
         with _db(request) as conn:
             community = _public_community(conn, slug)
-        return _html(request, "compose.html", {"community": community, "intent": _new_intent(), "title": "", "problemUid": "", "body": ""})
+        return _html(request, "compose.html", {"community": community, "intent": _new_intent(), "title": "", "problemUid": "", "body": "", "topicKindSupported": True})
 
     @app.post("/communities/{slug}/compose")
     async def compose_form(request: Request, slug: str):
         payload = await _body(request)
         csrf = payload.pop("writeCsrf", "")
         image_id = str(payload.pop("attachmentId", ""))
+        if payload.get("topicKind") == "":
+            payload.pop("topicKind")
         if image_id:
             payload["attachmentIds"] = [image_id]
         payload["communityId"] = slug
@@ -979,6 +981,8 @@ def install(app: FastAPI) -> None:
                     "intent": str(payload.get("intentId") or _new_intent()),
                     "title": payload.get("title", ""),
                     "problemUid": payload.get("problemUid", ""),
+                    "topicKind": payload.get("topicKind", ""),
+                    "topicKindSupported": True,
                     "body": payload.get("sourceMarkdown", ""),
                     "attachmentId": image_id,
                 },

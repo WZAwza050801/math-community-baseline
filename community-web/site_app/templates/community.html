@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "topic_kind.html" import topic_kind %}
 {% block title %}{{ item.name }} · 数学社区{% endblock %}
 {% block body %}
 <div class="wrap reading">
@@ -22,14 +23,14 @@
     {% if item.pinned %}
     {% for topic in item.pinned %}
     <div class="topic-row">
-      <a class="title-link" href="/discussions/{{ topic.id }}">{{ topic.title }}</a>
+      <a class="title-link" href="/discussions/{{ topic.id }}">{{ topic.title }}</a>{% if topic.topicKind %} <span class="meta">{{ topic_kind(topic.topicKind) }}</span>{% endif %}
       <a class="side" href="/communities/{{ item.slug }}">置顶 · {{ item.name }}</a>
     </div>
     {% endfor %}
     {% endif %}
     {% for topic in item["items"] %}
     <div class="topic-row">
-      <a class="title-link" href="/discussions/{{ topic.id }}">{{ topic.title }}</a>
+      <a class="title-link" href="/discussions/{{ topic.id }}">{{ topic.title }}</a>{% if topic.topicKind %} <span class="meta">{{ topic_kind(topic.topicKind) }}</span>{% endif %}
       <a class="side" href="/communities/{{ item.slug }}">{{ item.name }}</a>
     </div>
     {% endfor %}
