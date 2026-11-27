@@ -57,7 +57,9 @@
         <button type="submit" name="desired" value="1">赞同这一楼</button>
         <button type="submit" name="desired" value="0">取消赞同</button>
       </form>
+      {% if reportCsrfSupported | default(false) and reportCsrf | default('') %}
       <form class="stack" method="post" action="/discussions/{{ item.topic.id }}/report">
+        <input type="hidden" name="reportCsrf" value="{{ reportCsrf }}">
         <input type="hidden" name="intentId" value="{{ post.reportIntent }}">
         <input type="hidden" name="postNumber" value="{{ post.postNumber }}">
         <label>举报这一楼
@@ -70,6 +72,9 @@
         <label>说明 <input name="note" required></label>
         <button type="submit">提交举报</button>
       </form>
+      {% else %}
+      <p class="state error">当前服务尚未加载举报保护，请保存当前内容后重启本机演示。</p>
+      {% endif %}
       <form method="post" action="/account/blocks">
         <input type="hidden" name="handle" value="{{ post.author.handle }}">
         <input type="hidden" name="next" value="/discussions/{{ item.topic.id }}#post-{{ post.postNumber }}">

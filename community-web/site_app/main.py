@@ -215,7 +215,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for post in item["posts"]:
             post["html"] = render_blocks(post["blocks"])
             post["reportIntent"] = "floor-report-" + secrets.token_hex(4)
-        response = _page(request, "discussion.html", {"item": item})
+        response = _page(request, "discussion.html", {"item": item, "reportCsrfSupported": True})
         response.headers["Cache-Control"] = "private, no-store" if request.cookies.get('session') or request.headers.get('authorization') else "no-store"
         return response
 
@@ -350,6 +350,7 @@ def _page(request: Request, name: str, context: dict):
         if name == 'discussion.html':
             user = _optional_user(conn, request)
             context['likeCsrf'] = user['csrf'] if user is not None else ''
+            context['reportCsrf'] = user['csrf'] if user is not None else ''
     return templates.TemplateResponse(request, name, context)
 
 

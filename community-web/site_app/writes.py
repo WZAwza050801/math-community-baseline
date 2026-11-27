@@ -301,6 +301,8 @@ def install(app: FastAPI) -> None:
         payload = await _body(request)
         with _db(request) as conn:
             user = _require_user(conn, request)
+            if not request.headers.get("authorization", "").lower().startswith("bearer "):
+                _check_staff_csrf(user, {"csrf": request.headers.get("x-csrf-token")})
             return _run(conn, lambda: _report(conn, user, payload))
 
     @app.post("/api/v1/staff/decisions")
@@ -1036,10 +1038,14 @@ def install(app: FastAPI) -> None:
     @app.post("/discussions/{topic_id}/report")
     async def report_form(request: Request, topic_id: int):
         payload = await _body(request)
+        csrf = payload.pop('reportCsrf', '')
         payload["topicId"] = topic_id
+        session_verified = False
         try:
             with _db(request) as conn:
                 user = _require_user(conn, request)
+                _check_staff_csrf(user, {'csrf': csrf}, '会话已变更，说明已保留；请核对当前账号后再次提交。')
+                session_verified = True
                 result = _run(conn, lambda: _report(conn, user, payload))
         except ApiError as exc:
             intent = str(payload.get("intentId") or "")
@@ -1054,6 +1060,8 @@ def install(app: FastAPI) -> None:
                 "note": payload.get("note", ""), "ruleCode": payload.get("ruleCode", ""),
                 "intent": intent if INTENT.fullmatch(intent) else _new_intent(),
                 "conflict": exc.code == "intent_conflict", "previousReportId": previous,
+                "reportCsrfSupported": True, "reportCsrf": csrf if session_verified else '',
+                "sessionUnverified": not session_verified,
             }, status=exc.status)
             response.headers["Cache-Control"] = "private, no-store"
             return response

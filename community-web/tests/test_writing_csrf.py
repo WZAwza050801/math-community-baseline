@@ -167,3 +167,67 @@ def test_old_server_hides_revision_form_but_preserves_original_text(client, monk
     assert '当前服务尚未加载修订保护' in page.text
     assert '原来的合成正文' in page.text
     assert 'name="sourceMarkdown"' not in page.text
+
+
+def report_csrf(page):
+    assert page.headers['cache-control'] == 'private, no-store'
+    return re.search(r'name="reportCsrf" value="([^"]+)"', page.text).group(1)
+
+
+def test_report_form_rejects_changed_session_and_preserves_private_note(client):
+    login(client, 'lin.an@campus.example')
+    old_csrf = report_csrf(client.get('/discussions/102?postNumber=2'))
+    data = {'postNumber': '2', 'ruleCode': 'abuse', 'note': '合成举报 <私有说明>', 'intentId': 'csrf-report-form-01'}
+    missing = client.post('/discussions/102/report', data=data)
+    assert missing.status_code == 403 and '合成举报 &lt;私有说明&gt;' in missing.text
+    assert 'name="reportCsrf"' not in missing.text
+    assert missing.headers['cache-control'] == 'private, no-store'
+    client.post('/logout', follow_redirects=False)
+    expired = client.post('/discussions/102/report', data={**data, 'reportCsrf': old_csrf})
+    assert expired.status_code == 401 and '合成举报 &lt;私有说明&gt;' in expired.text
+    login(client, 'qiao.bei@outside.example')
+    changed = client.post('/discussions/102/report', data={**data, 'reportCsrf': old_csrf})
+    assert changed.status_code == 403 and '合成举报 &lt;私有说明&gt;' in changed.text
+    assert '请核对当前账号' in changed.text and '再次提交举报' not in changed.text
+    assert '讨论 102 第 2 楼' in changed.text and '辱骂或人身攻击' in changed.text
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        assert db.execute('SELECT COUNT(*) FROM reports WHERE intent_id=?', (data['intentId'],)).fetchone()[0] == 0
+    login(client, 'lin.an@campus.example')
+    new_csrf = report_csrf(client.get('/discussions/102?postNumber=2'))
+    first = client.post('/discussions/102/report', data={**data, 'reportCsrf': new_csrf}, follow_redirects=False)
+    assert first.status_code == 303
+    login(client, 'lin.an@campus.example')
+    next_csrf = report_csrf(client.get('/discussions/102?postNumber=2'))
+    retry = client.post('/discussions/102/report', data={**data, 'reportCsrf': next_csrf}, follow_redirects=False)
+    assert retry.status_code == 303 and retry.headers['location'] == first.headers['location']
+    with sqlite3.connect(client.app.state.settings.db_path) as db:
+        assert db.execute('SELECT reporter_id, COUNT(*) FROM reports WHERE intent_id=?', (data['intentId'],)).fetchone() == ('user-a', 1)
+
+
+def test_report_api_cookie_needs_csrf_and_bearer_retry_is_compatible(client):
+    author = login(client, 'lin.an@campus.example')
+    token = csrf(client.get('/communities/number-theory/compose'))
+    data = {'topicId': 102, 'postNumber': 2, 'ruleCode': 'spam', 'note': 'API 合成说明', 'intentId': 'csrf-report-api-01'}
+    assert client.post('/api/v1/reports', json=data).status_code == 403
+    assert client.post('/api/v1/reports', json=data, headers={'X-CSRF-Token': 'bad'}).status_code == 403
+    first = client.post('/api/v1/reports', json=data, headers={'X-CSRF-Token': token})
+    assert first.status_code == 200
+    retry = client.post('/api/v1/reports', json=data, headers={'Authorization': 'Bearer ' + author})
+    assert retry.status_code == 200 and retry.json() == first.json()
+
+
+def test_old_server_hides_report_form(client, monkeypatch):
+    import site_app.main as main
+
+    login(client, 'lin.an@campus.example')
+    original = main._page
+
+    def old_process(request, name, context):
+        if name == 'discussion.html':
+            context.pop('reportCsrfSupported', None)
+        return original(request, name, context)
+
+    monkeypatch.setattr(main, '_page', old_process)
+    page = client.get('/discussions/102?postNumber=2')
+    assert '当前服务尚未加载举报保护' in page.text
+    assert 'name="reportCsrf"' not in page.text

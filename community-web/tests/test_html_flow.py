@@ -8,6 +8,11 @@ from fastapi.testclient import TestClient
 from site_app.main import create_app
 
 
+def report_token(client):
+    page = client.get('/discussions/102?postNumber=2')
+    return re.search(r'name="reportCsrf" value="([^"]+)"', page.text).group(1)
+
+
 def test_archive_editor_form_requires_current_server_capability(client, monkeypatch):
     import site_app.writes as writes
 
@@ -32,7 +37,7 @@ def test_staff_can_set_posting_restriction_in_form_and_subject_sees_it(client):
 
     login_as('lin.an@campus.example')
     assert client.post('/discussions/102/report', data={'postNumber': '2', 'ruleCode': 'abuse', 'note': '测试',
-                       'intentId': 'html-limit-report'}, follow_redirects=False).status_code == 303
+                       'intentId': 'html-limit-report', 'reportCsrf': report_token(client)}, follow_redirects=False).status_code == 303
     with sqlite3.connect(client.app.state.settings.db_path) as conn:
         report_id = conn.execute("SELECT id FROM reports WHERE intent_id = 'html-limit-report'").fetchone()[0]
     login_as('s1@campus.example')
@@ -66,7 +71,8 @@ def test_staff_moderation_ui_report_and_independent_appeal(client):
     login_as('lin.an@campus.example')
     assert client.get('/staff/moderation').status_code == 403
     submitted = client.post('/discussions/102/report', data={
-        'postNumber': '2', 'ruleCode': 'abuse', 'note': '私有举报 <脚本>', 'intentId': 'html-mod-report-01'
+        'postNumber': '2', 'ruleCode': 'abuse', 'note': '私有举报 <脚本>', 'intentId': 'html-mod-report-01',
+        'reportCsrf': report_token(client)
     }, follow_redirects=False)
     assert submitted.status_code == 303
     with sqlite3.connect(client.app.state.settings.db_path) as conn:
@@ -91,7 +97,8 @@ def test_staff_moderation_ui_report_and_independent_appeal(client):
 
     login_as('lin.an@campus.example')
     assert client.post('/discussions/102/report', data={
-        'postNumber': '4', 'ruleCode': 'spam', 'note': '另一项处理', 'intentId': 'html-mod-report-02'
+        'postNumber': '4', 'ruleCode': 'spam', 'note': '另一项处理', 'intentId': 'html-mod-report-02',
+        'reportCsrf': report_token(client)
     }, follow_redirects=False).status_code == 303
     with sqlite3.connect(client.app.state.settings.db_path) as conn:
         second_report = conn.execute("SELECT id FROM reports WHERE intent_id = 'html-mod-report-02'").fetchone()[0]
@@ -188,7 +195,8 @@ def test_staff_navigation_stays_compatible_with_older_running_server():
 def test_staff_moderation_rejects_bad_input_and_serializes_competing_decisions(client):
     client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'})
     client.post('/discussions/102/report', data={
-        'postNumber': '2', 'ruleCode': 'spam', 'note': '隔离举报', 'intentId': 'html-mod-race-report'
+        'postNumber': '2', 'ruleCode': 'spam', 'note': '隔离举报', 'intentId': 'html-mod-race-report',
+        'reportCsrf': report_token(client)
     }, follow_redirects=False)
     with sqlite3.connect(client.app.state.settings.db_path) as conn:
         report_id = conn.execute("SELECT id FROM reports WHERE intent_id = 'html-mod-race-report'").fetchone()[0]
@@ -230,7 +238,8 @@ def test_staff_moderation_rejects_bad_input_and_serializes_competing_decisions(c
 def test_closing_a_report_does_not_deduct_points(client):
     client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'})
     client.post('/discussions/102/report', data={
-        'postNumber': '2', 'ruleCode': 'spam', 'note': '合成报告', 'intentId': 'html-mod-close-report'
+        'postNumber': '2', 'ruleCode': 'spam', 'note': '合成报告', 'intentId': 'html-mod-close-report',
+        'reportCsrf': report_token(client)
     }, follow_redirects=False)
     with sqlite3.connect(client.app.state.settings.db_path) as conn:
         report_id = conn.execute("SELECT id FROM reports WHERE intent_id = 'html-mod-close-report'").fetchone()[0]
@@ -254,7 +263,8 @@ def test_closing_a_report_does_not_deduct_points(client):
 
 def test_report_receipt_is_private_idempotent_and_does_not_claim_validity(client):
     client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'})
-    payload = {'postNumber': '2', 'ruleCode': 'abuse', 'note': '私密说明 <不要公开>', 'intentId': 'html-receipt-01'}
+    payload = {'postNumber': '2', 'ruleCode': 'abuse', 'note': '私密说明 <不要公开>', 'intentId': 'html-receipt-01',
+               'reportCsrf': report_token(client)}
     first = client.post('/discussions/102/report', data=payload, follow_redirects=False)
     second = client.post('/discussions/102/report', data=payload, follow_redirects=False)
     assert first.status_code == second.status_code == 303
@@ -297,7 +307,7 @@ def test_report_receipt_is_private_idempotent_and_does_not_claim_validity(client
 
 def test_reporter_notification_is_private_and_clear_without_a_target(client):
     client.post('/login', data={'email':'lin.an@campus.example','password':'fixture-password'})
-    reported = client.post('/api/v1/reports', json={'topicId':102,'postNumber':2,'ruleCode':'abuse',
+    reported = client.post('/api/v1/reports', headers={'X-CSRF-Token': report_token(client)}, json={'topicId':102,'postNumber':2,'ruleCode':'abuse',
         'note':'合成备注','intentId':'l119-html-report'})
     report_id = reported.json()['reportId']
     client.post('/login', data={'email':'s1@campus.example','password':'fixture-password'})
@@ -323,12 +333,15 @@ def test_reporter_notification_is_private_and_clear_without_a_target(client):
 
 def test_report_validation_retains_note_and_original_request_identifier(client):
     client.post('/login', data={'email': 'lin.an@campus.example', 'password': 'fixture-password'})
-    payload = {'postNumber': '2', 'ruleCode': 'invalid', 'note': '待修改 <说明>', 'intentId': 'html-report-invalid-01'}
+    payload = {'postNumber': '2', 'ruleCode': 'invalid', 'note': '待修改 <说明>', 'intentId': 'html-report-invalid-01',
+               'reportCsrf': report_token(client)}
     error = client.post('/discussions/102/report', data=payload)
     assert error.status_code == 422
     assert error.headers['cache-control'] == 'private, no-store'
     assert '待修改 &lt;说明&gt;' in error.text
     assert 'value="html-report-invalid-01"' in error.text
+    assert f'name="reportCsrf" value="{payload["reportCsrf"]}"' in error.text
+    assert '再次提交举报' in error.text
     corrected = client.post('/discussions/102/report', data={**payload, 'ruleCode': 'abuse'}, follow_redirects=False)
     assert corrected.status_code == 303
     assert corrected.headers['location'].startswith('/account/reports/')
