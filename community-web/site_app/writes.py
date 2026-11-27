@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
@@ -21,6 +21,7 @@ from site_app.db import hash_password, reindex
 from site_app.errors import ApiError
 from site_app.image_uploads import MAX_UPLOAD_BYTES, normalize_png
 from site_app.read_api import _basis_source_available, _public_floor, _public_topic, derived_overall, problem_detail, problem_list
+from site_app.textutil import parse_blocks, render_blocks
 
 _pages = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 STATE_LABELS = {
@@ -289,6 +290,8 @@ def install(app: FastAPI) -> None:
         with _db(request) as conn:
             user = _require_user(conn, request)
             _require_role(user, "staff")
+            if not request.headers.get("authorization", "").lower().startswith("bearer "):
+                _check_staff_csrf(user, {"csrf": request.headers.get("x-csrf-token")})
             return _run(conn, lambda: _review_topic(conn, user, topic_id, payload))
 
     @app.post("/api/v1/reports")
@@ -988,7 +991,7 @@ def install(app: FastAPI) -> None:
                 },
                 status=exc.status,
             )
-        return RedirectResponse("/account/posts?message=证明已提交", status_code=303)
+        return RedirectResponse("/account/posts?message=主题已提交", status_code=303)
 
     @app.get("/discussions/{topic_id}/reply")
     def reply_page(request: Request, topic_id: int, postNumber: int = 3):
@@ -1125,9 +1128,47 @@ def install(app: FastAPI) -> None:
             if user is None or "staff" not in set(json.loads(user["roles"])):
                 raise ApiError(403, "forbidden", "没有审核权限。")
             rows = conn.execute(
-                "SELECT id, title, state, version FROM topics WHERE state = 'pending' ORDER BY id"
+                "SELECT t.id, t.title, t.state, t.version, t.topic_kind, u.nickname, p.source_markdown "
+                "FROM topics t LEFT JOIN users u ON u.forum_user_id = t.author_id "
+                "LEFT JOIN posts p ON p.topic_id = t.id AND p.post_number = 1 AND p.state = 'pending' "
+                "WHERE t.state = 'pending' ORDER BY t.id"
             ).fetchall()
-        return _html(request, "staff.html", {"items": [dict(row) for row in rows], "intent": _new_intent()})
+            items = []
+            for row in rows:
+                item = dict(row)
+                source = item.pop('source_markdown')
+                item['body_html'] = render_blocks(parse_blocks(source)) if source is not None else None
+                item['attachments'] = [dict(image) for image in conn.execute(
+                    "SELECT id, name FROM attachments WHERE topic_id = ? AND post_number = 1 AND state = 'published' ORDER BY id",
+                    (item['id'],),
+                )]
+                items.append(item)
+        response = _html(request, "staff.html", {"items": items, "intent": _new_intent(), "csrf": user['csrf'],
+                                                  "reviewDetailsSupported": True})
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
+    @app.get('/staff/topics/{topic_id}/attachments/{attachment_id}')
+    def staff_topic_attachment(request: Request, topic_id: int, attachment_id: str):
+        headers = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+                   'Content-Security-Policy': 'sandbox', 'Cross-Origin-Resource-Policy': 'same-origin'}
+        try:
+            with _db(request) as conn:
+                user = _require_user(conn, request)
+                _require_role(user, 'staff')
+                attachment = conn.execute(
+                    "SELECT a.content, a.media_type FROM attachments a "
+                    "JOIN topics t ON t.id = a.topic_id "
+                    "JOIN posts p ON p.topic_id = a.topic_id AND p.post_number = a.post_number "
+                    "WHERE t.id = ? AND t.state = 'pending' AND p.post_number = 1 AND p.state = 'pending' "
+                    "AND a.id = ? AND a.state = 'published'",
+                    (topic_id, attachment_id),
+                ).fetchone()
+                if attachment is None:
+                    raise ApiError(404, 'not_found', '待审附件不存在或已不可用。')
+            return Response(attachment['content'], media_type=attachment['media_type'], headers=headers)
+        except ApiError as exc:
+            return JSONResponse(exc.body(), status_code=exc.status, headers=headers)
 
     @app.post("/staff/topics/{topic_id}/decision")
     async def staff_form(request: Request, topic_id: int):
@@ -1136,9 +1177,14 @@ def install(app: FastAPI) -> None:
             with _db(request) as conn:
                 user = _require_user(conn, request)
                 _require_role(user, "staff")
+                _check_staff_csrf(user, payload)
+                payload.pop('csrf', None)
                 _run(conn, lambda: _review_topic(conn, user, topic_id, payload))
         except ApiError as exc:
-            return _html(request, "staff.html", {"message": exc.message, "items": [], "intent": _new_intent()}, status=exc.status)
+            response = _html(request, "staff.html", {"message": exc.message, "items": [], "intent": _new_intent(),
+                                                       "reviewDetailsSupported": True}, status=exc.status)
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
         return RedirectResponse("/staff/topics", status_code=303)
 
     @app.get("/staff/moderation")

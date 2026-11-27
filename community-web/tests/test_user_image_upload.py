@@ -40,6 +40,47 @@ def upload(client, headers, intent, data=None, media_type='image/png'):
                        headers={**headers, 'Content-Type': media_type}, content=png() if data is None else data)
 
 
+def test_staff_can_review_pending_body_and_image_privately(client):
+    author = login(client, 'lin.an@campus.example')
+    staff = login(client, 's1@campus.example')
+    image_id = upload(client, author, 'staff-image-stage-01').json()['attachmentId']
+    created = client.post('/api/v1/discussions', headers=author, json={
+        'communityId': 'number-theory', 'title': '待审新问题',
+        'sourceMarkdown': r'合成正文 <script>alert(1)</script> \(n^2\)',
+        'topicKind': 'new_question', 'intentId': 'staff-review-body-01', 'attachmentIds': [image_id],
+    }).json()
+    topic_id = created['topicId']
+    private_image = f'/staff/topics/{topic_id}/attachments/{image_id}'
+    client.cookies.clear()
+    assert client.get('/staff/topics').status_code == 403
+    assert client.get(private_image).status_code in (401, 403)
+    assert client.get(private_image, headers=author).status_code == 403
+    page = client.get('/staff/topics', headers=staff)
+    assert page.status_code == 200 and 'no-store' in page.headers['cache-control']
+    assert '待审新问题' in page.text and '合成正文' in page.text and '新问题' in page.text
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in page.text
+    assert '<script>alert(1)</script>' not in page.text
+    assert private_image in page.text
+    image = client.get(private_image, headers=staff)
+    assert image.status_code == 200 and image.headers['content-type'] == 'image/png'
+    assert 'no-store' in image.headers['cache-control']
+    assert image.headers['x-content-type-options'] == 'nosniff'
+    assert client.get(f'/api/v1/attachments/{image_id}/content').status_code == 404
+    csrf = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    decision = {'action': 'approve', 'expectedVersion': '1', 'intentId': 'html-staff-review-01', 'reason': '核对'}
+    assert client.post(f'/staff/topics/{topic_id}/decision', headers=staff, data=decision).status_code == 403
+    assert client.get(private_image, headers=staff).status_code == 200
+    assert client.post(f'/staff/topics/{topic_id}/decision', headers=staff,
+                       data={**decision, 'csrf': csrf}, follow_redirects=False).status_code == 303
+    assert client.get(private_image, headers=staff).status_code == 404
+    new_staff = login(client, 's1@campus.example')
+    new_page = client.get('/staff/topics', headers=new_staff)
+    new_csrf = re.search(r'name="csrf" value="([^"]+)"', new_page.text).group(1)
+    assert new_csrf != csrf
+    assert client.post(f'/staff/topics/{topic_id}/decision', headers=new_staff,
+                       data={**decision, 'csrf': new_csrf}, follow_redirects=False).status_code == 303
+
+
 def test_pending_topic_image_is_private_then_published_and_sanitized(client):
     author = login(client, 'lin.an@campus.example')
     staff = login(client, 's1@campus.example')

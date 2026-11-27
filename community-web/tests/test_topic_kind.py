@@ -107,6 +107,9 @@ def test_website_can_choose_and_display_topic_kind_without_losing_failed_draft(c
     created = client.post('/communities/number-theory/compose', data={**base, 'sourceMarkdown': '问题的合成陈述。'},
                           follow_redirects=False)
     assert created.status_code == 303
+    confirmation = client.get(created.headers['location'])
+    assert '主题已提交' in confirmation.text
+    assert '证明已提交' not in confirmation.text
     mine = client.get('/api/v1/me/posts').json()['topics']
     item = next(row for row in mine if row['title'] == '分类测试问题')
     assert item['topicKind'] == 'new_question'
@@ -133,3 +136,37 @@ def test_website_hides_kind_picker_when_older_server_cannot_save_it(client, monk
     page = client.get('/communities/number-theory/compose')
     assert 'name="topicKind"' not in page.text
     assert '当前服务尚未加载主题类型功能' in page.text
+
+
+def test_staff_topic_decision_api_requires_csrf_for_cookie_session(client):
+    author = login(client, 'lin.an@campus.example')
+    topic = client.post('/api/v1/discussions', headers=author, json={
+        'communityId': 'number-theory', 'title': '审核校验', 'sourceMarkdown': '合成正文',
+        'intentId': 'csrf-staff-topic-01',
+    }).json()['topicId']
+    assert client.post('/login', data={'email': 's1@campus.example', 'password': 'fixture-password'},
+                       follow_redirects=False).status_code == 303
+    page = client.get('/staff/topics')
+    csrf = re.search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    body = {'action': 'approve', 'expectedVersion': 1, 'intentId': 'csrf-staff-decision-01'}
+    assert client.post(f'/api/v1/staff/topics/{topic}/decision', json=body).status_code == 403
+    assert client.get(f'/api/v1/discussions/{topic}').status_code == 404
+    assert client.post(f'/api/v1/staff/topics/{topic}/decision', json=body,
+                       headers={'X-CSRF-Token': csrf}).status_code == 200
+
+
+def test_staff_page_warns_if_old_process_does_not_supply_review_details(client, monkeypatch):
+    import site_app.writes as writes
+
+    staff = login(client, 's1@campus.example')
+    original = writes._html
+
+    def old_process(request, name, context, status=200):
+        if name == 'staff.html':
+            context.pop('reviewDetailsSupported', None)
+        return original(request, name, context, status=status)
+
+    monkeypatch.setattr(writes, '_html', old_process)
+    page = client.get('/staff/topics', headers=staff)
+    assert '当前服务尚未加载完整审核功能' in page.text
+    assert 'name="action"' not in page.text
