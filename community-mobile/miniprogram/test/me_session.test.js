@@ -45,6 +45,17 @@ function otherResponses(url) {
   return { nickname: "Alice", researchAreas: [], publicTrustLevel: "normal" };
 }
 
+test("private reputation labels known appeal states and leaves unknown states unconfirmed", async () => {
+  const states = ['none', 'open', 'upheld', 'reversed', 'adjusted', 'future', null, '__proto__'];
+  const mounted = mount((options) => options.url.endsWith('/me/reputation')
+    ? { entries: states.map((appealState) => ({ appealState, reason: '合成', pointsDelta: -3 })), netPoints: 0 }
+    : otherResponses(options.url));
+  await mounted.page.refresh();
+  assert.deepEqual(mounted.page.data.entries.map((entry) => entry.appealStateLabel),
+    ['未提交', '待复核', '已维持原决定', '已撤销原决定', '已调整扣分', '状态待核对', '状态待核对', '状态待核对']);
+  assert.deepEqual(mounted.page.data.entries.map((entry) => entry.appealState), states);
+});
+
 test("a delayed private response cannot replace the newer account page", async () => {
   let finishA;
   const mounted = mount((options) => {

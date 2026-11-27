@@ -1466,6 +1466,37 @@ void main() {
     expect(state.reputationEntries.single['reason'], 'B 的理由');
   });
 
+  testWidgets('private reputation labels appeal states and unknown values', (tester) async {
+    final states = <Object?>['none', 'open', 'upheld', 'reversed', 'adjusted', 'future', null];
+    final labels = ['未提交', '待复核', '已维持原决定', '已撤销原决定', '已调整扣分', '状态待核对', '状态待核对'];
+    final api = CommunityApi(origin: 'http://127.0.0.1', send: (method, path, json, token) async {
+      if (path == '/api/v1/home') { return {'news': [], 'topTopics': []}; }
+      if (path == '/api/v1/me/reputation') {
+        return {
+          'netPoints': 10, 'publicTrustLevel': '普通',
+          'entries': [for (var i = 0; i < states.length; i++)
+            {'decisionId': 'dec-$i', 'reason': '合成', 'pointsDelta': -3,
+             'appealState': states[i], 'topicId': 102, 'postNumber': 2}],
+        };
+      }
+      return {};
+    })..token = 'session-a'..user = {'forumUserId': 'user-a'};
+    await tester.pumpWidget(CommunityApp(bundle: bundle, api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(of: find.byType(AccountTab), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('load-reputation')), 400, scrollable: scroll);
+    await tester.tap(find.byKey(const Key('load-reputation')));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < states.length; i++) {
+      // Keep each assertion tied to its own decision, even when the list virtualizes rows.
+      final entry = find.byKey(Key('reputation-dec-$i'));
+      await tester.scrollUntilVisible(entry, 100, scrollable: scroll);
+      expect(find.descendant(of: entry, matching: find.textContaining('申诉 ${labels[i]} · 102/2')), findsOneWidget);
+    }
+  });
+
   testWidgets('private reputation shows the appeal review reason', (tester) async {
     final api = CommunityApi(origin: 'http://127.0.0.1',
       send: (method, path, json, token) async {

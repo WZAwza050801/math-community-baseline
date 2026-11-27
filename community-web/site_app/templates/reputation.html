@@ -6,9 +6,10 @@
   <h1>风评与申诉</h1>
   <p>公开等级是「{{ reputation.publicTrustLevel }}」。净分 {{ reputation.netPoints }}，只有你和有权限的站务能看到理由。</p>
   {% if message %}<p class="state error">{{ message }}</p>{% endif %}
+  {% set appeal_labels = {'none': '未提交', 'open': '待复核', 'upheld': '已维持原决定', 'reversed': '已撤销原决定', 'adjusted': '已调整扣分'} %}
   {% for entry in reputation.entries %}
   <section>
-    <p>{{ entry.createdAt }}，分值 {{ entry.pointsDelta }}，申诉 {{ '已调整扣分' if entry.appealState == 'adjusted' else entry.appealState }}</p>
+    <p>{{ entry.createdAt }}，分值 {{ entry.pointsDelta }}，申诉 {{ appeal_labels.get(entry.appealState, '状态待核对') }}</p>
     {% if entry.appealState == 'adjusted' %}<p>复核后本条分值：{{ entry.effectivePointsDelta }}（原分值保留于上方）。</p>{% endif %}
     <p>{{ entry.reason }}</p>
     {% if entry.restrictionKind == 'posting' and entry.restrictionActive is defined %}

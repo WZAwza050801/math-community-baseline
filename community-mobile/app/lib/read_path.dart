@@ -3440,6 +3440,17 @@ class AccountTab extends StatefulWidget {
   State<AccountTab> createState() => _AccountTabState();
 }
 
+String _appealStateLabel(Object? state) {
+  switch (state) {
+    case 'none': return '未提交';
+    case 'open': return '待复核';
+    case 'upheld': return '已维持原决定';
+    case 'reversed': return '已撤销原决定';
+    case 'adjusted': return '已调整扣分';
+    default: return '状态待核对';
+  }
+}
+
 class _AccountTabState extends State<AccountTab> with RestorationMixin {
   bool revisionRecoveryOpen = false;
   final accountProofDisk = _AccountDiskSlot();
@@ -5388,7 +5399,7 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             key: Key('reputation-${entry['decisionId']}'),
             title: Text('${entry['pointsDelta']} · ${entry['reason']}'),
             subtitle: Text(
-              '申诉 ${entry['appealState'] == 'adjusted' ? '已调整扣分' : entry['appealState']} · ${entry['topicId']}/${entry['postNumber']}'
+              '申诉 ${_appealStateLabel(entry['appealState'])} · ${entry['topicId']}/${entry['postNumber']}'
               '${entry['appealState'] == 'adjusted' && entry['effectivePointsDelta'] is int ? '\n复核后本条分值：${entry['effectivePointsDelta']}' : ''}'
               '${entry['restrictionKind'] == 'posting' && entry['restrictionActive'] is bool ? '\n${entry['restrictionEnforced'] == false ? '历史记录，未执行发表限制' : '${entry['restrictionActive'] == true ? '发表限制生效中' : '本条发表限制已结束'}${entry['expiresAt'] is String && (entry['expiresAt'] as String).isNotEmpty ? '；截止时间：${entry['expiresAt']}' : '；无预设截止时间'}'}' : ''}'
               '${entry['reviewReason'] is String && (entry['reviewReason'] as String).isNotEmpty ? '\n复核理由：${entry['reviewReason']}' : ''}',

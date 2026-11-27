@@ -1,5 +1,7 @@
 # 数学社区 App
 
+L163 本人风评使用中文申诉状态，无法识别的值提示“状态待核对”；Android 35 只读模拟器与网站在同一合成账号、同一处理决定中均显示“待复核”。8996 调试包 `build/app/outputs/flutter-apk/app-demo-8996-l163-debug.apk` 供模拟器使用，详见 `../WINDOWS_WORKLOG_L163.md`。
+
 L162 申诉回执显示在表单旁，修改决定或理由会清除旧提示；Android 35 只读模拟器使用独立合成站验证已有申诉、保留理由及服务端仅一条申诉。当前 8996 模拟器调试包为 `build/app/outputs/flutter-apk/app-demo-8996-l162-debug.apk`，仅供模拟器访问本机服务；截图和测试范围见 `../WINDOWS_WORKLOG_L162.md`，Android 实体机及 iOS 待验。
 
 L161 申诉显示新提交、已有申诉和未确认回执；已有申诉时本次理由未另行提交，输入保留供复制。提交中的后续编辑不会被说成已送达；理由仅保留在当前页面，并非持久草稿。8996 Android 模拟器调试包为 `build/app/outputs/flutter-apk/app-demo-8996-l161-debug.apk`；实体机不能直接使用 `10.0.2.2`。具体测试与设备限制见 `../WINDOWS_WORKLOG_L161.md`。

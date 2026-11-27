@@ -25,6 +25,17 @@ function topicStateLabel(topic) {
   return { pending: "待审", needs_revision: "退回待修订", draft: "草稿", withdrawn: "已撤下" }[topic.state] || "状态未知";
 }
 
+function appealStateLabel(state) {
+  switch (state) {
+    case 'none': return '未提交';
+    case 'open': return '待复核';
+    case 'upheld': return '已维持原决定';
+    case 'reversed': return '已撤销原决定';
+    case 'adjusted': return '已调整扣分';
+    default: return '状态待核对';
+  }
+}
+
 function reportKeys(server, owner) {
   if (typeof wx.getStorageInfoSync !== "function") throw new Error("storage enumeration unavailable");
   const prefixes = ["pending", "draft"].map((kind) =>
@@ -228,7 +239,8 @@ Page({
       }),
       request("/api/v1/me/reputation").then((reputation) => {
         if (!accept(reputation)) return;
-        this.setData({ entries: reputation.ok ? reputation.body.entries || [] : [],
+        this.setData({ entries: reputation.ok ? (reputation.body.entries || []).map((entry) =>
+          ({ ...entry, appealStateLabel: appealStateLabel(entry.appealState) })) : [],
           trust: reputation.ok ? reputation.body.publicTrustLevel : "",
           netPoints: reputation.ok ? String(reputation.body.netPoints) : "",
           reputationState: reputation.ok ? "ready" : "error" });

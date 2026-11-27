@@ -13,6 +13,27 @@ def report_token(client):
     return re.search(r'name="reportCsrf" value="([^"]+)"', page.text).group(1)
 
 
+def test_reputation_displays_appeal_states_without_guessing(client, monkeypatch):
+    import site_app.writes as writes
+
+    assert client.post('/login', data={'email': 'qiao.bei@outside.example', 'password': 'fixture-password'},
+                       follow_redirects=False).status_code == 303
+    states = ['none', 'open', 'upheld', 'reversed', 'adjusted', 'future', None]
+    entries = [{'decisionId': f'dec-{i}', 'appealState': state, 'createdAt': '2026-01-01',
+                'pointsDelta': -3, 'effectivePointsDelta': -1, 'reason': f'合成理由{i}'}
+               for i, state in enumerate(states)]
+    monkeypatch.setattr(writes, '_reputation', lambda *args, **kwargs: {
+        'entries': entries, 'netPoints': 10, 'publicTrustLevel': '普通'})
+    page = client.get('/account/reputation')
+    assert page.status_code == 200
+    for label in ['申诉 未提交', '申诉 待复核', '申诉 已维持原决定', '申诉 已撤销原决定', '申诉 已调整扣分']:
+        assert label in page.text
+    assert page.text.count('申诉 状态待核对') == 2
+    assert '申诉 future' not in page.text and '申诉 None' not in page.text
+    assert page.text.count('name="decisionId"') == 1
+    assert '复核后本条分值：-1' in page.text
+
+
 def test_archive_editor_form_requires_current_server_capability(client, monkeypatch):
     import site_app.writes as writes
 
@@ -115,9 +136,11 @@ def test_staff_moderation_ui_report_and_independent_appeal(client):
     assert reputation['netPoints'] == 5
     decision_id = next(entry['decisionId'] for entry in reputation['entries'] if entry['reason'] == '私有处理理由')
     appeal_page = client.get('/account/reputation')
+    assert '申诉 未提交' in appeal_page.text
     appeal_csrf = re.search(r'name="appealCsrf" value="([^"]+)"', appeal_page.text).group(1)
     assert client.post('/account/appeals', data={'decisionId': decision_id, 'reason': '请独立复核 <证据>',
                        'appealCsrf': appeal_csrf}, follow_redirects=False).status_code == 303
+    assert '申诉 待复核' in client.get('/account/reputation').text
     duplicate = client.post('/account/appeals', data={'decisionId': decision_id, 'reason': '重复申请', 'appealCsrf': appeal_csrf})
     assert duplicate.status_code == 200 and '重复申请' in duplicate.text and '未另行提交' in duplicate.text
     with sqlite3.connect(client.app.state.settings.db_path) as conn:
@@ -157,7 +180,9 @@ def test_staff_moderation_ui_report_and_independent_appeal(client):
     reviewed = next(entry for entry in after['entries'] if entry['decisionId'] == decision_id)
     assert reviewed['reviewReason'] == '复核撤销 <证据>'
     assert reviewed['reviewedAt']
-    assert '复核撤销 &lt;证据&gt;' in client.get('/account/reputation').text
+    reviewed_page = client.get('/account/reputation').text
+    assert '复核撤销 &lt;证据&gt;' in reviewed_page
+    assert '申诉 已撤销原决定' in reviewed_page
     assert client.get('/staff/moderation').status_code == 403
     assert '私有处理理由' not in client.get('/api/v1/users/qiao-bei').text
     assert '复核撤销' not in client.get('/api/v1/users/qiao-bei').text
