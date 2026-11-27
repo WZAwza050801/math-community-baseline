@@ -27,6 +27,7 @@ Page({
     ok: false,
     submitting: false,
     submissionPending: false,
+    submissionConflict: false,
     previewBlocks: null,
     previewStatus: "",
     previewLoading: false
@@ -44,12 +45,14 @@ Page({
     this.previewVisible = true;
     this.recoveryDialog = null;
     this.intentId = draft.intentId || newIntent(mode);
-    this.submissionPending = Boolean(draft.submissionPending);
+    this.submissionConflict = Boolean(draft.submissionConflict);
+    this.conflictPersistenceFailed = false;
+    this.submissionPending = Boolean(draft.submissionPending || this.submissionConflict);
     this.setData({
       mode,
       heading: mode === "question" ? "提出质疑" : mode === "revise" ? "修订后退回稿" : "发表证明",
       hint: mode === "question"
-        ? "引用原楼后写下质疑。重复提交使用同一个请求标识。"
+        ? "引用原楼后写下质疑。未修改内容的重复提交不会重复发表。"
         : mode === "revise"
           ? "保留退回理由可见。修订后重新进入审核，原主题编号不变。"
           : "公开讲解自己的证明。专题先审时，提交后只在「我的」里显示待审。",
@@ -66,7 +69,9 @@ Page({
       title: draft.title || "",
       sourceMarkdown: draft.sourceMarkdown || "",
       submissionPending: this.submissionPending,
-      message: this.submissionPending ? "上次提交结果未确认。重试前会先查询。" : ""
+      submissionConflict: this.submissionConflict,
+      message: this.submissionConflict ? "提交标识对应了不同内容。请先在「我的」核对，再选择继续编辑。"
+        : this.submissionPending ? "上次提交结果未确认。重试前会先查询。" : ""
     });
   },
   onShow() {
@@ -119,17 +124,25 @@ Page({
     this.draftServer = server;
     this.intentId = newIntent(this.data.mode);
     this.submissionPending = false;
+    this.submissionConflict = false;
+    this.conflictPersistenceFailed = false;
     this.setData({
       title: "", sourceMarkdown: "", excerpt: "", problemUid: "",
-      submitting: false, submissionPending: false, ok: false,
+      submitting: false, submissionPending: false, submissionConflict: false, ok: false,
       message: "账号或服务已变化，请重新打开要编辑的内容。"
     });
     return false;
   },
   edit(event) {
     if (!this.syncOwner()) return;
+    if (this.data.submitting || this.submissionPending || (this.data.ok && this.data.mode === "revise")) return;
     const field = event.currentTarget.dataset.field;
     const value = event.detail.value;
+    if (value === this.data[field]) return;
+    if (this.data.ok) {
+      this.intentId = newIntent(this.data.mode);
+      this.setData({ ok: false, message: "" });
+    }
     if (field === "sourceMarkdown") this.clearPreview();
     this.setData({ [field]: value });
     const session = rememberDraft(loadSession(), this.data.mode, {
@@ -145,11 +158,17 @@ Page({
       submissionPending: false
     });
     this.submissionPending = false;
-    saveSession(session);
+    try {
+      saveSession(session);
+      if (this.data.message === "本机草稿未能保存，正文仍在当前页面；请检查存储后重试。") {
+        this.setData({ message: "" });
+      }
+    } catch (_) {
+      this.setData({ message: "本机草稿未能保存，正文仍在当前页面；请检查存储后重试。" });
+    }
   },
   recoverPendingEdit() {
-    if (!this.previewVisible || this.recoveryDialog || this.data.submitting || !this.submissionPending ||
-        (this.data.mode !== "question" && this.data.mode !== "revise")) return;
+    if (!this.previewVisible || this.recoveryDialog || this.data.submitting || !this.submissionPending) return;
     const server = origin();
     if (server !== this.draftServer) return;
     let session, draft;
@@ -185,10 +204,12 @@ Page({
               current.token !== session.token || current.generation !== session.generation ||
               JSON.stringify(readDraft(current, mode)) !== snapshot) return;
           const intent = newIntent(mode);
-          saveSession(rememberDraft(current, mode, { ...draft, intentId: intent, submissionPending: false }));
+          saveSession(rememberDraft(current, mode, { ...draft, intentId: intent, submissionPending: false, submissionConflict: false }));
           this.intentId = intent;
           this.submissionPending = false;
-          this.setData({ submissionPending: false, ok: false, message: "正文已保留，请核对后再提交。" });
+          this.submissionConflict = false;
+          this.conflictPersistenceFailed = false;
+          this.setData({ submissionPending: false, submissionConflict: false, ok: false, message: "正文已保留，请核对后再提交。" });
         } catch (_) {
           this.setData({ message: "草稿未能保存，请检查本机存储后重试。" });
         }
@@ -199,6 +220,16 @@ Page({
   async submit() {
     if (this.data.submitting) return;
     if (!this.syncOwner()) return;
+    if (this.submissionConflict) {
+      this.setData({ message: this.conflictPersistenceFailed
+        ? "提交标识存在冲突且本机记录未能保存，请不要关闭页面；恢复存储后先核对原发表。"
+        : "提交标识对应了不同内容。请先在「我的」核对，再选择继续编辑。" });
+      return;
+    }
+    if (this.data.ok && this.data.mode === "revise") {
+      this.setData({ message: "修订已提交，请返回「我的」查看审核状态。" });
+      return;
+    }
     const session = loadSession();
     if (!session.user) {
       const next = encodeURIComponent(`/pages/composer/index?mode=${this.data.mode}&communityId=${this.data.communityId}&topicId=${this.data.topicId}&postNumber=${this.data.postNumber}`);
@@ -245,13 +276,20 @@ Page({
         postNumber: this.data.postNumber,
         expectedVersion: this.data.expectedVersion,
         excerpt: this.data.excerpt,
-        submissionPending: true
+        submissionPending: true,
+        submissionConflict: false
       });
-      saveSession(next);
+      try {
+        saveSession(next);
+      } catch (_) {
+        this.submissionPending = recoveringUnknown;
+        this.setData({ submitting: false, submissionPending: recoveringUnknown, ok: false,
+          message: "无法保存本机提交记录，本次未发送；请检查存储后重试。" });
+        return;
+      }
       this.setData({ submissionPending: true });
     }
     let result;
-    let statusNotFound = false;
     if (recoveringUnknown) {
       const status = await request(
         `/api/v1/me/submissions/${submissionKind}/${encodeURIComponent(this.intentId)}`,
@@ -271,8 +309,6 @@ Page({
       } else if (!status.body || status.body.found !== false) {
         this.setData({ submitting: false, ok: false, message: "提交状态无法识别，请稍后重试。" });
         return;
-      } else {
-        statusNotFound = true;
       }
     }
     if (!result && this.data.mode === "question" && !validFloor(this.data.postNumber)) {
@@ -314,13 +350,13 @@ Page({
     if (stopIfChanged()) return;
     if (!result.ok) {
       const revisionConflict = this.data.mode === "revise"
-        && recoveringUnknown
-        && statusNotFound
         && result.status === 409
         && result.error && result.error.code === "version_conflict";
-      const unknown = submissionKind && (result.status === 0 || result.status >= 500 || (result.status === 409 && !revisionConflict));
+      const requestConflict = result.status === 409 && !revisionConflict;
+      const unknown = submissionKind && (result.status === 0 || result.status >= 500 || requestConflict);
       if (submissionKind) {
         this.submissionPending = Boolean(unknown);
+        this.submissionConflict = requestConflict;
         const next = rememberDraft(loadSession(), this.data.mode, {
           intentId: this.intentId,
           title: this.data.title,
@@ -331,15 +367,27 @@ Page({
           postNumber: this.data.postNumber,
           expectedVersion: this.data.expectedVersion,
           excerpt: this.data.excerpt,
-          submissionPending: this.submissionPending
+          submissionPending: this.submissionPending,
+          submissionConflict: this.submissionConflict
         });
-        saveSession(next);
+        try {
+          saveSession(next);
+        } catch (_) {
+          this.submissionPending = true;
+          this.conflictPersistenceFailed = this.submissionConflict;
+          this.setData({ submitting: false, submissionPending: true, submissionConflict: this.submissionConflict, ok: false,
+            message: this.submissionConflict ? "提交标识存在冲突且本机记录未能保存，请不要关闭页面；恢复存储后先核对原发表。"
+              : "本机提交状态未能保存，请检查存储后查询上次提交。" });
+          return;
+        }
       }
-      const message = revisionConflict
+      const message = requestConflict
+        ? "提交标识对应了不同内容。请先在「我的」核对，再选择继续编辑。"
+        : revisionConflict
         ? "稿件版本已变化。请返回「我的发布」刷新后重新打开修订。"
         : (result.error && result.error.message) || "提交没有完成。可以再试一次。";
       this.setData({ ok: false, message });
-      this.setData({ submitting: false, submissionPending: this.submissionPending });
+      this.setData({ submitting: false, submissionPending: this.submissionPending, submissionConflict: this.submissionConflict });
       return;
     }
     if (this.data.mode !== "proof" && (!result.body ||
@@ -349,14 +397,23 @@ Page({
       return;
     }
     const cleared = rememberDraft(loadSession(), this.data.mode, {});
-    saveSession(cleared);
+    try {
+      saveSession(cleared);
+    } catch (_) {
+      this.submissionPending = true;
+      this.setData({ submitting: false, submissionPending: true, ok: false,
+        message: "已收到提交回执，但本机记录未能保存；请检查存储后查询上次提交。" });
+      return;
+    }
     this.submissionPending = false;
+    this.submissionConflict = false;
     const state = result.body.state === "published" ? "已公开" : result.body.state === "pending" ? "待审" : result.body.state;
     const floor = result.body.postNumber ? `，楼层 ${result.body.postNumber}` : "";
     this.setData({
       ok: true,
       submitting: false,
       submissionPending: false,
+      submissionConflict: false,
       message: `${state}。主题 ${result.body.topicId}${floor}。`
     });
   }

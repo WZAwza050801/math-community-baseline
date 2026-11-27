@@ -153,8 +153,15 @@ test("failed status lookup keeps the draft pending and does not submit", async (
   assert.equal(mounted.stored.drafts.proof.submissionPending, true);
 });
 
-test("intent conflict stays pending until the existing submission is recovered", async () => {
+test("intent conflict cannot be mistaken for success and survives reopening", async () => {
   let postCount = 0;
+  const respond = (options) => {
+    if (options.method === "GET") throw new Error("conflicting payload cannot be verified by status alone");
+    postCount += 1;
+    return postCount === 1
+      ? { status: 409, body: { error: { code: "intent_conflict", message: "请求标识已用于其他内容。" } } }
+      : { status: 200, body: { topicId: 119, postNumber: 1, state: "pending" } };
+  };
   const mounted = mountComposer({
     draft: {
       intentId: "proof-intent-03",
@@ -162,27 +169,29 @@ test("intent conflict stays pending until the existing submission is recovered",
       sourceMarkdown: "正文",
       submissionPending: false
     },
-    respond(options) {
-      if (options.method === "GET") {
-        return {
-          status: 200,
-          body: { found: true, kind: "topic", topicId: 118, postNumber: 1, state: "pending", version: 1 }
-        };
-      }
-      postCount += 1;
-      return { status: 409, body: { error: { message: "请求标识已用于其他内容。" } } };
-    }
+    respond
   });
   mounted.definition.onLoad.call(mounted.page, { mode: "proof" });
 
   await mounted.definition.submit.call(mounted.page);
   assert.equal(mounted.page.data.submissionPending, true);
+  assert.equal(mounted.stored.drafts.proof.submissionConflict, true);
   await mounted.definition.submit.call(mounted.page);
-
   assert.equal(postCount, 1);
-  assert.deepEqual(mounted.requests.map((request) => request.method), ["POST", "GET"]);
-  assert.equal(mounted.page.data.ok, true);
-  assert.equal(mounted.page.data.submissionPending, false);
+  assert.equal(mounted.page.data.ok, false);
+  const reopened = mountComposer({ draft: mounted.stored.drafts.proof, respond });
+  reopened.page.onLoad({ mode: "proof" });
+  await reopened.page.submit();
+  assert.equal(reopened.requests.length, 0);
+  assert.match(reopened.page.data.message, /核对/);
+  global.wx.showModal = ({ success }) => success({ confirm: true });
+  reopened.page.recoverPendingEdit();
+  assert.equal(reopened.page.data.sourceMarkdown, "正文");
+  assert.equal(reopened.page.data.submissionPending, false);
+  assert.notEqual(reopened.page.intentId, "proof-intent-03");
+  await reopened.page.submit();
+  assert.equal(postCount, 2);
+  assert.equal(reopened.page.data.ok, true);
 });
 
 test("pending revision recovers the current topic without posting again", async () => {
@@ -271,4 +280,160 @@ test("revision version conflict after status miss unlocks the draft for refresh"
   assert.equal(mounted.page.data.submissionPending, false);
   assert.equal(mounted.stored.drafts.revise.submissionPending, false);
   assert.match(mounted.page.data.message, /返回「我的发布」刷新/);
+});
+
+for (const mode of ['proof', 'question']) {
+  test(`${mode}: editing after confirmed submission starts a new intent`, async () => {
+    const accepted = new Map();
+    const draft = mode === 'proof'
+      ? { intentId: 'original-proof', title: '初稿', sourceMarkdown: '原正文' }
+      : { intentId: 'original-question', topicId: '102', postNumber: '3', excerpt: '原楼', sourceMarkdown: '原正文' };
+    const mounted = mountComposer({ mode, draft, respond(options) {
+      const id = options.data.intentId;
+      if (!accepted.has(id)) accepted.set(id, { topicId: mode === 'proof' ? 117 + accepted.size : 102,
+        postNumber: mode === 'proof' ? 1 : 12 + accepted.size, state: 'published' });
+      return { status: 200, body: accepted.get(id) };
+    }});
+    mounted.page.onLoad({ mode, topicId: '102', postNumber: '3' });
+    await mounted.page.submit();
+    assert.equal(mounted.page.data.ok, true);
+    const first = mounted.page.intentId;
+    await mounted.page.submit();
+    assert.equal(mounted.requests[1].data.intentId, first, 'unmodified retry reuses original intent');
+    mounted.page.edit({ currentTarget: { dataset: { field: 'sourceMarkdown' } }, detail: { value: '原正文' } });
+    assert.equal(mounted.page.intentId, first, 'unchanged input does not create a new submission');
+    mounted.page.edit({ currentTarget: { dataset: { field: 'sourceMarkdown' } }, detail: { value: '修改后的新正文' } });
+    assert.notEqual(mounted.page.intentId, first);
+    assert.equal(mounted.page.data.ok, false);
+    assert.equal(mounted.page.data.message, '');
+    assert.equal(mounted.stored.drafts[mode].intentId, mounted.page.intentId);
+    await mounted.page.submit();
+    assert.notEqual(mounted.requests[2].data.intentId, first);
+    assert.equal(mounted.requests[2].data.sourceMarkdown, '修改后的新正文');
+    assert.equal(accepted.size, 2);
+  });
+}
+
+test('successful revision cannot be silently edited or resubmitted with a stale version', async () => {
+  const mounted = mountComposer({ mode: 'revise',
+    draft: { intentId: 'revision-done', topicId: '117', expectedVersion: '2', sourceMarkdown: '已提交修订' },
+    respond() { return { status: 200, body: { topicId: 117, postNumber: 1, state: 'pending', version: 3 } }; }
+  });
+  mounted.page.onLoad({ mode: 'revise', topicId: '117', expectedVersion: '2' });
+  await mounted.page.submit();
+  assert.equal(mounted.page.data.ok, true);
+  mounted.page.edit({ currentTarget: { dataset: { field: 'sourceMarkdown' } }, detail: { value: '不应覆盖' } });
+  assert.equal(mounted.page.data.sourceMarkdown, '已提交修订');
+  await mounted.page.submit();
+  assert.equal(mounted.requests.length, 1);
+  assert.match(mounted.page.data.message, /返回.*我的/);
+});
+
+test('pending or in-flight submission ignores injected edits and preserves its intent', async () => {
+  const mounted = mountComposer({ mode: 'question', draft: { intentId: 'pending-original', topicId: '102', postNumber: '3',
+    sourceMarkdown: '待确认内容', submissionPending: true }, respond() { throw new Error('unexpected request'); } });
+  mounted.page.onLoad({ mode: 'question', topicId: '102', postNumber: '3' });
+  mounted.page.edit({ currentTarget: { dataset: { field: 'sourceMarkdown' } }, detail: { value: '不应覆盖' } });
+  assert.equal(mounted.page.data.sourceMarkdown, '待确认内容');
+  assert.equal(mounted.page.intentId, 'pending-original');
+  assert.equal(mounted.page.submissionPending, true);
+  assert.equal(mounted.stored.drafts.question.submissionPending, true);
+  mounted.page.submissionPending = false;
+  mounted.page.data.submitting = true;
+  mounted.page.edit({ currentTarget: { dataset: { field: 'sourceMarkdown' } }, detail: { value: '仍不应覆盖' } });
+  assert.equal(mounted.page.data.sourceMarkdown, '待确认内容');
+  assert.equal(mounted.page.intentId, 'pending-original');
+});
+
+test('storage failure before sending preserves input and does not send', async () => {
+  const mounted = mountComposer({ mode: 'question', draft: { intentId: 'storage-before', topicId: '102', postNumber: '3',
+    sourceMarkdown: '未发送的内容' }, respond() { throw new Error('unexpected network request'); } });
+  mounted.page.onLoad({ mode: 'question', topicId: '102', postNumber: '3' });
+  global.wx.setStorageSync = () => { throw new Error('storage unavailable'); };
+  await mounted.page.submit();
+  assert.equal(mounted.requests.length, 0);
+  assert.equal(mounted.page.data.sourceMarkdown, '未发送的内容');
+  assert.equal(mounted.page.data.submitting, false);
+  assert.equal(mounted.page.data.submissionPending, false);
+  assert.match(mounted.page.data.message, /保存|存储/);
+});
+
+test('storage failure after receipt keeps pending and later verifies the original result', async () => {
+  const mounted = mountComposer({ mode: 'question', draft: { intentId: 'storage-after', topicId: '102', postNumber: '3',
+    sourceMarkdown: '等待核对的内容' }, respond(options) {
+      if (options.method === 'GET') return { status: 200, body: { found: true, kind: 'reply', topicId: 102, postNumber: 12, state: 'published' } };
+      return { status: 200, body: { topicId: 102, postNumber: 12, state: 'published' } };
+    } });
+  mounted.page.onLoad({ mode: 'question', topicId: '102', postNumber: '3' });
+  const originalSave = global.wx.setStorageSync;
+  let saves = 0;
+  global.wx.setStorageSync = (...args) => { if (++saves === 2) throw new Error('storage unavailable'); return originalSave(...args); };
+  await mounted.page.submit();
+  assert.equal(mounted.page.data.submitting, false);
+  assert.equal(mounted.page.data.submissionPending, true);
+  assert.equal(mounted.stored.drafts.question.submissionPending, true);
+  assert.match(mounted.page.data.message, /存储|保存/);
+  global.wx.setStorageSync = originalSave;
+  await mounted.page.submit();
+  assert.deepEqual(mounted.requests.map(request => request.method), ['POST', 'GET']);
+  assert.equal(mounted.page.data.ok, true);
+  assert.equal(mounted.page.data.submissionPending, false);
+});
+
+test('storage failure while editing keeps the new text and warns', () => {
+  const mounted = mountComposer({ draft: { intentId: 'edit-storage', title: '标题', sourceMarkdown: '旧正文' },
+    respond() { throw new Error('unexpected request'); } });
+  mounted.page.onLoad({ mode: 'proof' });
+  const originalSave = global.wx.setStorageSync;
+  global.wx.setStorageSync = () => { throw new Error('storage unavailable'); };
+  mounted.page.edit({ currentTarget: { dataset: { field: 'sourceMarkdown' } }, detail: { value: '新正文' } });
+  assert.equal(mounted.page.data.sourceMarkdown, '新正文');
+  assert.match(mounted.page.data.message, /存储|保存/);
+  global.wx.setStorageSync = originalSave;
+  mounted.page.edit({ currentTarget: { dataset: { field: 'sourceMarkdown' } }, detail: { value: '存储恢复后的正文' } });
+  assert.equal(mounted.stored.drafts.proof.sourceMarkdown, '存储恢复后的正文');
+  assert.equal(mounted.page.data.message, '');
+});
+
+test('conflict with storage failure does not query an unrelated receipt while page stays open', async () => {
+  const mounted = mountComposer({ mode: 'question', draft: { intentId: 'conflict-storage', topicId: '102', postNumber: '3',
+    sourceMarkdown: '需要核对的内容' }, respond() {
+      return { status: 409, body: { error: { code: 'intent_conflict', message: '标识冲突' } } };
+    } });
+  mounted.page.onLoad({ mode: 'question', topicId: '102', postNumber: '3' });
+  const originalSave = global.wx.setStorageSync;
+  let saves = 0;
+  global.wx.setStorageSync = (...args) => { if (++saves === 2) throw new Error('storage unavailable'); return originalSave(...args); };
+  await mounted.page.submit();
+  assert.equal(mounted.page.data.submissionConflict, true);
+  assert.equal(mounted.page.data.submissionPending, true);
+  assert.match(mounted.page.data.message, /不要关闭页面/);
+  await mounted.page.submit();
+  assert.equal(mounted.requests.length, 1);
+  assert.equal(mounted.page.data.ok, false);
+  assert.match(mounted.page.data.message, /不要关闭页面/);
+  global.wx.setStorageSync = originalSave;
+  global.wx.showModal = ({ success }) => success({ confirm: true });
+  mounted.page.recoverPendingEdit();
+  assert.equal(mounted.page.data.sourceMarkdown, '需要核对的内容');
+  assert.equal(mounted.page.data.submissionConflict, false);
+  assert.notEqual(mounted.page.intentId, 'conflict-storage');
+});
+
+test('failure saving an unsuccessful response leaves the original request pending', async () => {
+  const mounted = mountComposer({ mode: 'question', draft: { intentId: 'storage-error-response', topicId: '102', postNumber: '3',
+    sourceMarkdown: '保留的原内容' }, respond() {
+      return { status: 503, body: { error: { code: 'unavailable', message: '稍后重试' } } };
+    } });
+  mounted.page.onLoad({ mode: 'question', topicId: '102', postNumber: '3' });
+  const originalSave = global.wx.setStorageSync;
+  let saves = 0;
+  global.wx.setStorageSync = (...args) => { if (++saves === 2) throw new Error('storage unavailable'); return originalSave(...args); };
+  await mounted.page.submit();
+  assert.equal(mounted.page.data.submitting, false);
+  assert.equal(mounted.page.data.submissionPending, true);
+  assert.equal(mounted.stored.drafts.question.submissionPending, true);
+  assert.equal(mounted.page.data.sourceMarkdown, '保留的原内容');
+  assert.equal(mounted.requests.length, 1);
+  assert.match(mounted.page.data.message, /存储|保存/);
 });

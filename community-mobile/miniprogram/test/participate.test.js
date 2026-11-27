@@ -975,3 +975,52 @@ test("same account, problem and floor across the shared client", async () => {
   assert.equal((await as(deviceB, "/api/v1/me")).status, 401);
   assert.equal((await as(authorWeb, "/api/v1/me")).status, 200);
 });
+
+test('same-floor intent conflict requires review before a new isolated-site reply', async () => {
+  const session = await login('lin.an@campus.example');
+  const intent = `l112-same-floor-${process.pid}`;
+  const oldText = 'L112 isolated earlier reply';
+  const newText = 'L112 isolated revised reply';
+  const earlier = await as(session, '/api/v1/discussions/102/replies', { method: 'POST', json: {
+    sourceMarkdown: oldText, intentId: intent, quoteRef: { topicId: 102, postNumber: 3, excerpt: '' }
+  } });
+  assert.equal(earlier.status, 200);
+  let stored = { ...session, drafts: { ...session.drafts, question: {
+    intentId: intent, sourceMarkdown: newText, topicId: '102', postNumber: '3', excerpt: '', submissionPending: false
+  } } };
+  let definition, modal;
+  const methods = [];
+  global.Page = (page) => { definition = page; };
+  global.getApp = () => ({ globalData: { apiBase: origin, useFixture: false } });
+  global.wx = {
+    getStorageSync: (key) => key === 'community.session' ? JSON.stringify(stored) : '',
+    setStorageSync(key, value) { if (key === 'community.session') stored = JSON.parse(value); },
+    showModal(options) { modal = options; },
+    request(options) {
+      methods.push(options.method);
+      fetch(options.url, { method: options.method, headers: options.header,
+        body: options.data ? JSON.stringify(options.data) : undefined })
+        .then(async (response) => options.success({ statusCode: response.status, data: await response.json() }))
+        .catch((error) => options.fail(error));
+    }
+  };
+  delete require.cache[require.resolve('../pages/composer/index')];
+  require('../pages/composer/index');
+  const page = Object.assign({}, definition, { data: { ...definition.data }, setData(value) { Object.assign(this.data, value); } });
+  page.onLoad({ mode: 'question', topicId: '102', postNumber: '3' });
+  await page.submit();
+  assert.equal(page.data.ok, false);
+  assert.equal(page.data.submissionConflict, true);
+  assert.equal(stored.drafts.question.submissionConflict, true);
+  await page.submit();
+  assert.deepEqual(methods, ['POST']);
+  page.recoverPendingEdit();
+  modal.success({ confirm: true });
+  assert.notEqual(page.intentId, intent);
+  assert.equal(page.data.sourceMarkdown, newText);
+  await page.submit();
+  assert.equal(page.data.ok, true);
+  const discussion = await callApi(fetch, origin, { path: '/api/v1/discussions/102' });
+  assert.equal(discussion.body.posts.filter((post) => post.sourceMarkdown === oldText).length, 1);
+  assert.equal(discussion.body.posts.filter((post) => post.sourceMarkdown === newText).length, 1);
+});
