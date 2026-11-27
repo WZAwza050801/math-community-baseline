@@ -1,6 +1,8 @@
 ﻿param(
   [ValidateRange(1, 65535)]
-  [int]$Port = 8000
+  [int]$Port = 8000,
+  [ValidateSet('127.0.0.1', 'localhost')]
+  [string]$PublicHost = '127.0.0.1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,6 +21,9 @@ try {
   if ($Port -eq 8997) {
     throw '本机端口 8997 已被占用，未改动正在运行的服务。请选择其他空闲端口，例如 start-demo.ps1 -Port 8998。'
   }
+  if ($Port -eq 8998) {
+    throw '本机端口 8998 已被占用，未改动正在运行的服务。请确认是否已经启动最新版演示，再打开 http://localhost:8998。'
+  }
   throw "本机端口 $Port 已被占用，未改动正在运行的服务。可双击 start-demo-8997.cmd 启动另一个本机演示。"
 } finally {
   $listener.Stop()
@@ -30,7 +35,7 @@ $env:SITE_ENV = 'dev'
 $env:DEMO_FIXTURES = '1'
 $env:COMMUNITY_DB = Join-Path $dataDir "demo-$Port.sqlite"
 $env:SESSION_SECRET = 'dev-only-secret'
-$env:PUBLIC_ORIGIN = "http://127.0.0.1:$Port"
+$env:PUBLIC_ORIGIN = "http://${PublicHost}:$Port"
 
 Write-Host "数学社区合成数据演示：$env:PUBLIC_ORIGIN"
 Write-Host "本机演示数据库：$env:COMMUNITY_DB"
