@@ -44,8 +44,10 @@
         <input type="hidden" name="expectedVersion" value="{{ appeal.version }}">
         <input type="hidden" name="intentId" value="{{ draft.intentId if draft.kind == 'appeal' and draft.id == appeal.id else appeal.intent }}">
         <label>复核理由 <textarea name="reason" required>{{ draft.reason if draft.kind == 'appeal' and draft.id == appeal.id else '' }}</textarea></label>
+        {% if appeal.points_delta < 0 %}<label>调整后的扣分（负整数，仅调整时填写） <input type="text" inputmode="numeric" name="adjustedPointsDelta" value="{{ draft.adjustedPointsDelta if draft.kind == 'appeal' and draft.id == appeal.id else '' }}"></label>{% endif %}
         <button type="submit" name="outcome" value="uphold">维持原决定</button>
         <button type="submit" name="outcome" value="reverse">撤销原决定</button>
+        {% if appeal.points_delta < 0 %}<button type="submit" name="outcome" value="adjust">调整扣分</button><p>调整可以增加或减少扣分，不会自动解除原有发表限制；如需撤销该决定，请选择撤销。</p>{% endif %}
       </fieldset>
     </form>
   </section>

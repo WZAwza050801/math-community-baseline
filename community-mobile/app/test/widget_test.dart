@@ -1473,7 +1473,9 @@ void main() {
              'restrictionKind': 'posting', 'restrictionActive': false, 'expiresAt': '2099-01-01T00:00:00Z'},
             {'decisionId': 'dec-active', 'reason': '限制测试', 'pointsDelta': -1,
              'appealState': 'none', 'topicId': 102, 'postNumber': 4, 'restrictionKind': 'posting',
-             'restrictionActive': true, 'expiresAt': null}
+             'restrictionActive': true, 'expiresAt': null},
+            {'decisionId': 'dec-adjusted', 'reason': '原扣分', 'pointsDelta': -3, 'effectivePointsDelta': -1,
+             'appealState': 'adjusted', 'topicId': 102, 'postNumber': 2, 'reviewReason': '复核后减少扣分'}
           ]};
         }
         return {};
@@ -1494,6 +1496,8 @@ void main() {
     expect(find.textContaining('2099-01-01T00:00:00Z'), findsOneWidget);
     await tester.scrollUntilVisible(find.byKey(const Key('reputation-dec-active')), 200, scrollable: scroll);
     expect(find.textContaining('发表限制生效中'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const Key('reputation-dec-adjusted')), 200, scrollable: scroll);
+    expect(find.textContaining('复核后本条分值：-1'), findsOneWidget);
   });
 
   testWidgets('switching and logging out clears private account data', (tester) async {

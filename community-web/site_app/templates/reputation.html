@@ -8,7 +8,8 @@
   {% if message %}<p class="state error">{{ message }}</p>{% endif %}
   {% for entry in reputation.entries %}
   <section>
-    <p>{{ entry.createdAt }}，分值 {{ entry.pointsDelta }}，申诉 {{ entry.appealState }}</p>
+    <p>{{ entry.createdAt }}，分值 {{ entry.pointsDelta }}，申诉 {{ '已调整扣分' if entry.appealState == 'adjusted' else entry.appealState }}</p>
+    {% if entry.appealState == 'adjusted' %}<p>复核后本条分值：{{ entry.effectivePointsDelta }}（原分值保留于上方）。</p>{% endif %}
     <p>{{ entry.reason }}</p>
     {% if entry.restrictionKind == 'posting' and entry.restrictionActive is defined %}
     <p>{% if entry.restrictionEnforced is defined and not entry.restrictionEnforced %}历史记录，未执行发表限制{% elif entry.restrictionActive %}发表限制生效中{% else %}本条发表限制已结束{% endif %}{% if entry.restrictionEnforced is not defined or entry.restrictionEnforced %}{% if entry.expiresAt %}；截止时间：{{ entry.expiresAt }}{% else %}；无预设截止时间{% endif %}{% endif %}。</p>

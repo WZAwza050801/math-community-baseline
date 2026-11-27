@@ -68,12 +68,12 @@ async function getPage(origin, pathName, cookie) {
   return response.text();
 }
 
-async function loginWebsite(origin) {
+async function loginWebsite(origin, email = "lin.an@campus.example") {
   const response = await fetch(`${origin}/login`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
-      email: "lin.an@campus.example",
+      email,
       password: "fixture-password",
       next: "/account",
     }),
@@ -174,6 +174,28 @@ async function main() {
   assert.ok(webEvidence.includes('href="/discussions/102?postNumber=4#post-4"'));
 
   const mini = await loginMini(origin);
+  const loginAs = async (email) => loginSession(createSession(), await request(origin, null, {
+    method: 'POST', path: '/api/v1/auth/login', json: { email, password: 'fixture-password' },
+  }));
+  const subject = await loginAs('qiao.bei@outside.example');
+  const decider = await loginAs('s1@campus.example');
+  const reviewer = await loginAs('s2@campus.example');
+  const reported = await request(origin, mini, { method: 'POST', path: '/api/v1/reports',
+    json: { topicId: 102, postNumber: 2, ruleCode: 'abuse', note: '联合验收合成举报', intentId: 'joint-adjust-report' } });
+  const decision = await request(origin, decider, { method: 'POST', path: '/api/v1/staff/decisions',
+    json: { reportId: reported.reportId, action: 'uphold', pointsDelta: -3, reason: '合成原扣分',
+      expectedVersion: 1, intentId: 'joint-adjust-decision' } });
+  const appeal = await request(origin, subject, { method: 'POST', path: '/api/v1/me/appeals',
+    json: { decisionId: decision.decisionId, reason: '联合验收合成申诉' } });
+  await request(origin, reviewer, { method: 'POST', path: `/api/v1/staff/appeals/${appeal.appealId}/decisions`,
+    json: { outcome: 'adjust', adjustedPointsDelta: -1, reason: '联合验收合成复核',
+      expectedVersion: 1, intentId: 'joint-adjust-review' } });
+  const subjectReputation = await request(origin, subject, { path: '/api/v1/me/reputation' });
+  const adjustment = subjectReputation.entries.find((entry) => entry.decisionId === decision.decisionId);
+  assert.equal(adjustment.effectivePointsDelta, -1);
+  assert.equal(adjustment.pointsDelta, -3);
+  const subjectCookie = await loginWebsite(origin, 'qiao.bei@outside.example');
+  assert.ok((await getPage(origin, '/account/reputation', subjectCookie)).includes('复核后本条分值：-1'));
   const imageResponse = await fetch(`${origin}/api/v1/me/attachment-drafts/joint-image-upload-01`, {
     method: 'POST', headers: { Authorization: `Bearer ${mini.token}`, 'Content-Type': 'image/png' },
     body: readFileSync(path.join(webRoot, 'site_app/demo_attachments/synthetic-plot.png')),
@@ -286,6 +308,7 @@ async function main() {
         COMMUNITY_MINI_TOPIC_ID: String(miniTopicId),
         COMMUNITY_IMAGE_ID: imageId,
         COMMUNITY_IMAGE_FLOOR: String(imageReply.postNumber),
+        COMMUNITY_ADJUSTMENT_DECISION: decision.decisionId,
       },
       encoding: "utf8",
       shell: process.platform === "win32",
@@ -356,6 +379,8 @@ async function main() {
     contentBlocks: { codeAndFormulaMatchWebsite: true },
     attachments: { floor: '102#3', ids: attachmentIds, websiteAndMiniMetadataMatch: true },
     uploadedImage: { floor: `102#${imageReply.postNumber}`, id: imageId, websiteAndMiniAndFlutterRead: true },
+    appealAdjustment: { original: adjustment.pointsDelta, effective: adjustment.effectivePointsDelta,
+      websiteAndMiniAndFlutterRead: true },
     problem: { uid: problem.problemUid, statusAfterBothWrites: afterBothWrites.overallStatus },
     archiveDiscussionLinks: { ids: ['101#1', '102#3'], withdrawalAndRestoreChecked: true, websiteAndMiniAndFlutterMatch: true },
     evidence: { basisId: basis.eventId, decisionId: conclusion.eventId, before: verified.overallStatus,

@@ -14,6 +14,7 @@ void main() {
       int.tryParse(Platform.environment['COMMUNITY_MINI_TOPIC_ID'] ?? '') ?? -1;
   final imageId = Platform.environment['COMMUNITY_IMAGE_ID'] ?? '';
   final imageFloor = int.tryParse(Platform.environment['COMMUNITY_IMAGE_FLOOR'] ?? '') ?? -1;
+  final adjustmentId = Platform.environment['COMMUNITY_ADJUSTMENT_DECISION'] ?? '';
 
   test(
     'Flutter reads the Mini Program post and writes a post the Mini Program can read',
@@ -114,8 +115,16 @@ void main() {
         (await api.getPublic('/api/v1/problems/Q-A'))['overallStatus'],
         'pending_verification',
       );
+      final subjectApi = CommunityApi(origin: origin);
+      await subjectApi.login('qiao.bei@outside.example', 'fixture-password');
+      final reputation = await subjectApi.getMine('/api/v1/me/reputation');
+      final adjusted = (reputation['entries'] as List).cast<Map<String, dynamic>>()
+          .firstWhere((entry) => entry['decisionId'] == adjustmentId);
+      expect(adjusted['pointsDelta'], -3);
+      expect(adjusted['effectivePointsDelta'], -1);
+      expect(reputation['netPoints'], 9);
     },
-    skip: origin.isEmpty || miniTopicId < 1 || imageId.isEmpty || imageFloor < 1
+    skip: origin.isEmpty || miniTopicId < 1 || imageId.isEmpty || imageFloor < 1 || adjustmentId.isEmpty
         ? 'Run via scripts/joint_acceptance.mjs with an isolated shared API.'
         : false,
     timeout: const Timeout(Duration(seconds: 30)),

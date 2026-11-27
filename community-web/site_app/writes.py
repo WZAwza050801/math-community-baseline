@@ -1111,6 +1111,8 @@ def install(app: FastAPI) -> None:
                 expected = _form_integer(form.get("expectedVersion"), "版本")
                 payload = {"outcome": form.get("outcome"), "reason": form.get("reason", ""),
                            "expectedVersion": expected, "intentId": form.get("intentId", "")}
+                if form.get("outcome") == "adjust":
+                    payload["adjustedPointsDelta"] = _form_integer(form.get("adjustedPointsDelta"), "调整后分值")
                 _run(conn, lambda: _review_appeal(conn, user, appeal_id, payload))
             except ApiError as exc:
                 return _moderation_page(request, message=exc.message, status=exc.status,
@@ -1739,12 +1741,17 @@ def _review_appeal(conn, user, appeal_id: str, payload: dict) -> dict:
     ).fetchone()
     outcome = payload.get("outcome")
     reason = str(payload.get("reason", "")).strip()
-    if appeal is None or decision is None or outcome not in {"uphold", "reverse"} or not reason:
-        raise ApiError(422, "invalid_field", "复核内容不完整。", {"outcome": "请选择维持或撤销。"})
+    if appeal is None or decision is None or outcome not in {"uphold", "reverse", "adjust"} or not reason:
+        raise ApiError(422, "invalid_field", "复核内容不完整。", {"outcome": "请选择维持、撤销或调整扣分。"})
     if decision["actor_id"] == user["forum_user_id"]:
         raise ApiError(403, "forbidden", "原处理人不能复核这件申诉。")
-    if appeal["state"] != "open" or int(payload.get("expectedVersion", -1)) != appeal["version"]:
+    expected_version = _form_integer(payload.get("expectedVersion"), "版本")
+    if appeal["state"] != "open" or expected_version != appeal["version"]:
         raise ApiError(409, "version_conflict", "这件申诉已经有了结果。")
+    adjusted = payload.get("adjustedPointsDelta")
+    if outcome == "adjust" and (decision["action"] != "uphold" or decision["points_delta"] >= 0 or
+            type(adjusted) is not int or not -2147483648 <= adjusted < 0 or adjusted == decision["points_delta"]):
+        raise ApiError(422, "invalid_field", "调整后分值须为不同于原扣分的负整数；完全撤销请选择撤销。")
     changed = conn.execute(
         """
         UPDATE appeals SET state = 'closed', outcome = ?, reviewer_id = ?, review_reason = ?, reviewed_at = ?, version = version + 1
@@ -1768,12 +1775,19 @@ def _review_appeal(conn, user, appeal_id: str, payload: dict) -> dict:
                 _now(),
             ),
         )
+    if outcome == "adjust":
+        conn.execute(
+            "INSERT INTO ledger (id, decision_id, user_id, delta, kind, created_at) VALUES (?, ?, ?, ?, 'adjustment', ?)",
+            (f"adj-{decision['id']}", decision["id"], decision["subject_user_id"], adjusted - decision["points_delta"], _now()),
+        )
     conn.execute(
         "UPDATE decisions SET appeal_state = ? WHERE id = ?",
-        ("reversed" if outcome == "reverse" else "upheld", decision["id"]),
+        ({"reverse": "reversed", "adjust": "adjusted", "uphold": "upheld"}[outcome], decision["id"]),
     )
     _notify(conn, appeal["appellant_id"], "申诉复核有了结果。", None, None)
     body = {"appealId": appeal_id, "outcome": outcome, "version": appeal["version"] + 1}
+    if outcome == "adjust":
+        body["adjustedPointsDelta"] = adjusted
     _remember(conn, user["forum_user_id"], "review-appeal", payload, body)
     return body
 
@@ -2415,6 +2429,8 @@ def _reputation(conn, user, *, include_private: bool) -> dict:
     rows = conn.execute(
         """
         SELECT d.id, d.reason, d.points_delta, d.appeal_state, d.restriction_kind, d.restriction_enabled, d.expires_at, d.action, d.created_at,
+               d.points_delta + COALESCE((SELECT SUM(l.delta) FROM ledger l WHERE l.decision_id = d.id
+                   AND l.kind IN ('adjustment', 'reversal')), 0) AS effective_points_delta,
                r.topic_id, r.post_number, a.review_reason, a.reviewed_at
         FROM decisions d
         LEFT JOIN reports r ON r.id = d.report_id
@@ -2430,6 +2446,7 @@ def _reputation(conn, user, *, include_private: bool) -> dict:
             "decisionId": row["id"],
             "reason": row["reason"],
             "pointsDelta": row["points_delta"],
+            "effectivePointsDelta": row["effective_points_delta"],
             "appealState": row["appeal_state"],
             "restrictionKind": row["restriction_kind"],
             "restrictionEnforced": bool(row["restriction_enabled"]),

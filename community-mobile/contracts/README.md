@@ -50,6 +50,8 @@ kind = topic | reply | revision | report
 
 `GET /api/v1/me/reputation` 的本人风评条目可含 `reviewReason` 与 `reviewedAt`，用于展示申诉复核理由和时间；两者只出现在本人或有权限站务的私有响应中。历史复核没有保存理由的记录保持空值，不推测或补造。
 
+本地演示的独立申诉复核支持 `outcome: "adjust"` 和 `adjustedPointsDelta` 负整数；调整值可比原扣分更重或更轻，完全撤销应使用 `reverse`。服务器保留原决定和 `pointsDelta`，按复核结果追加一笔差额账本；本人和有权限站务的私有风评可读取 `effectivePointsDelta` 与 `appealState: "adjusted"`。调整分值不改变原发表限制，撤销才解除该条限制；其它决定独立生效。旧服务没有 `effectivePointsDelta` 时客户端不推测复核后的数值。此规则只用于合成演示，正式处罚与申诉政策待确认。
+
 本地演示可在成立的处理决定中设置 `restrictionKind: "posting"` 及可选 `expiresAt`（UTC，格式 `YYYY-MM-DDTHH:mm:ssZ`；省略表示无预设截止时间）。本人和有权限站务的风评条目返回 `restrictionActive`、`restrictionEnforced` 与 `expiresAt`。升级前仅记录的限制标记不会自动生效，`restrictionEnforced: false` 表示本条从未执行限制。各端应显示服务端给出的状态；旧响应缺少 `restrictionActive` 时不推测是否生效。生效时新建讨论、回复与退回稿重交返回 403 `posting_restricted`；之前已经成功的同一请求仍可按原内容和标识重试取回结果。阅读、举报、申诉及新闻线索提交不受此演示限制。每项限制单独判断，复核撤销只解除该项，到期自动结束；正式论坛的权限、范围与处罚政策仍待确认。
 
 ## 搜索结果
