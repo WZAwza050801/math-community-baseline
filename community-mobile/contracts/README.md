@@ -105,3 +105,7 @@ kind = topic | reply | revision | report
 ## 本人举报记录
 
 `GET /api/v1/me/reports` 需当前账号认证，仅返回本人的 `{items: [{reportId, topicId, postNumber, status}]}`，`status` 为 `processing`、`processed` 或 `unknown`；已成立与已关闭都只表示 `processed`。不返回举报说明、举报类别、站务理由、处理结果或扣分。成功与认证失败响应均 `Cache-Control: private, no-store`。关联楼层只是定位线索，打开时仍须由公开讨论接口核验可见性。
+
+## 举报处理通知
+
+举报由站务处理后，向仍有效的举报人写一条仅含举报编号和通用“已处理”的站内通知，关闭与成立措辞相同，不包含站务理由、分值、处理结果或楼层目标。通知与处理写入同一事务，重复请求不重复生成；`topicId` 和 `postNumber` 均为 `null`，客户端应允许标记已读且不尝试打开楼层。注销后的举报人不再新增该通知。

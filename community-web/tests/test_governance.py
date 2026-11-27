@@ -534,6 +534,17 @@ def test_my_reports_exposes_only_own_generic_processing_status(client, action, p
     decision = client.post("/api/v1/staff/decisions", headers=staff, json={"reportId": report_id,
         "action": action, "pointsDelta": points, "reason": "站务私密理由", "expectedVersion": 1, "intentId": "l118-decision-01"})
     assert decision.status_code == 200, decision.text
+    retry = client.post("/api/v1/staff/decisions", headers=staff, json={"reportId": report_id,
+        "action": action, "pointsDelta": points, "reason": "站务私密理由", "expectedVersion": 1, "intentId": "l118-decision-01"})
+    assert retry.status_code == 200
+    notices = client.get("/api/v1/me/notifications", headers=reporter).json()["items"]
+    relevant = [item for item in notices if report_id in item["body"]]
+    assert len(relevant) == 1
+    assert relevant[0]["body"] == f"你的举报 {report_id} 已处理，请在我的举报中查看。"
+    assert relevant[0]["topicId"] is None and relevant[0]["postNumber"] is None
+    assert "私密" not in relevant[0]["body"] and action not in relevant[0]["body"]
+    other_notices = client.get("/api/v1/me/notifications", headers=other).json()["items"]
+    assert not any(report_id in item["body"] for item in other_notices)
     result = client.get("/api/v1/me/reports", headers=reporter)
     assert result.json()["items"][0]["status"] == "processed"
     assert "站务私密理由" not in result.text and action not in result.text
@@ -541,6 +552,47 @@ def test_my_reports_exposes_only_own_generic_processing_status(client, action, p
     unauthenticated = client.get("/api/v1/me/reports")
     assert unauthenticated.status_code == 401
     assert unauthenticated.headers["cache-control"] == "private, no-store"
+
+
+def test_report_completion_does_not_notify_a_closed_reporter(client):
+    reporter = login(client, "lin.an@campus.example")
+    staff = login(client, "s1@campus.example")
+    submitted = client.post("/api/v1/reports", headers=reporter, json={"topicId": 102, "postNumber": 2,
+        "ruleCode": "abuse", "note": "合成举报", "intentId": "l119-closed-report"})
+    assert submitted.status_code == 200
+    report_id = submitted.json()["reportId"]
+    closed = client.post("/api/v1/account/closure", headers=reporter, json={"email": "lin.an@campus.example",
+        "password": "fixture-password", "confirmation": "注销社区账号", "intentId": "l119-closed-user"})
+    assert closed.status_code == 200
+    decided = client.post("/api/v1/staff/decisions", headers=staff, json={"reportId": report_id, "action": "close",
+        "reason": "合成决定", "expectedVersion": 1, "intentId": "l119-closed-decision"})
+    assert decided.status_code == 200
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM notifications WHERE body LIKE ?", (f"%{report_id}%",)).fetchone()[0] == 0
+
+
+def test_failed_reporter_notification_rolls_back_the_decision(client, monkeypatch):
+    from site_app import writes
+    reporter = login(client, "lin.an@campus.example")
+    staff = login(client, "s1@campus.example")
+    submitted = client.post("/api/v1/reports", headers=reporter, json={"topicId":102,"postNumber":2,
+        "ruleCode":"abuse","note":"合成举报","intentId":"l119-atomic-report"})
+    report_id = submitted.json()["reportId"]
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        before = conn.execute("SELECT COUNT(*) FROM notifications").fetchone()[0]
+    original = writes._notify
+    def fail_reporter(conn, user_id, body, topic_id, post_number):
+        if body.startswith("你的举报 "):
+            raise RuntimeError("synthetic notification failure")
+        return original(conn, user_id, body, topic_id, post_number)
+    monkeypatch.setattr(writes, "_notify", fail_reporter)
+    with pytest.raises(RuntimeError, match="synthetic notification failure"):
+        client.post("/api/v1/staff/decisions", headers=staff, json={"reportId":report_id,"action":"uphold",
+            "pointsDelta":-1,"reason":"合成决定","expectedVersion":1,"intentId":"l119-atomic-decision"})
+    with sqlite3.connect(client.app.state.settings.db_path) as conn:
+        assert conn.execute("SELECT state FROM reports WHERE id = ?", (report_id,)).fetchone()[0] == "open"
+        assert conn.execute("SELECT COUNT(*) FROM decisions WHERE report_id = ?", (report_id,)).fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM notifications").fetchone()[0] == before
 
 
 def test_report_rejects_nonpublic_topic_or_community(client):

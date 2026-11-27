@@ -221,6 +221,8 @@ def test_staff_moderation_rejects_bad_input_and_serializes_competing_decisions(c
         ledger = conn.execute('SELECT delta FROM ledger WHERE decision_id = ?', (decision_id,)).fetchall()
         assert ledger == ([(-3,)] if action == 'uphold' else [])
         assert points == (-3 if action == 'uphold' else 0)
+        notices = conn.execute('SELECT body FROM notifications WHERE user_id = ? AND body LIKE ?', ('user-a', f'%{report_id}%')).fetchall()
+        assert len(notices) == 1
 
 
 def test_closing_a_report_does_not_deduct_points(client):
@@ -289,6 +291,32 @@ def test_report_receipt_is_private_idempotent_and_does_not_claim_validity(client
     assert other.status_code == 404
     assert other.headers['cache-control'] == 'private, no-store'
     assert '私密说明' not in other.text
+
+
+def test_reporter_notification_is_private_and_clear_without_a_target(client):
+    client.post('/login', data={'email':'lin.an@campus.example','password':'fixture-password'})
+    reported = client.post('/api/v1/reports', json={'topicId':102,'postNumber':2,'ruleCode':'abuse',
+        'note':'合成备注','intentId':'l119-html-report'})
+    report_id = reported.json()['reportId']
+    client.post('/login', data={'email':'s1@campus.example','password':'fixture-password'})
+    decided = client.post('/api/v1/staff/decisions', json={'reportId':report_id,'action':'close',
+        'reason':'私密处理理由','expectedVersion':1,'intentId':'l119-html-decision'})
+    assert decided.status_code == 200
+    client.post('/login', data={'email':'lin.an@campus.example','password':'fixture-password'})
+    page = client.get('/account/notifications')
+    assert page.status_code == 200 and page.headers['cache-control'] == 'private, no-store'
+    assert f'你的举报 {report_id} 已处理' in page.text
+    assert '私密处理理由' not in page.text
+    assert '标为已读</button>' in page.text
+    notices = client.get('/api/v1/me/notifications').json()['items']
+    notice = next(item for item in notices if report_id in item['body'])
+    marked = client.post(f"/account/notifications/{notice['id']}/read", follow_redirects=False)
+    assert marked.status_code == 303 and marked.headers['location'] == '/account/notifications'
+    assert marked.headers['cache-control'] == 'private, no-store'
+    client.post('/login', data={'email':'qiao.bei@outside.example','password':'fixture-password'})
+    assert report_id not in client.get('/account/notifications').text
+    denied = client.post(f"/account/notifications/{notice['id']}/read")
+    assert denied.status_code == 404 and denied.headers['cache-control'] == 'private, no-store'
 
 
 def test_report_validation_retains_note_and_original_request_identifier(client):

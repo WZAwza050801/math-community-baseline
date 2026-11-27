@@ -13,7 +13,7 @@
     {% endif %}
     {% if not item.read %}
     <form method="post" action="/account/notifications/{{ item.id }}/read">
-      <button type="submit">标为已读并打开</button>
+      <button type="submit">{{ '标为已读并打开' if item.topicId and item.postNumber else '标为已读' }}</button>
     </form>
     {% endif %}
   </section>

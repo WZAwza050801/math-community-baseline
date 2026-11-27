@@ -4695,7 +4695,8 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
             key: Key('notice-${item['id']}'),
             title: Text(item['body'] as String),
             subtitle: Text(
-              '${item['read'] == true ? '已读' : '未读'} · ${item['topicId']}/${item['postNumber']}',
+              '${item['read'] == true ? '已读' : '未读'}'
+              '${item['topicId'] is int && item['postNumber'] is int ? ' · ${item['topicId']}/${item['postNumber']}' : ''}',
             ),
             onTap: openingNotification ? null : () => openNotification(item),
           ),

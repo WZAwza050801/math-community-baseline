@@ -4,6 +4,7 @@ import 'package:community_app/catalog.dart';
 import 'package:community_app/community_api.dart';
 import 'package:community_app/read_path.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   for (final entry in <String, Map<String, dynamic>>{
@@ -131,6 +132,12 @@ void main() {
     await tester.pumpAndSettle();
     final state = tester.state(find.byType(AccountTab)) as dynamic;
     await state.loadNotifications();
+    await tester.pump();
+    final scroll = find.descendant(of: find.byType(AccountTab), matching: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('notice-notice-1')), 200, scrollable: scroll);
+    final tile = tester.widget<ListTile>(find.byKey(const Key('notice-notice-1')));
+    expect((tile.subtitle as Text).data, '未读');
     await state.openNotification(notice);
     await tester.pumpAndSettle();
     expect(find.byType(DiscussionPage), findsNothing);

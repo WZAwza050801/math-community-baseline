@@ -840,16 +840,20 @@ def install(app: FastAPI) -> None:
         with _db(request) as conn:
             user = _optional_user(conn, request)
             if user is None:
-                return RedirectResponse("/login?next=/account/notifications", status_code=303)
+                response = RedirectResponse("/login?next=/account/notifications", status_code=303)
+                response.headers["Cache-Control"] = "private, no-store"
+                return response
             rows = conn.execute(
                 "SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC",
                 (user["forum_user_id"],),
             ).fetchall()
-        return _html(
+        response = _html(
             request,
             "notifications.html",
             {"items": [_notification(row) for row in rows]},
         )
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.post("/account/notifications/{notification_id}/read")
     def notification_read_form(notification_id: str, request: Request):
@@ -862,10 +866,15 @@ def install(app: FastAPI) -> None:
                     (notification_id,),
                 ).fetchone()
         except ApiError as exc:
-            return _html(request, "notifications.html", {"items": [], "message": exc.message}, status=exc.status)
+            response = _html(request, "notifications.html", {"items": [], "message": exc.message}, status=exc.status)
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
         if row and row["topic_id"] and row["post_number"]:
-            return RedirectResponse(f"/discussions/{row['topic_id']}#post-{row['post_number']}", status_code=303)
-        return RedirectResponse("/account/notifications", status_code=303)
+            response = RedirectResponse(f"/discussions/{row['topic_id']}#post-{row['post_number']}", status_code=303)
+        else:
+            response = RedirectResponse("/account/notifications", status_code=303)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.get("/users/{handle}")
     def public_profile_page(handle: str, request: Request):
@@ -1739,6 +1748,11 @@ def _decide(conn, user, payload: dict) -> dict:
             (f"led-{decision_id}", decision_id, author["author_id"], points, _now()),
         )
     _notify(conn, author["author_id"], "有一条与你相关的处理结果。", report["topic_id"], report["post_number"])
+    reporter_active = conn.execute(
+        "SELECT 1 FROM users WHERE forum_user_id = ? AND closed = 0", (report["reporter_id"],)
+    ).fetchone()
+    if reporter_active:
+        _notify(conn, report["reporter_id"], f"你的举报 {report_id} 已处理，请在我的举报中查看。", None, None)
     body = {"decisionId": decision_id, "action": action, "pointsDelta": points, "version": 1}
     _remember(conn, user["forum_user_id"], "decision", payload, body)
     return body

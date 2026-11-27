@@ -48,6 +48,7 @@
     <view class="panel">
       <view class="hot-title">我的举报</view>
       <view class="meta">举报受理不代表成立，也不会自动改变风评。</view>
+      <view class="row" bindtap="refreshReports">刷新举报记录</view>
       <view wx:if="{{reportsState === 'loading'}}" class="empty">正在读取举报记录…</view>
       <view wx:elif="{{reportsState === 'error'}}" class="state" bindtap="refreshReports">举报记录读取失败，点击重试。</view>
       <view wx:elif="{{!myReports.length}}" class="empty">还没有举报记录。</view>

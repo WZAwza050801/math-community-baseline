@@ -527,6 +527,12 @@ test("my reports follow private processing status on the isolated site", async (
   await page.refreshReports();
   assert.equal(page.data.myReports.find(x=>x.reportId===made.body.reportId).statusLabel,'已处理');
   assert.doesNotMatch(JSON.stringify(page.data.myReports),/站务|说明|close/);
+  await page.refresh();
+  const notice=page.data.notifications.find(x=>x.body.includes(made.body.reportId));
+  assert.ok(notice);assert.equal(notice.read,false);assert.equal(notice.topicId,null);
+  await page.openNotice({currentTarget:{dataset:{id:notice.id}}});
+  assert.equal(page.data.notifications.find(x=>x.id===notice.id).read,true);
+  assert.equal(page.data.message,'通知已读。');
   const unrelated=await as(other,'/api/v1/me/reports');
   assert.equal(unrelated.body.items.some(x=>x.reportId===made.body.reportId),false);
 });
