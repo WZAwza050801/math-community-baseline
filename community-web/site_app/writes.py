@@ -1754,7 +1754,6 @@ def _reply(conn, user, topic_id: int, payload: dict) -> dict:
             """,
             (stamp, topic_id),
         )
-        reindex(conn)
     if quote_topic and quote_number:
         quoted = conn.execute(
             "SELECT author_id FROM posts WHERE topic_id = ? AND post_number = ?",

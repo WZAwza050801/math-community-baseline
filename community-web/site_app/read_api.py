@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from datetime import datetime
+from datetime import UTC, datetime
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from site_app.errors import ApiError
@@ -27,7 +27,7 @@ def parse_time(value: str) -> datetime:
 
 
 def home_payload(conn: sqlite3.Connection, origin: str, *, forum_ok: bool) -> dict:
-    as_of = _meta(conn, "stats_as_of")
+    as_of = _stats_as_of(conn)
     payload = {
         "news": [_news_item(row, origin) for row in _published_news(conn)],
         "topTopics": [],
@@ -575,18 +575,23 @@ def _page(conn, signature: str, ordered_ids: list[str], cursor: str | None, limi
             payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
         except (ValueError, json.JSONDecodeError) as exc:
             raise ApiError(409, "snapshot_expired", "刷新列表") from exc
-        if payload.get("signature") != signature:
+        if (not isinstance(payload, dict) or payload.get("signature") != signature
+                or not isinstance(payload.get("snapshot"), str)
+                or type(payload.get("offset")) is not int or payload["offset"] < 0):
             raise ApiError(409, "snapshot_expired", "刷新列表")
         row = conn.execute("SELECT ids_json FROM list_snapshot WHERE id = ?", (payload.get("snapshot"),)).fetchone()
         if row is None:
             raise ApiError(409, "snapshot_expired", "刷新列表")
         ids = json.loads(row["ids_json"])
-        offset = int(payload.get("offset", 0))
+        offset = payload["offset"]
     else:
-        conn.execute(
-            "INSERT OR REPLACE INTO list_snapshot (id, signature, ids_json, created_at) VALUES (?, ?, ?, ?)",
-            (digest, signature, json.dumps(ordered_ids), _meta(conn, "stats_as_of")),
-        )
+        if len(ordered_ids) > limit and not conn.execute(
+            "SELECT 1 FROM list_snapshot WHERE id = ?", (digest,),
+        ).fetchone():
+            conn.execute(
+                "INSERT OR IGNORE INTO list_snapshot (id, signature, ids_json, created_at) VALUES (?, ?, ?, ?)",
+                (digest, signature, json.dumps(ordered_ids), _stats_as_of(conn)),
+            )
         ids = ordered_ids
         offset = 0
     chosen = ids[offset:offset + limit]
@@ -604,11 +609,11 @@ def _limit(limit: int) -> int:
     return limit
 
 
-def _meta(conn: sqlite3.Connection, key: str) -> str:
-    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-    if row is None:
-        raise ApiError(500, "missing_meta", "站点还没有准备好。")
-    return row["value"]
+def _stats_as_of(conn: sqlite3.Connection) -> str:
+    fixture = conn.execute("SELECT value FROM meta WHERE key = 'stats_as_of'").fetchone()
+    if fixture is not None:
+        return fixture["value"]
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _published_news(conn: sqlite3.Connection) -> list[sqlite3.Row]:
