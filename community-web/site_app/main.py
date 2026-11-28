@@ -18,6 +18,7 @@ from site_app.config import Settings
 from site_app.db import connect, init_db, seed_demo
 from site_app.errors import ApiError
 from site_app.read_api import (
+    NEWS_PERIODS,
     community_detail,
     community_index,
     discussion_detail,
@@ -102,9 +103,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return home_payload(conn, _origin(request), forum_ok=_forum_ok(request))
 
     @app.get("/api/v1/news")
-    def api_news(request: Request, cursor: str | None = None, limit: int = 20):
+    def api_news(request: Request, cursor: str | None = None, limit: int = 20, period: str = "all"):
         with _conn(request) as conn:
-            return news_list(conn, _origin(request), cursor=cursor, limit=limit)
+            return news_list(conn, _origin(request), cursor=cursor, limit=limit, period=period)
 
     @app.get("/api/v1/news/{slug}")
     def api_news_detail(slug: str, request: Request):
@@ -170,10 +171,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return _page(request, "home.html", {"home": home})
 
     @app.get("/news", response_class=HTMLResponse)
-    def page_news(request: Request):
+    def page_news(request: Request, period: str = "all", cursor: str | None = None):
         with _conn(request) as conn:
-            listing = news_list(conn, _origin(request), cursor=None, limit=20)
-        return _page(request, "news_list.html", {"listing": listing})
+            listing = news_list(conn, _origin(request), cursor=cursor, limit=20, period=period)
+        next_url = None
+        if listing["nextCursor"]:
+            next_url = "/news?" + urlencode({"period": period, "cursor": listing["nextCursor"]})
+        return _page(request, "news_list.html", {
+            "listing": listing, "period": period, "periods": NEWS_PERIODS, "next_url": next_url,
+        })
 
     @app.get("/news/{slug}", response_class=HTMLResponse)
     def page_news_detail(slug: str, request: Request):

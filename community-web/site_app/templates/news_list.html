@@ -1,17 +1,27 @@
 {% extends "base.html" %}
-{% block title %}新闻 · 数学社区{% endblock %}
+{% block title %}数学新闻 · 数学社区{% endblock %}
 {% block body %}
 <article class="reading">
   <p class="crumb"><a href="/">首页</a></p>
-  <h1>新闻</h1>
+  <h1>数学新闻</h1>
+  <nav class="mode" aria-label="按发布时间筛选新闻">
+    {% for value, label in periods.items() %}
+    <a href="/news{% if value != 'all' %}?period={{ value }}{% endif %}" {% if value == period %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <p class="meta">按本站发布时间筛选，采用北京时间。本周从周一开始。</p>
   {% for item in listing["items"] %}
   <article class="story">
-    <h2><a href="/news/{{ item.slug }}">{{ item.title }}</a></h2>
-    <p>{{ item.summary }}</p>
-    <p class="meta">{{ item.sourceName }}<br>{{ item.publishedAt }}</p>
+    {% if item.publishedDate %}<time class="meta" datetime="{{ item.publishedAt }}">{{ item.publishedDate }}</time>{% endif %}
+    <div>
+      <h2><a href="/news/{{ item.slug }}">{{ item.title }}</a></h2>
+      <p>{{ item.summary }}</p>
+      <p class="meta">{{ item.sourceName }}</p>
+    </div>
   </article>
   {% else %}
-  <p class="state empty">暂时没有公开新闻。</p>
+  <p class="state empty">{% if period == 'all' %}暂时没有公开新闻。{% else %}{{ periods[period] }}暂无新发布的新闻。 <a href="/news">查看全部</a>{% endif %}</p>
   {% endfor %}
+  {% if next_url %}<p><a href="{{ next_url }}">下一页</a></p>{% endif %}
 </article>
 {% endblock %}

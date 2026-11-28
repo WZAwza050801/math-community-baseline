@@ -12,6 +12,7 @@
   <header class="mast">
     <a class="brand" href="/">数学社区</a>
     <nav class="sections" aria-label="栏目">
+      <a href="/news">数学新闻</a>
       <a href="/communities">专题</a>
       <a href="/discussions?sort=new">最新讨论</a>
       <a href="/problems">开放问题</a>
@@ -29,6 +30,7 @@
     <p class="account">
       {% if viewer %}
       <a href="/account">{{ viewer.nickname }}</a>
+      {% if "news_editor" in viewer.roles %}<a href="/staff/news">新闻编辑</a>{% endif %}
       {% if "staff" in viewer.roles %}<a href="/staff/topics">审核</a>{% endif %}
       {% if viewer.moderationUI | default(false) %}<a href="/staff/moderation">举报与申诉</a>{% endif %}
       {% else %}

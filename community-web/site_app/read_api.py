@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from site_app.errors import ApiError
@@ -15,6 +15,8 @@ from site_app.ranking import top_ten
 from site_app.textutil import format_occurred, normalize_query, parse_blocks
 
 KIND_ORDER = {"problem": 0, "news": 1, "discussion": 2}
+NEWS_PERIODS = {"all": "全部", "day": "今天", "week": "本周", "month": "本月"}
+NEWS_TIMEZONE = timezone(timedelta(hours=8))
 OVERALL_LABELS = {
     "pending_verification": "当前状态待核验",
     "verified": "已有总体核验",
@@ -44,18 +46,33 @@ def home_payload(conn: sqlite3.Connection, origin: str, *, forum_ok: bool) -> di
     return payload
 
 
-def news_list(conn: sqlite3.Connection, origin: str, *, cursor: str | None, limit: int) -> dict:
+def news_list(conn: sqlite3.Connection, origin: str, *, cursor: str | None, limit: int, period: str = "all") -> dict:
+    if period not in NEWS_PERIODS:
+        raise ApiError(422, "invalid_field", "请选择全部、今天、本周或本月。")
+    signature = "news"
     rows = _published_news(conn)
+    if period != "all":
+        now = datetime.now(NEWS_TIMEZONE)
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        if period == "week":
+            start -= timedelta(days=start.weekday())
+        elif period == "month":
+            start = start.replace(day=1)
+        lower = start.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        upper = now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        signature = f"news:{period}:{lower}"
+        rows = [row for row in rows if row["published_at"] and lower <= row["published_at"] <= upper]
     keys = [f"news:{row['id']}" for row in rows]
-    chosen, next_cursor = _page(conn, "news", keys, cursor, limit)
-    by_id = {row["id"]: row for row in rows}
-    items = [_news_item(by_id[key.split(":", 1)[1]], origin) for key in chosen if _news_public(conn, key.split(":", 1)[1])]
+    chosen, next_cursor = _page(conn, signature, keys, cursor, limit)
+    by_key = dict(zip(keys, rows, strict=True))
+    items = [_news_item(by_key[key], origin) for key in chosen
+             if key in by_key and _news_public(conn, by_key[key]["id"])]
     return {"items": items, "nextCursor": next_cursor}
 
 
 def news_detail(conn: sqlite3.Connection, origin: str, slug: str) -> dict:
     row = conn.execute("SELECT * FROM news WHERE slug = ?", (slug,)).fetchone()
-    if row is None or row["state"] != "published" or not row["source_name"] or not row["source_url"]:
+    if row is None or row["state"] != "published" or not row["source_name"] or not news_source_href(row["source_url"]):
         raise ApiError(404, "not_found", "这篇内容已经撤下或不存在。")
     item = _news_item(row, origin)
     item.update(
@@ -63,6 +80,13 @@ def news_detail(conn: sqlite3.Connection, origin: str, slug: str) -> dict:
             "body": row["body"],
             "byline": row["byline"],
             "sourceUrl": row["source_url"],
+            "sourcePublishedOn": row["source_published_on"],
+            "updatedAt": row["updated_at"],
+            "updatedDate": (
+                _news_date(row["updated_at"])
+                if row["updated_at"] and row["published_at"] and row["updated_at"] > row["published_at"]
+                else None
+            ),
             "problemUids": [uid for uid in json.loads(row["problem_uids"])
                             if conn.execute("SELECT 1 FROM problems WHERE problem_uid = ?", (uid,)).fetchone()],
             "discussion": None,
@@ -466,10 +490,10 @@ def _basis_source_available(conn: sqlite3.Connection, evidence) -> bool:
         ).fetchone())
     if parts.path.startswith("/news/"):
         slug = unquote(parts.path[len("/news/"):])
-        return bool(slug and "/" not in slug and conn.execute(
-            "SELECT 1 FROM news WHERE slug = ? AND state = 'published' AND source_name IS NOT NULL "
-            "AND source_name != '' AND source_url IS NOT NULL AND source_url != ''", (slug,)
-        ).fetchone())
+        if not slug or "/" in slug:
+            return False
+        row = conn.execute("SELECT id FROM news WHERE slug=?", (slug,)).fetchone()
+        return bool(row and _news_public(conn, row["id"]))
     if parts.path.startswith("/problems/"):
         uid = unquote(parts.path[len("/problems/"):])
         return bool(uid and "/" not in uid and conn.execute(
@@ -623,20 +647,32 @@ def _stats_as_of(conn: sqlite3.Connection) -> str:
 
 
 def _published_news(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    return list(
-        conn.execute(
+    return [
+        row for row in conn.execute(
             """
             SELECT * FROM news
             WHERE state = 'published' AND COALESCE(source_name, '') != '' AND COALESCE(source_url, '') != ''
             ORDER BY published_at DESC, id ASC
             """
         )
-    )
+        if news_source_href(row["source_url"])
+    ]
 
 
 def _news_public(conn: sqlite3.Connection, news_id: str) -> bool:
     row = conn.execute("SELECT state, source_name, source_url FROM news WHERE id = ?", (news_id,)).fetchone()
-    return bool(row and row["state"] == "published" and row["source_name"] and row["source_url"])
+    return bool(row and row["state"] == "published" and row["source_name"] and news_source_href(row["source_url"]))
+
+
+def news_source_href(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    safe = _safe_source_href(value)
+    return safe if safe and not safe.startswith("/") else None
+
+
+def _news_date(value: str | None) -> str | None:
+    return parse_time(value).astimezone(NEWS_TIMEZONE).date().isoformat() if value else None
 
 
 def _news_item(row: sqlite3.Row, origin: str) -> dict:
@@ -647,6 +683,7 @@ def _news_item(row: sqlite3.Row, origin: str) -> dict:
         "summary": row["summary"],
         "sourceName": row["source_name"],
         "publishedAt": row["published_at"],
+        "publishedDate": _news_date(row["published_at"]),
         "imageUrl": row["image_url"],
         "publicUrl": f"{origin}/news/{row['slug']}",
     }

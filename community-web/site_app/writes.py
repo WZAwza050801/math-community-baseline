@@ -8,9 +8,10 @@ import re
 import secrets
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from pathlib import Path
+from urllib.parse import urlencode
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import FastAPI, Request
@@ -22,7 +23,7 @@ from site_app.db import hash_password, reindex
 from site_app.errors import ApiError
 from site_app.image_uploads import MAX_UPLOAD_BYTES, normalize_png
 from site_app import pilot_mail
-from site_app.read_api import _basis_source_available, _discussion_source_floor, _public_floor, _public_topic, derived_overall, problem_detail, problem_list
+from site_app.read_api import _basis_source_available, _discussion_source_floor, _public_floor, _public_topic, derived_overall, news_source_href, problem_detail, problem_list
 from site_app.textutil import parse_blocks, render_blocks
 
 _pages = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
@@ -33,6 +34,7 @@ STATE_LABELS = {
     "draft": "草稿",
     "withdrawn": "已撤下",
 }
+NEWS_STATES = {"draft": "草稿", "published": "已发布", "withdrawn": "已撤下"}
 
 HANDLE = re.compile(r"^[a-z0-9-]{3,32}$")
 INTENT = re.compile(r"^[A-Za-z0-9_-]{8,80}$")
@@ -526,41 +528,42 @@ def install(app: FastAPI) -> None:
             return _run(conn, lambda: _ingest_news(conn, user, payload))
 
     @app.get("/staff/news")
-    def staff_news_page(request: Request):
-        with _db(request) as conn:
-            user = _optional_user(conn, request)
-            if user is None or "news_editor" not in set(json.loads(user["roles"])):
-                return RedirectResponse("/login?next=/staff/news", status_code=303)
-            rows = conn.execute(
-                "SELECT id, title, state, version, source_name, source_url FROM news WHERE state = 'draft' ORDER BY id"
-            ).fetchall()
-        return _html(request, "staff_news.html", {"drafts": [dict(row) for row in rows], "intent": _new_intent()})
+    def staff_news_page(request: Request, state: str = "draft", edit: str = "", notice: str = ""):
+        return _staff_news_screen(request, state, edit=edit, notice=notice)
 
     @app.post("/staff/news")
     async def staff_news_form(request: Request):
         payload = await _body(request)
+        state = _news_editor_state(payload.get("listState"))
+        news_id = str(payload.get("newsId") or "")
         try:
             with _db(request) as conn:
                 user = _require_user(conn, request)
                 _require_role(user, "news_editor")
-                if not payload.get("intentId"):
-                    payload["intentId"] = _new_intent()
-                _run(conn, lambda: _save_news(conn, user, payload, payload.get("newsId") or None))
+                _check_staff_csrf(user, payload)
+                preview = payload.get("action") == "preview"
+                result = None if preview else _run(conn, lambda: _save_news(conn, user, payload, news_id or None))
         except ApiError as exc:
-            return _html(request, "staff_news.html", {"drafts": [], "message": exc.message, "intent": _new_intent()}, status=exc.status)
-        return RedirectResponse("/staff/news", status_code=303)
+            return _staff_news_screen(request, state, draft=payload, message=exc.message, status=exc.status)
+        if preview:
+            return _staff_news_screen(request, state, draft=payload, preview=True)
+        return _news_editor_redirect(result["state"], edit=result["newsId"], notice="saved")
 
-    @app.post("/staff/news/{news_id}/publish")
-    async def staff_news_publish(news_id: str, request: Request):
+    @app.post("/staff/news/{news_id}/{action}")
+    async def staff_news_action(news_id: str, action: str, request: Request):
+        if action not in {"publish", "withdraw"}:
+            raise ApiError(404, "not_found", "没有这个操作。")
         payload = await _body(request)
+        state = _news_editor_state(payload.get("listState"))
         try:
             with _db(request) as conn:
                 user = _require_user(conn, request)
                 _require_role(user, "news_editor")
-                _run(conn, lambda: _publish_news(conn, news_id, payload, withdraw=False))
+                _check_staff_csrf(user, payload)
+                result = _run(conn, lambda: _publish_news(conn, news_id, payload, withdraw=action == "withdraw"))
         except ApiError as exc:
-            return _html(request, "staff_news.html", {"drafts": [], "message": exc.message, "intent": _new_intent()}, status=exc.status)
-        return RedirectResponse("/staff/news", status_code=303)
+            return _staff_news_screen(request, state, message=exc.message, status=exc.status)
+        return _news_editor_redirect(result["state"], edit=news_id, notice=result["state"])
 
     @app.post("/api/v1/staff/news")
     async def create_news(request: Request):
@@ -2407,11 +2410,10 @@ def _news_links(conn, payload: dict, current=None):
         post_raw = str(payload.get("postNumber") or "").strip()
         if not topic_raw and not post_raw:
             return problem_json, None, None
-        try:
-            topic_id = int(topic_raw)
-            post_number = int(post_raw)
-        except ValueError:
-            raise ApiError(422, "invalid_field", "讨论楼层编号无效。", {"topicId": "请填写主题和楼层。"}) from None
+        if not re.fullmatch(r"[0-9]{1,18}", topic_raw) or not re.fullmatch(r"[0-9]{1,18}", post_raw):
+            raise ApiError(422, "invalid_field", "讨论楼层编号无效。", {"topicId": "请填写主题和楼层。"})
+        topic_id = int(topic_raw)
+        post_number = int(post_raw)
         topic = _public_topic(conn, topic_id)
         post = conn.execute(
             "SELECT 1 FROM posts WHERE topic_id = ? AND post_number = ? AND state = 'published'",
@@ -2425,21 +2427,88 @@ def _news_links(conn, payload: dict, current=None):
     return problem_json, None, None
 
 
+def _news_editor_state(state) -> str:
+    return state if isinstance(state, str) and state in NEWS_STATES else "draft"
+
+
+def _news_editor_redirect(state: str, *, edit: str, notice: str) -> RedirectResponse:
+    query = urlencode({"state": state, "edit": edit, "notice": notice})
+    return RedirectResponse(f"/staff/news?{query}", status_code=303)
+
+
+def _staff_news_screen(request: Request, state: str, *, edit: str = "", draft: dict | None = None,
+                       preview: bool = False, notice: str = "", message: str = "", status: int = 200):
+    state = _news_editor_state(state)
+    with _db(request) as conn:
+        user = _optional_user(conn, request)
+        if user is None or "news_editor" not in json.loads(user["roles"]):
+            return RedirectResponse("/login?next=/staff/news", status_code=303)
+        items = conn.execute(
+            "SELECT id, slug, title, version FROM news WHERE state=? ORDER BY COALESCE(updated_at, published_at) DESC, id",
+            (state,),
+        ).fetchall()
+        edit_id = edit or str((draft or {}).get("newsId") or "")
+        item = conn.execute("SELECT * FROM news WHERE id=?", (edit_id,)).fetchone() if edit_id else None
+        if edit_id and item is None and not message:
+            message = "没有这篇稿件。"
+            status = 404
+        if draft is None and item is not None:
+            draft = {
+                "newsId": item["id"], "expectedVersion": item["version"],
+                "title": item["title"], "summary": item["summary"], "body": item["body"],
+                "sourceName": item["source_name"], "sourceUrl": item["source_url"],
+                "sourcePublishedOn": item["source_published_on"],
+                "problemUids": ", ".join(json.loads(item["problem_uids"])),
+                "topicId": item["topic_id"], "postNumber": item["post_number"],
+            }
+        csrf = user["csrf"]
+    draft = draft or {}
+    response = _html(request, "staff_news.html", {
+        "items": items, "state": state, "states": NEWS_STATES,
+        "draft": draft, "editing_state": item["state"] if item else None,
+        "csrf": csrf, "message": message, "preview": preview,
+        "preview_source": news_source_href(draft.get("sourceUrl")) if preview else None,
+        "notice": {"saved": "稿件已保存。", "published": "新闻已发布。", "withdrawn": "新闻已撤下。"}.get(notice),
+    }, status=status)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def _news_version_matches(payload: dict, current) -> bool:
+    supplied = payload.get("expectedVersion")
+    return (isinstance(supplied, str) or type(supplied) is int) and str(supplied) == str(current["version"])
+
+
 def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
     title = str(payload.get("title", "")).strip()
     summary = str(payload.get("summary", "")).strip()
     body = str(payload.get("body", "")).strip()
     if not title or not summary or not body:
         raise ApiError(422, "invalid_field", "标题、摘要和正文都要填写。", {"form": "稿件不完整。"})
+    if len(title) > 200 or len(summary) > 1000 or len(body) > 50000:
+        raise ApiError(422, "invalid_field", "标题、摘要或正文太长，请缩短后保存。")
+    if "sourceUrl" in payload:
+        value = payload["sourceUrl"]
+        if value is not None and (not isinstance(value, str) or (value.strip() and not news_source_href(value.strip()))):
+            raise ApiError(422, "invalid_field", "请填写有效的原始来源链接。", {"sourceUrl": "使用 HTTP 或 HTTPS 链接。"})
+        payload["sourceUrl"] = value.strip() if value else None
+    if "sourceName" in payload:
+        payload["sourceName"] = str(payload["sourceName"] or "").strip()
+    if "sourcePublishedOn" in payload:
+        value = payload["sourcePublishedOn"]
+        try:
+            payload["sourcePublishedOn"] = date.fromisoformat(str(value)).isoformat() if value else None
+        except ValueError:
+            raise ApiError(422, "invalid_field", "请选择有效的来源发布日期。") from None
     if news_id is None:
         news_id = "news-" + secrets.token_hex(3)
         slug = str(payload.get("slug") or news_id)
         conn.execute(
             """
             INSERT INTO news (
-              id, slug, title, summary, body, source_name, source_url, byline, published_at,
+              id, slug, title, summary, body, source_name, source_url, source_published_on, byline, published_at,
               state, image_url, problem_uids, topic_id, post_number, version
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'draft', NULL, ?, ?, ?, 1)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'draft', NULL, ?, ?, ?, 1)
             """,
             (
                 news_id,
@@ -2449,6 +2518,7 @@ def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
                 body,
                 payload.get("sourceName"),
                 payload.get("sourceUrl"),
+                payload.get("sourcePublishedOn"),
                 user["nickname"],
                 * _news_links(conn, payload),
             ),
@@ -2457,7 +2527,7 @@ def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
     current = conn.execute("SELECT * FROM news WHERE id = ?", (news_id,)).fetchone()
     if current is None:
         raise ApiError(404, "not_found", "没有这篇稿件。")
-    if int(payload.get("expectedVersion", -1)) != current["version"]:
+    if not _news_version_matches(payload, current):
         raise ApiError(409, "version_conflict", "稿件已有新版本，请刷新后核对。")
     loses_source = current["state"] == "published" and (
         not payload.get("sourceName", current["source_name"]) or not payload.get("sourceUrl", current["source_url"])
@@ -2466,7 +2536,7 @@ def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
     changed = conn.execute(
         """
         UPDATE news
-        SET title = ?, summary = ?, body = ?, source_name = ?, source_url = ?,
+        SET title = ?, summary = ?, body = ?, source_name = ?, source_url = ?, source_published_on = ?, updated_at = ?,
             problem_uids = ?, topic_id = ?, post_number = ?, version = version + 1
         WHERE id = ? AND version = ?
         """,
@@ -2476,6 +2546,8 @@ def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
             body,
             payload.get("sourceName", current["source_name"]),
             payload.get("sourceUrl", current["source_url"]),
+            payload.get("sourcePublishedOn", current["source_published_on"]),
+            _now(),
             *_news_links(conn, payload, current),
             news_id,
             current["version"],
@@ -2492,13 +2564,13 @@ def _publish_news(conn, news_id: str, payload: dict, *, withdraw: bool) -> dict:
     current = conn.execute("SELECT * FROM news WHERE id = ?", (news_id,)).fetchone()
     if current is None:
         raise ApiError(404, "not_found", "没有这篇稿件。")
-    if int(payload.get("expectedVersion", -1)) != current["version"]:
+    if not _news_version_matches(payload, current):
         raise ApiError(409, "version_conflict", "稿件已有新版本，请刷新后核对。")
-    if not withdraw and (not current["source_name"] or not current["source_url"]):
-        raise ApiError(422, "invalid_field", "没有来源的稿件不能发布。", {"sourceName": "请填写来源。"})
+    if not withdraw and (not current["source_name"] or not news_source_href(current["source_url"])):
+        raise ApiError(422, "invalid_field", "发布前请补全来源名称和有效链接。", {"sourceName": "请填写来源。"})
     previously_verified = _verified_archive_problems(conn) if withdraw and current["state"] == "published" else set()
     state = "withdrawn" if withdraw else "published"
-    stamp = current["published_at"] or _activity_stamp(conn)
+    stamp = current["published_at"] or _now()
     changed = conn.execute(
         "UPDATE news SET state = ?, published_at = ?, version = version + 1 WHERE id = ? AND version = ?",
         (state, None if withdraw else stamp, news_id, current["version"]),

@@ -1,16 +1,16 @@
 {% extends "base.html" %}
-{% block title %}学院新闻 · 数学社区{% endblock %}
+{% block title %}数学新闻 · 数学社区{% endblock %}
 {% block body %}
 <div class="wrap sheet">
   <section>
-    <h1 class="panel-title">学院新闻</h1>
+    <h1 class="panel-title">数学新闻</h1>
     <div class="panel">
-      {% for item in home.news %}
+      {% for item in home.news[:6] %}
       <article class="story">
         {% if item.imageUrl %}
         <img src="{{ item.imageUrl }}" alt="">
         {% endif %}
-        <time class="meta" datetime="{{ item.publishedAt }}">{{ item.publishedAt[:10] }}</time>
+        <time class="meta" datetime="{{ item.publishedAt }}">{{ item.publishedDate }}</time>
         <div>
           <h2><a href="/news/{{ item.slug }}">{{ item.title }}</a></h2>
           <p>{{ item.summary }}</p>
@@ -21,6 +21,7 @@
       <p class="state empty">暂时没有公开新闻。</p>
       {% endfor %}
     </div>
+    <p><a href="/news">更多数学新闻</a></p>
   </section>
   <aside>
     <h2 class="panel-title">十大热帖</h2>
