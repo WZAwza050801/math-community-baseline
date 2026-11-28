@@ -157,6 +157,7 @@ CREATE TABLE IF NOT EXISTS news (
   source_name TEXT,
   source_url TEXT,
   source_published_on TEXT,
+  edition_on TEXT,
   byline TEXT NOT NULL,
   published_at TEXT,
   updated_at TEXT,
@@ -491,6 +492,8 @@ def init_db(path: Path) -> None:
         news_columns = {row["name"] for row in conn.execute("PRAGMA table_info(news)")}
         if "source_published_on" not in news_columns:
             conn.execute("ALTER TABLE news ADD COLUMN source_published_on TEXT")
+        if "edition_on" not in news_columns:
+            conn.execute("ALTER TABLE news ADD COLUMN edition_on TEXT")
         if "updated_at" not in news_columns:
             conn.execute("ALTER TABLE news ADD COLUMN updated_at TEXT")
         for table in ("events", "archive_editor_events"):

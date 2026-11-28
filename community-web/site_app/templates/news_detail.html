@@ -1,12 +1,13 @@
 {% extends "base.html" %}
 {% block title %}{{ item.title }} · 数学社区{% endblock %}
 {% block body %}
-<article class="reading">
+<article class="wrap reading news-article">
   <p class="crumb"><a href="/">首页</a> / <a href="/news">新闻</a></p>
   <h1>{{ item.title }}</h1>
   <p class="meta">{{ item.byline }} · 来源 {{ item.sourceName }}{% if item.sourcePublishedOn %} · 原文 {{ item.sourcePublishedOn }}{% endif %}</p>
   <p class="meta">
-    {% if item.publishedDate %}本站发布 <time datetime="{{ item.publishedAt }}">{{ item.publishedDate }}</time>{% endif %}
+    {% if item.archiveDate %}归档 <a href="/news?date={{ item.archiveDate }}"><time datetime="{{ item.archiveDate }}">{{ item.archiveDate }}</time></a>{% endif %}
+    {% if item.publishedDate %}{% if item.archiveDate %} · {% endif %}本站发布 <time datetime="{{ item.publishedAt }}">{{ item.publishedDate }}</time>{% endif %}
     {% if item.updatedDate %} · 更新 <time datetime="{{ item.updatedAt }}">{{ item.updatedDate }}</time>{% endif %}
   </p>
   {% if item.imageUrl %}<img src="{{ item.imageUrl }}" alt="">{% endif %}

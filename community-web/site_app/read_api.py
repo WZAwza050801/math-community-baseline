@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from site_app.errors import ApiError
@@ -16,6 +16,7 @@ from site_app.textutil import format_occurred, normalize_query, parse_blocks
 
 KIND_ORDER = {"problem": 0, "news": 1, "discussion": 2}
 NEWS_PERIODS = {"all": "全部", "day": "今天", "week": "本周", "month": "本月"}
+NEWS_KINDS = {"all": "全部内容", "editor": "编辑选编", "papers": "自动收录预印本"}
 NEWS_TIMEZONE = timezone(timedelta(hours=8))
 OVERALL_LABELS = {
     "pending_verification": "当前状态待核验",
@@ -31,7 +32,7 @@ def parse_time(value: str) -> datetime:
 def home_payload(conn: sqlite3.Connection, origin: str, *, forum_ok: bool) -> dict:
     as_of = _stats_as_of(conn)
     payload = {
-        "news": [_news_item(row, origin) for row in _published_news(conn)],
+        "news": [_news_item(row, origin) for row in _published_news(conn)[:20]],
         "topTopics": [],
         "statsAsOf": as_of,
         "topicsState": "ok" if forum_ok else "unavailable",
@@ -46,28 +47,41 @@ def home_payload(conn: sqlite3.Connection, origin: str, *, forum_ok: bool) -> di
     return payload
 
 
-def news_list(conn: sqlite3.Connection, origin: str, *, cursor: str | None, limit: int, period: str = "all") -> dict:
+def news_list(conn: sqlite3.Connection, origin: str, *, cursor: str | None, limit: int,
+              period: str = "all", selected_date: str | None = None, kind: str = "all") -> dict:
     if period not in NEWS_PERIODS:
         raise ApiError(422, "invalid_field", "请选择全部、今天、本周或本月。")
+    if kind not in NEWS_KINDS:
+        raise ApiError(422, "invalid_field", "请选择有效的新闻类型。")
+    today = datetime.now(NEWS_TIMEZONE).date()
     signature = "news"
-    rows = _published_news(conn)
-    if period != "all":
-        now = datetime.now(NEWS_TIMEZONE)
-        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = end = None
+    if selected_date:
+        try:
+            picked = date.fromisoformat(selected_date)
+            if picked.isoformat() != selected_date or picked > today:
+                raise ValueError
+        except ValueError:
+            raise ApiError(422, "invalid_field", "请选择有效的归档日期。") from None
+        start = end = picked.isoformat()
+        signature = f"news:date:{start}"
+    elif period != "all":
+        first = today
         if period == "week":
-            start -= timedelta(days=start.weekday())
+            first -= timedelta(days=first.weekday())
         elif period == "month":
-            start = start.replace(day=1)
-        lower = start.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        upper = now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        signature = f"news:{period}:{lower}"
-        rows = [row for row in rows if row["published_at"] and lower <= row["published_at"] <= upper]
+            first = first.replace(day=1)
+        start, end = first.isoformat(), today.isoformat()
+        signature = f"news:{period}:{start}"
+    rows = _published_news(conn, start=start, end=end, kind=kind)
+    if kind != "all":
+        signature = f"{signature}:{kind}"
     keys = [f"news:{row['id']}" for row in rows]
     chosen, next_cursor = _page(conn, signature, keys, cursor, limit)
     by_key = dict(zip(keys, rows, strict=True))
     items = [_news_item(by_key[key], origin) for key in chosen
              if key in by_key and _news_public(conn, by_key[key]["id"])]
-    return {"items": items, "nextCursor": next_cursor}
+    return {"items": items, "nextCursor": next_cursor, "total": len(rows)}
 
 
 def news_detail(conn: sqlite3.Connection, origin: str, slug: str) -> dict:
@@ -646,14 +660,22 @@ def _stats_as_of(conn: sqlite3.Connection) -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _published_news(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def _published_news(conn: sqlite3.Connection, *, start: str | None = None,
+                    end: str | None = None, kind: str = "all") -> list[sqlite3.Row]:
     return [
         row for row in conn.execute(
             """
-            SELECT * FROM news
-            WHERE state = 'published' AND COALESCE(source_name, '') != '' AND COALESCE(source_url, '') != ''
-            ORDER BY published_at DESC, id ASC
-            """
+            SELECT *
+            FROM (
+                SELECT *, COALESCE(edition_on, source_published_on, date(published_at, '+8 hours')) AS archive_on
+                FROM news
+                WHERE state = 'published' AND COALESCE(source_name, '') != '' AND COALESCE(source_url, '') != ''
+            )
+            WHERE (? IS NULL OR archive_on BETWEEN ? AND ?)
+              AND (? = 'all' OR (id LIKE 'arxiv-%') = (? = 'papers'))
+            ORDER BY archive_on DESC, (id LIKE 'arxiv-%'), published_at DESC, id ASC
+            """,
+            (start, start, end, kind, kind),
         )
         if news_source_href(row["source_url"])
     ]
@@ -668,7 +690,9 @@ def news_source_href(value: str | None) -> str | None:
     if not isinstance(value, str):
         return None
     safe = _safe_source_href(value)
-    return safe if safe and not safe.startswith("/") else None
+    if safe and (not safe.startswith("/") or re.fullmatch(r"/sources/[A-Za-z0-9_-]+", safe)):
+        return safe
+    return None
 
 
 def _news_date(value: str | None) -> str | None:
@@ -684,6 +708,8 @@ def _news_item(row: sqlite3.Row, origin: str) -> dict:
         "sourceName": row["source_name"],
         "publishedAt": row["published_at"],
         "publishedDate": _news_date(row["published_at"]),
+        "archiveDate": row["edition_on"] or row["source_published_on"] or _news_date(row["published_at"]),
+        "automatic": row["id"].startswith("arxiv-"),
         "imageUrl": row["image_url"],
         "publicUrl": f"{origin}/news/{row['slug']}",
     }

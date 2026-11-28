@@ -146,6 +146,23 @@ h1 { font-size: 1.45rem; line-height: 1.35; margin: 0.2rem 0 0.8rem; }
 .news-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .news-preview { margin: 1rem 0; padding: 1rem; border: 1px solid var(--line); }
 .news-actions { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.news-archive, .news-article { max-width: 62rem; }
+.news-archive h1 { font-size: clamp(1.65rem, 3vw, 2.25rem); margin: 0.25rem 0 1rem; }
+.news-filter-panel, .news-results { background: var(--panel); border: 1px solid var(--line); }
+.news-filter-panel { padding: 0.85rem 1rem; margin: 0 0 1rem; }
+.news-time-controls { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.65rem; margin-bottom: 0.65rem; }
+.news-archive .mode { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.news-archive .mode a { margin: 0; }
+.news-time-controls input { padding: 0.25rem 0.45rem; border: 1px solid var(--line); font: inherit; }
+.news-time-controls button { padding: 0.25rem 0.75rem; }
+.news-results .panel-title { background: #f5f8fa; padding: 0.5rem 1rem; margin: 0; border-bottom: 1px solid var(--line); }
+.news-results .panel-title a { text-decoration: none; }
+.news-story { grid-template-columns: minmax(0, 1fr); padding: 0.85rem 1rem; }
+.news-story h3 { margin: 0; font-size: 1.05rem; line-height: 1.4; overflow-wrap: anywhere; }
+.news-story h3 a { color: var(--ink); text-decoration: none; }
+.news-story h3 a:hover { color: var(--cyan-deep); }
+.news-story p { margin: 0.25rem 0 0; }
+.news-results > .empty, .news-next { padding: 0 1rem; }
 
 .topic-table { background: white; border-top: 3px solid var(--cyan); }
 .topic-row {

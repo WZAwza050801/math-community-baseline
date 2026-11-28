@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}新闻编辑 · 数学社区{% endblock %}
 {% block body %}
-<article class="reading">
+<article class="wrap reading">
   <h1>新闻编辑</h1>
   {% if message %}<p class="state error" role="alert">{{ message }}</p>{% endif %}
   {% if notice %}<p class="state" role="status">{{ notice }}</p>{% endif %}
@@ -24,8 +24,9 @@
     <label>摘要 <textarea name="summary" rows="2" maxlength="1000" required>{{ draft.summary or '' }}</textarea></label>
     <label>正文 <textarea name="body" rows="8" maxlength="50000" required>{{ draft.body or '' }}</textarea></label>
     <label>来源名称 <input name="sourceName" value="{{ draft.sourceName or '' }}"></label>
-    <label>原始链接 <input name="sourceUrl" type="url" value="{{ draft.sourceUrl or '' }}"></label>
+    <label>原始链接 <input name="sourceUrl" inputmode="url" value="{{ draft.sourceUrl or '' }}"></label>
     <label>原文发布日期（可选） <input name="sourcePublishedOn" type="date" value="{{ draft.sourcePublishedOn or '' }}"></label>
+    {% if news_page is defined %}<label>归档日期（可选） <input name="editionOn" type="date" value="{{ draft.editionOn or '' }}"></label>{% endif %}
     <label>相关问题编号（可选，多个用逗号隔开） <input name="problemUids" value="{{ draft.problemUids or '' }}"></label>
     <label>讨论编号（可选） <input name="topicId" inputmode="numeric" value="{{ draft.topicId or '' }}"></label>
     <label>楼层（可选） <input name="postNumber" inputmode="numeric" value="{{ draft.postNumber or '' }}"></label>
@@ -44,10 +45,19 @@
     {% if preview_source %}<p><a href="{{ preview_source }}">查看原始来源</a></p>{% endif %}
   </section>
   {% endif %}
-  <h2>{{ states[state] }}</h2>
+  <h2 id="news-library">{{ states[state] }}{% if news_total is defined %} · {{ news_total }} 篇{% endif %}</h2>
+  {% if news_page is defined %}
+  <form class="news-actions" action="/staff/news#news-library">
+    <input type="hidden" name="state" value="{{ state }}">
+    <label for="news-query">查找标题</label>
+    <input id="news-query" type="search" name="q" value="{{ news_query }}" maxlength="200">
+    <button type="submit">查找</button>
+  </form>
+  {% endif %}
   {% for item in items %}
   <section>
-    <h3><a href="/staff/news?state={{ state }}&amp;edit={{ item.id | urlencode }}#news-editor">{{ item.title }}</a></h3>
+    <h3><a href="/staff/news?state={{ state }}{% if news_page is defined %}&amp;q={{ news_query | urlencode }}&amp;page={{ news_page }}{% endif %}&amp;edit={{ item.id | urlencode }}#news-editor">{{ item.title }}</a></h3>
+    {% if item.archive_on %}<p class="meta">归档 {{ item.archive_on }}</p>{% endif %}
     <div class="news-actions">
       {% if state == 'published' %}<a href="/news/{{ item.slug | urlencode }}">查看公开稿</a>{% endif %}
       <form method="post" action="/staff/news/{{ item.id | urlencode }}/{{ 'withdraw' if state == 'published' else 'publish' }}">
@@ -61,5 +71,12 @@
   {% else %}
   <p class="empty">暂无{{ states[state] }}稿件。</p>
   {% endfor %}
+  {% if last_news_page is defined and last_news_page > 1 %}
+  <nav class="news-actions" aria-label="稿件分页">
+    {% if news_page > 1 %}<a href="/staff/news?state={{ state }}&amp;q={{ news_query | urlencode }}&amp;page={{ news_page - 1 }}#news-library">上一页</a>{% endif %}
+    <span>{{ news_page }} / {{ last_news_page }}</span>
+    {% if news_page < last_news_page %}<a href="/staff/news?state={{ state }}&amp;q={{ news_query | urlencode }}&amp;page={{ news_page + 1 }}#news-library">下一页</a>{% endif %}
+  </nav>
+  {% endif %}
 </article>
 {% endblock %}

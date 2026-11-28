@@ -6,6 +6,7 @@ import secrets
 import re
 import json
 from contextlib import asynccontextmanager, contextmanager
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -18,7 +19,9 @@ from site_app.config import Settings
 from site_app.db import connect, init_db, seed_demo
 from site_app.errors import ApiError
 from site_app.read_api import (
+    NEWS_KINDS,
     NEWS_PERIODS,
+    NEWS_TIMEZONE,
     community_detail,
     community_index,
     discussion_detail,
@@ -103,9 +106,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return home_payload(conn, _origin(request), forum_ok=_forum_ok(request))
 
     @app.get("/api/v1/news")
-    def api_news(request: Request, cursor: str | None = None, limit: int = 20, period: str = "all"):
+    def api_news(request: Request, cursor: str | None = None, limit: int = 20, period: str = "all",
+                 date: str | None = None, kind: str = "all"):
         with _conn(request) as conn:
-            return news_list(conn, _origin(request), cursor=cursor, limit=limit, period=period)
+            return news_list(conn, _origin(request), cursor=cursor, limit=limit, period=period,
+                             selected_date=date, kind=kind)
 
     @app.get("/api/v1/news/{slug}")
     def api_news_detail(slug: str, request: Request):
@@ -171,14 +176,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return _page(request, "home.html", {"home": home})
 
     @app.get("/news", response_class=HTMLResponse)
-    def page_news(request: Request, period: str = "all", cursor: str | None = None):
+    def page_news(request: Request, period: str = "all", cursor: str | None = None,
+                  date: str | None = None, kind: str = "all"):
         with _conn(request) as conn:
-            listing = news_list(conn, _origin(request), cursor=cursor, limit=20, period=period)
+            listing = news_list(conn, _origin(request), cursor=cursor, limit=20, period=period,
+                                selected_date=date, kind=kind)
+        filters = {"date": date} if date else {"period": period}
         next_url = None
         if listing["nextCursor"]:
-            next_url = "/news?" + urlencode({"period": period, "cursor": listing["nextCursor"]})
+            next_url = "/news?" + urlencode({**filters, "kind": kind, "cursor": listing["nextCursor"]})
+        kind_urls = {value: "/news?" + urlencode({**filters, "kind": value}) for value in NEWS_KINDS}
         return _page(request, "news_list.html", {
             "listing": listing, "period": period, "periods": NEWS_PERIODS, "next_url": next_url,
+            "selected_date": date, "today": datetime.now(NEWS_TIMEZONE).date().isoformat(),
+            "kind": kind, "kinds": NEWS_KINDS, "kind_urls": kind_urls,
         })
 
     @app.get("/news/{slug}", response_class=HTMLResponse)

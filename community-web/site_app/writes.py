@@ -528,8 +528,9 @@ def install(app: FastAPI) -> None:
             return _run(conn, lambda: _ingest_news(conn, user, payload))
 
     @app.get("/staff/news")
-    def staff_news_page(request: Request, state: str = "draft", edit: str = "", notice: str = ""):
-        return _staff_news_screen(request, state, edit=edit, notice=notice)
+    def staff_news_page(request: Request, state: str = "draft", edit: str = "", notice: str = "",
+                        page: int = 1, q: str = ""):
+        return _staff_news_screen(request, state, edit=edit, notice=notice, page=page, query=q)
 
     @app.post("/staff/news")
     async def staff_news_form(request: Request):
@@ -2437,15 +2438,30 @@ def _news_editor_redirect(state: str, *, edit: str, notice: str) -> RedirectResp
 
 
 def _staff_news_screen(request: Request, state: str, *, edit: str = "", draft: dict | None = None,
-                       preview: bool = False, notice: str = "", message: str = "", status: int = 200):
+                       preview: bool = False, notice: str = "", message: str = "", status: int = 200,
+                       page: int = 1, query: str = ""):
     state = _news_editor_state(state)
+    query = query.strip()[:200]
+    page_size = 30
     with _db(request) as conn:
         user = _optional_user(conn, request)
         if user is None or "news_editor" not in json.loads(user["roles"]):
             return RedirectResponse("/login?next=/staff/news", status_code=303)
+        total = conn.execute(
+            "SELECT COUNT(*) FROM news WHERE state = ? AND instr(lower(title), lower(?)) > 0",
+            (state, query),
+        ).fetchone()[0]
+        last_page = max(1, (total + page_size - 1) // page_size)
+        page = min(max(1, page), last_page)
         items = conn.execute(
-            "SELECT id, slug, title, version FROM news WHERE state=? ORDER BY COALESCE(updated_at, published_at) DESC, id",
-            (state,),
+            """
+            SELECT id, slug, title, version,
+                   COALESCE(edition_on, source_published_on, date(published_at, '+8 hours')) AS archive_on
+            FROM news WHERE state = ? AND instr(lower(title), lower(?)) > 0
+            ORDER BY archive_on DESC, (id LIKE 'arxiv-%'), COALESCE(updated_at, published_at) DESC, id
+            LIMIT ? OFFSET ?
+            """,
+            (state, query, page_size, (page - 1) * page_size),
         ).fetchall()
         edit_id = edit or str((draft or {}).get("newsId") or "")
         item = conn.execute("SELECT * FROM news WHERE id=?", (edit_id,)).fetchone() if edit_id else None
@@ -2458,6 +2474,7 @@ def _staff_news_screen(request: Request, state: str, *, edit: str = "", draft: d
                 "title": item["title"], "summary": item["summary"], "body": item["body"],
                 "sourceName": item["source_name"], "sourceUrl": item["source_url"],
                 "sourcePublishedOn": item["source_published_on"],
+                "editionOn": item["edition_on"],
                 "problemUids": ", ".join(json.loads(item["problem_uids"])),
                 "topicId": item["topic_id"], "postNumber": item["post_number"],
             }
@@ -2465,6 +2482,7 @@ def _staff_news_screen(request: Request, state: str, *, edit: str = "", draft: d
     draft = draft or {}
     response = _html(request, "staff_news.html", {
         "items": items, "state": state, "states": NEWS_STATES,
+        "news_query": query, "news_page": page, "last_news_page": last_page, "news_total": total,
         "draft": draft, "editing_state": item["state"] if item else None,
         "csrf": csrf, "message": message, "preview": preview,
         "preview_source": news_source_href(draft.get("sourceUrl")) if preview else None,
@@ -2490,25 +2508,26 @@ def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
     if "sourceUrl" in payload:
         value = payload["sourceUrl"]
         if value is not None and (not isinstance(value, str) or (value.strip() and not news_source_href(value.strip()))):
-            raise ApiError(422, "invalid_field", "请填写有效的原始来源链接。", {"sourceUrl": "使用 HTTP 或 HTTPS 链接。"})
+            raise ApiError(422, "invalid_field", "请填写有效的原始来源链接。", {"sourceUrl": "使用 HTTP、HTTPS 或本站来源档案链接。"})
         payload["sourceUrl"] = value.strip() if value else None
     if "sourceName" in payload:
         payload["sourceName"] = str(payload["sourceName"] or "").strip()
-    if "sourcePublishedOn" in payload:
-        value = payload["sourcePublishedOn"]
-        try:
-            payload["sourcePublishedOn"] = date.fromisoformat(str(value)).isoformat() if value else None
-        except ValueError:
-            raise ApiError(422, "invalid_field", "请选择有效的来源发布日期。") from None
+    for field, label in (("sourcePublishedOn", "原文发布日期"), ("editionOn", "归档日期")):
+        if field in payload:
+            value = payload[field]
+            try:
+                payload[field] = date.fromisoformat(str(value)).isoformat() if value else None
+            except ValueError:
+                raise ApiError(422, "invalid_field", f"请选择有效的{label}。") from None
     if news_id is None:
         news_id = "news-" + secrets.token_hex(3)
         slug = str(payload.get("slug") or news_id)
         conn.execute(
             """
             INSERT INTO news (
-              id, slug, title, summary, body, source_name, source_url, source_published_on, byline, published_at,
+              id, slug, title, summary, body, source_name, source_url, source_published_on, edition_on, byline, published_at,
               state, image_url, problem_uids, topic_id, post_number, version
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'draft', NULL, ?, ?, ?, 1)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'draft', NULL, ?, ?, ?, 1)
             """,
             (
                 news_id,
@@ -2519,6 +2538,7 @@ def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
                 payload.get("sourceName"),
                 payload.get("sourceUrl"),
                 payload.get("sourcePublishedOn"),
+                payload.get("editionOn"),
                 user["nickname"],
                 * _news_links(conn, payload),
             ),
@@ -2536,7 +2556,7 @@ def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
     changed = conn.execute(
         """
         UPDATE news
-        SET title = ?, summary = ?, body = ?, source_name = ?, source_url = ?, source_published_on = ?, updated_at = ?,
+        SET title = ?, summary = ?, body = ?, source_name = ?, source_url = ?, source_published_on = ?, edition_on = ?, updated_at = ?,
             problem_uids = ?, topic_id = ?, post_number = ?, version = version + 1
         WHERE id = ? AND version = ?
         """,
@@ -2547,6 +2567,7 @@ def _save_news(conn, user, payload: dict, news_id: str | None) -> dict:
             payload.get("sourceName", current["source_name"]),
             payload.get("sourceUrl", current["source_url"]),
             payload.get("sourcePublishedOn", current["source_published_on"]),
+            payload.get("editionOn", current["edition_on"]),
             _now(),
             *_news_links(conn, payload, current),
             news_id,
