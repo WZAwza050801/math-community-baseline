@@ -3,7 +3,7 @@
 {% block body %}
 <article class="reading">
   <h1>登录</h1>
-  <p>使用已经验证的社区邮箱。演示账号的口令是 fixture-password。</p>
+  <p>使用已经验证的社区邮箱。{% if not campusTrial %}演示账号的口令是 fixture-password。{% endif %}</p>
   {% if message %}<p class="state error">{{ message }}</p>{% endif %}
   <form class="stack" method="post" action="/login">
     <label>邮箱 <input name="email" type="email" autocomplete="username" required></label>
@@ -12,5 +12,6 @@
     <button type="submit">登录</button>
   </form>
   <p><a href="/register">还没有账号，去注册</a></p>
+  {% if campusTrial %}<p><a href="/verify">验证校园邮箱</a></p>{% endif %}
 </article>
 {% endblock %}

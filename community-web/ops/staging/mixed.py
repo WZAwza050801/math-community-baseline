@@ -18,11 +18,12 @@ import httpx
 
 from ops.performance_smoke import ENDPOINTS, PRIVATE_SENTINELS, Sample, summarize_samples
 from site_app.db import connect, hash_password, init_db, reindex, seed_demo
+from site_app.pilot_mail import password_hash
 
 TOPIC = 102
 
 
-def seed(path, accounts):
+def seed(path, accounts, campus_auth):
     init_db(path)
     with closing(connect(path)) as db, db:
         db.execute("PRAGMA journal_mode=WAL")
@@ -30,7 +31,8 @@ def seed(path, accounts):
         db.executemany(
             """INSERT INTO users (forum_user_id, handle, email, password_hash, nickname, email_verified, roles)
                VALUES (?, ?, ?, ?, ?, 1, '["member"]')""",
-            [(uid, uid, uid + "@outside.example", hash_password(password, uid), uid)
+            [(uid, uid, uid + "@outside.example",
+              password_hash(password) if campus_auth else hash_password(password, uid), uid)
              for uid, password in accounts],
         )
         db.executemany(
@@ -110,18 +112,21 @@ def main():
     parser.add_argument("work_dir", type=Path, help="New directory for synthetic results")
     parser.add_argument("--users", type=int, default=100, choices=range(1, 151), metavar="1..150")
     parser.add_argument("--seconds", type=int, default=90, choices=range(10, 601), metavar="10..600")
+    parser.add_argument("--campus-auth", action="store_true", help="Use the staging login policy with scrypt accounts")
     args = parser.parse_args()
     os.umask(0o077)
     args.work_dir.mkdir(mode=0o700)
     database = args.work_dir.resolve() / "synthetic.sqlite"
     accounts = [(f"pilot-{i:03}", secrets.token_urlsafe(16)) for i in range(args.users)]
-    seed(database, accounts)
+    seed(database, accounts, args.campus_auth)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
     listener.listen(256)
     port = listener.getsockname()[1]
     origin = f"http://127.0.0.1:{port}"
-    env = dict(os.environ, SITE_ENV="test", DEMO_FIXTURES="1", COMMUNITY_DB=str(database), PUBLIC_ORIGIN=origin)
+    env = dict(os.environ, SITE_ENV="staging" if args.campus_auth else "test",
+               DEMO_FIXTURES="0" if args.campus_auth else "1", SESSION_SECRET=secrets.token_hex(32),
+               COMMUNITY_DB=str(database), PUBLIC_ORIGIN=origin)
     with (args.work_dir / "server.log").open("wb") as log:
         try:
             child = subprocess.Popen(
@@ -158,11 +163,17 @@ def main():
     expected = [(uid, 1) for uid, _ in accounts]
     result = {
         "users": args.users, "seconds": args.seconds, "synthetic_problem_rows": 1230,
+        "campus_auth": args.campus_auth,
         "stored_reply_count": sum(count for _, count in rows), "stored_replies_exact": rows == expected,
         "issues": issues, "measurements": report,
     }
     result["passed"] = result["stored_replies_exact"] and not issues and all(
         value["request_count"] and not value["request_error_count"] for value in report.values()
+    )
+    result["latency_target_met"] = all(
+        row["latency_ms"]["p95"] is not None
+        and row["latency_ms"]["p95"] <= (1000 if name in {"read", "mine", "public"} else 2000)
+        for name, row in report.items()
     )
     output = json.dumps(result, indent=2)
     (args.work_dir / "mixed-report.json").write_text(output + "\n", encoding="utf-8")

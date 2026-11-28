@@ -3,14 +3,19 @@
 {% block body %}
 <article class="reading">
   <h1>注册</h1>
+  {% if campusTrial %}
+  <p>使用本次试用允许的校园邮箱注册。收到验证码后即可确认邮箱。</p>
+  {% else %}
   <p>邮箱只接受 campus.example 或 outside.example。验证之后才能发表主题。</p>
+  {% endif %}
   {% if message %}<p class="state error">{{ message }}</p>{% endif %}
   <form class="stack" method="post" action="/register">
     <label>邮箱 <input name="email" type="email" required></label>
     <label>用户名 <input name="handle" required></label>
     <label>昵称 <input name="nickname" required></label>
-    <label>密码 <input name="password" type="password" required></label>
+    <label>密码 <input name="password" type="password" autocomplete="new-password" {% if campusTrial %}minlength="12" maxlength="256"{% endif %} required></label>
     <button type="submit">注册</button>
   </form>
+  {% if campusTrial %}<p><a href="/verify">已有账号，前往验证或重发验证码</a></p>{% endif %}
 </article>
 {% endblock %}

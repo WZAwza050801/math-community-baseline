@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from pathlib import Path
 
+from anyio import CapacityLimiter, to_thread
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
@@ -20,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from site_app.db import hash_password, reindex
 from site_app.errors import ApiError
 from site_app.image_uploads import MAX_UPLOAD_BYTES, normalize_png
+from site_app import pilot_mail
 from site_app.read_api import _basis_source_available, _discussion_source_floor, _public_floor, _public_topic, derived_overall, problem_detail, problem_list
 from site_app.textutil import parse_blocks, render_blocks
 
@@ -46,22 +48,41 @@ CLOSURE_EFFECT = (
 
 
 def install(app: FastAPI) -> None:
+    campus_workers = CapacityLimiter(4)
+
+    async def run_campus(operation, request, payload):
+        return await to_thread.run_sync(operation, request, payload, limiter=campus_workers)
+
+    def campus(request):
+        return request.app.state.settings.env == "staging"
+
     @app.post("/api/v1/auth/register")
     async def register(request: Request):
         payload = await _body(request)
+        if campus(request):
+            return await run_campus(_campus_register, request, payload)
         with _db(request) as conn:
             return _run(conn, lambda: _register(conn, payload))
 
     @app.post("/api/v1/auth/verify")
     async def verify(request: Request):
         payload = await _body(request)
+        if campus(request):
+            return await run_campus(_campus_verify, request, payload)
         with _db(request) as conn:
             return _run(conn, lambda: _verify(conn, payload))
+
+    @app.post("/api/v1/auth/resend-verification")
+    async def resend_verification(request: Request):
+        if not campus(request):
+            raise ApiError(404, "not_found", "没有这个地址。")
+        return await run_campus(_campus_resend, request, await _body(request))
 
     @app.post("/api/v1/auth/login")
     async def login(request: Request):
         payload = await _body(request)
-        result = await run_in_threadpool(_authenticate, request, payload)
+        result = await (run_campus(_authenticate, request, payload) if campus(request)
+                        else run_in_threadpool(_authenticate, request, payload))
         response = JSONResponse(result)
         response.set_cookie("session", result["token"], httponly=True, samesite="lax", path="/")
         return response
@@ -717,7 +738,8 @@ def install(app: FastAPI) -> None:
     async def login_form(request: Request):
         payload = await _body(request)
         try:
-            result = await run_in_threadpool(_authenticate, request, payload)
+            result = await (run_campus(_authenticate, request, payload) if campus(request)
+                            else run_in_threadpool(_authenticate, request, payload))
         except ApiError as exc:
             return _html(request, "login.html", {"message": exc.message, "next": _safe_next(str(payload.get("next", "")))}, status=exc.status)
         response = RedirectResponse(_safe_next(str(payload.get("next", ""))), status_code=303)
@@ -731,6 +753,12 @@ def install(app: FastAPI) -> None:
     @app.post("/register")
     async def register_form(request: Request):
         payload = await _body(request)
+        if campus(request):
+            try:
+                await run_campus(_campus_register, request, payload)
+            except ApiError as exc:
+                return _html(request, "register.html", {"message": exc.message}, status=exc.status)
+            return RedirectResponse("/verify", status_code=303)
         try:
             with _db(request) as conn:
                 _run(conn, lambda: _register(conn, payload))
@@ -754,11 +782,27 @@ def install(app: FastAPI) -> None:
 
     @app.get("/verify")
     def verify_page(request: Request, token: str = ""):
+        if campus(request):
+            return _html(request, "verify.html", {})
         try:
             with _db(request) as conn:
                 _run(conn, lambda: _verify(conn, {"token": token}))
         except ApiError as exc:
             return _html(request, "verify.html", {"ok": False, "message": exc.message}, status=exc.status)
+        return _html(request, "verify.html", {"ok": True})
+
+    @app.post("/verify")
+    async def verify_form(request: Request):
+        if not campus(request):
+            raise ApiError(404, "not_found", "没有这个地址。")
+        payload = await _body(request)
+        try:
+            if payload.get("action") == "resend":
+                await run_campus(_campus_resend, request, payload)
+                return _html(request, "verify.html", {"notice": "如果该账号等待验证，验证码将发送到邮箱。"})
+            await run_campus(_campus_verify, request, payload)
+        except ApiError as exc:
+            return _html(request, "verify.html", {"message": exc.message}, status=exc.status)
         return _html(request, "verify.html", {"ok": True})
 
     @app.post("/logout")
@@ -1513,19 +1557,55 @@ def _verify(conn: sqlite3.Connection, payload: dict) -> dict:
     return {"ok": True, "emailVerified": True}
 
 
+def _campus_register(request: Request, payload: dict) -> dict:
+    settings = request.app.state.settings
+    config = pilot_mail.CampusMail.from_settings(settings)
+    with _db(request) as conn:
+        pilot_mail.limit_attempt(conn, settings, config.email(payload.get("email")), "mail")
+        email, code = pilot_mail.enroll(conn, config, payload)
+    if code is not None:
+        config.send(email, code)
+    return {"ok": True, "emailVerified": False}
+
+
+def _campus_resend(request: Request, payload: dict) -> dict:
+    settings = request.app.state.settings
+    config = pilot_mail.CampusMail.from_settings(settings)
+    with _db(request) as conn:
+        pilot_mail.limit_attempt(conn, settings, config.email(payload.get("email")), "mail")
+        email, code = pilot_mail.resend(conn, config, payload)
+    if code is not None:
+        config.send(email, code)
+    return {"ok": True}
+
+
+def _campus_verify(request: Request, payload: dict) -> dict:
+    settings = request.app.state.settings
+    config = pilot_mail.CampusMail.from_settings(settings)
+    with _db(request) as conn:
+        pilot_mail.limit_attempt(conn, settings, config.email(payload.get("email")), "verify")
+        return pilot_mail.verify(conn, config, payload)
+
+
 def _authenticate(request: Request, payload: dict) -> dict:
     with _db(request) as conn:
-        return _login(conn, payload)
+        settings = request.app.state.settings
+        campus = settings.env == "staging"
+        if campus:
+            pilot_mail.limit_attempt(conn, settings, payload.get("email"), "login")
+        return _login(conn, payload, campus=campus)
 
 
-def _login(conn: sqlite3.Connection, payload: dict) -> dict:
+def _login(conn: sqlite3.Connection, payload: dict, *, campus=False) -> dict:
     email = str(payload.get("email", "")).strip().lower()
     password = str(payload.get("password", ""))
     user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
-    if user is None or not _password_ok(password, user["password_hash"]):
+    if user is None or len(password) > 256 or not _password_ok(password, user["password_hash"]):
         raise ApiError(401, "unauthenticated", "邮箱或密码不正确。")
     if user["closed"]:
         raise ApiError(403, "account_closed", "这个社区账号已经注销，网页、小程序和 App 都不能再登录。")
+    if campus and not user["email_verified"]:
+        raise ApiError(403, "email_unverified", "请先验证邮箱。")
     token = secrets.token_urlsafe(32)
     csrf = secrets.token_urlsafe(16)
     expires = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1539,6 +1619,8 @@ def _login(conn: sqlite3.Connection, payload: dict) -> dict:
     if inserted.rowcount != 1:
         raise ApiError(401, "unauthenticated", "账号状态已变化，请重新登录。")
     current = conn.execute("SELECT * FROM users WHERE forum_user_id=?", (user["forum_user_id"],)).fetchone()
+    if campus:
+        pilot_mail.audit(conn, current["forum_user_id"], "login_success")
     return {"token": token, "csrf": csrf, "user": _public_self(current)}
 
 
@@ -3081,6 +3163,7 @@ def _html(request: Request, name: str, context: dict, status: int = 200):
     context.setdefault("message", "")
     context.setdefault("supportEmail", SUPPORT_EMAIL)
     context.setdefault("closureEffect", CLOSURE_EFFECT)
+    context.setdefault("campusTrial", request.app.state.settings.env == "staging")
     with _db(request) as conn:
         context["viewer"] = viewer_context(conn, request)
         if name in {"compose.html", "reply.html"}:
@@ -3160,6 +3243,8 @@ def _require_role(user, role: str) -> None:
 
 
 def _password_ok(password: str, stored: str) -> bool:
+    if stored.startswith("scrypt$"):
+        return pilot_mail.password_matches(password, stored)
     salt, digest = stored.split("$", 1)
     import hmac
 

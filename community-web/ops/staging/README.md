@@ -10,6 +10,12 @@
 - journalctl --user -u math-research-platform-staging 查询状态和请求耗时。日志只记录 HTTP 方法、路由模板、状态与耗时。用户资料、内容、通知和审核操作存数据库，权限按角色分开。运维日志不记录密码、验证码、会话令牌或请求正文。
 - service 有自动故障重启、CPU 和内存上限。当前共享账号未启用 linger。若最后一个账号会话退出或服务器重启，需管理员提供持续运行的用户服务或系统服务。接入试用前用跨登出和重启验证确认。
 
+## 校园邮箱注册
+
+测试服只有在 PUBLIC_ORIGIN 为 HTTPS，且配置了本人授权的 SMTPS 发件人及校园邮箱域后才开放注册。将 PILOT_SMTP_HOST、PILOT_SMTP_PORT、PILOT_SMTP_FROM、PILOT_SMTP_AUTHORIZATION 和 PILOT_EMAIL_DOMAINS 写入权限为 0600 的 staging.env。QQ 邮箱可选 smtp.qq.com 的 465 端口，授权码由发件人自行生成和保管。备用邮箱验证发送只能用团队授权的发件账号。
+
+验证码保存为带密钥的摘要，30 分钟内只可使用一次。同一邮箱重发间隔至少 60 秒。校园登录有账号和服务总量限频。新账号密码使用带随机盐的 scrypt。注册、邮箱验证和成功登录按用户 ID 与时间留痕。密码找回、收件成功率及学校入口的限流仍需上线验收。
+
 ## 发布与恢复
 
 1. 在 deploy/releases 建立新提交的目录，校验传输摘要，按 uv.lock 恢复 Python 3.12 依赖。在临时数据库跑离线测试。

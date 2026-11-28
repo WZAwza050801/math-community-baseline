@@ -4,6 +4,19 @@
 <article class="reading">
   <h1>邮箱验证</h1>
   {% if message %}<p class="state error">{{ message }}</p>{% endif %}
+  {% if notice %}<p class="state">{{ notice }}</p>{% endif %}
   {% if ok %}<p>验证完成。现在可以登录并发表主题。</p><p><a href="/login">去登录</a></p>{% endif %}
+  {% if campusTrial and not ok %}
+  <form class="stack" method="post" action="/verify">
+    <label>校园邮箱 <input name="email" type="email" autocomplete="email" required></label>
+    <label>邮箱验证码 <input name="token" autocomplete="one-time-code" maxlength="10" required></label>
+    <button type="submit">验证邮箱</button>
+  </form>
+  <form class="stack" method="post" action="/verify">
+    <input type="hidden" name="action" value="resend">
+    <label>重新发送到 <input name="email" type="email" autocomplete="email" required></label>
+    <button type="submit">重发验证码</button>
+  </form>
+  {% endif %}
 </article>
 {% endblock %}

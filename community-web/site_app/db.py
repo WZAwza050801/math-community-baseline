@@ -58,6 +58,22 @@ CREATE TABLE IF NOT EXISTS email_tokens (
   consumed INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS campus_auth_events (
+  id INTEGER PRIMARY KEY,
+  actor_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  occurred_at TEXT NOT NULL,
+  FOREIGN KEY (actor_id) REFERENCES users(forum_user_id)
+);
+
+CREATE TABLE IF NOT EXISTS campus_login_windows (
+  scope TEXT NOT NULL,
+  window INTEGER NOT NULL,
+  attempts INTEGER NOT NULL,
+  PRIMARY KEY (scope, window)
+);
+CREATE INDEX IF NOT EXISTS campus_login_windows_age ON campus_login_windows(window);
+
 CREATE TABLE IF NOT EXISTS communities (
   id TEXT PRIMARY KEY,
   slug TEXT NOT NULL UNIQUE,
@@ -796,6 +812,8 @@ def _clear(conn: sqlite3.Connection) -> None:
         "decisions",
         "reports",
         "intents",
+        "campus_auth_events",
+        "campus_login_windows",
         "email_tokens",
         "sessions",
         "account_closures",

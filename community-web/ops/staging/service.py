@@ -78,7 +78,13 @@ async def application(scope, receive, send):
         await send(message)
 
     try:
-        await app(scope, receive, send_headers)
+        origin = dict(scope["headers"]).get(b"origin")
+        if (use_https and scope["method"] not in {"GET", "HEAD", "OPTIONS"}
+                and origin is not None and origin != settings.public_origin.encode("ascii")):
+            refused = JSONResponse({"message": "请从试用网站重新提交。"}, status_code=403)
+            await refused(scope, receive, send_headers)
+        else:
+            await app(scope, receive, send_headers)
     finally:
         route = scope.get("route")
         log.info("%s", json.dumps({
