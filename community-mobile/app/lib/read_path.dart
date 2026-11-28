@@ -10,6 +10,8 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:material_ui/material_ui.dart';
 
+part 'correction_page.dart';
+
 final RouteObserver<ModalRoute<dynamic>> _communityRouteObserver = RouteObserver<ModalRoute<dynamic>>();
 
 String _topicKindLabel(Object? kind) => switch (kind) {
@@ -134,6 +136,7 @@ Route<void> _restoreCommunityRoute(BuildContext context, Object? arguments) {
       postNumber: args['postNumber'] as int,
       api: api,
     ),
+    'correction' => CorrectionPage(api: api, topicId: args['topicId'] as int?, postNumber: args['postNumber'] as int?),
     'problem' => ProblemPage(
       bundle: bundle,
       uid: args['uid'] as String,
@@ -1692,6 +1695,13 @@ class _DiscussionPageState extends State<DiscussionPage> with RestorationMixin, 
               subtitle: const Text('举报进入站务队列，不改变风评。'),
               onTap: () =>
                   _reportFloor(context, widget.topicId, widget.postNumber),
+            ),
+          if (target != null && targetState == 'visible' && api?.token != null &&
+              target['author'] is Map && (target['author'] as Map)['handle'] == api?.user?['handle'] &&
+              target['version'] is int && (target['version'] as int) > 0)
+            ListTile(
+              key: const Key('correct-floor'), title: const Text('更正这一楼'),
+              onTap: () => _pushRestorableRoute(context, {'type': 'correction', 'topicId': widget.topicId, 'postNumber': widget.postNumber}),
             ),
           if (target != null && target['author'] is Map)
             ListTile(
@@ -5146,6 +5156,9 @@ class _AccountTabState extends State<AccountTab> with RestorationMixin {
           title: const Text('登录'),
           onTap: login,
         ),
+        if (api?.token != null && owner != null)
+          ListTile(key: const Key('my-corrections'), title: const Text('我的楼层更正'),
+            onTap: () => _pushRestorableRoute(context, {'type': 'correction'})),
         if (widget.api?.token != null && (readSavedDrafts()?.any((entry) =>
             entry['owner'] == currentAccountKey && entry['origin'] == null) ?? false))
           ListTile(

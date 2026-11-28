@@ -305,6 +305,18 @@ class CommunityApi {
     }, token);
   }
 
+  Future<Map<String, dynamic>> correctFloor({
+    required int topicId,
+    required int postNumber,
+    required int expectedVersion,
+    required String sourceMarkdown,
+    required String reason,
+    required String intentId,
+  }) => _send('POST', '/api/v1/discussions/$topicId/posts/$postNumber/corrections', {
+    'sourceMarkdown': sourceMarkdown, 'reason': reason,
+    'expectedVersion': expectedVersion, 'intentId': intentId,
+  }, token);
+
   Future<Map<String, dynamic>> quoteFloor({
     required int topicId,
     required int postNumber,

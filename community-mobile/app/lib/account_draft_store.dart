@@ -13,6 +13,7 @@ class AccountDraftStore {
   int _slot(String kind) => switch (kind) {
     'proof' => -1,
     'revision' => -2,
+    'correction' => -3,
     _ => throw ArgumentError.value(kind, 'kind'),
   };
 
@@ -43,6 +44,9 @@ class AccountDraftStore {
            value.length == 7 && value['problemUid'] is String && value['topicKind'] is String),
       'revision' => value.length == 6 && value['topicId'] is int &&
           (value['topicId'] as int) > 0 && value['version'] is int && (value['version'] as int) > 0,
+      'correction' => value.length == 8 && value['topicId'] is int && (value['topicId'] as int) > 0 &&
+          value['postNumber'] is int && (value['postNumber'] as int) > 0 && value['version'] is int &&
+          (value['version'] as int) > 0 && value['reason'] is String,
       _ => false,
     };
   }

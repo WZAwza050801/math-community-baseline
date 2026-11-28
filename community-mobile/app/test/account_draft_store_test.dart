@@ -14,6 +14,19 @@ void cleanup(Directory dir) {
 }
 
 void main() {
+  test('correction drafts are isolated by account and retain request target', () async {
+    final dir = await Directory.systemTemp.createTemp('account-draft-correction-');
+    addTearDown(() => cleanup(dir));
+    final store = AccountDraftStore(ReplyDraftStore(directory: () async => dir));
+    final correction = {'topicId': 102, 'postNumber': 3, 'version': 2, 'body': '原文修订',
+      'reason': '补充假设', 'intent': 'correction-draft-01', 'pending': true, 'submitted': false};
+    await store.save('https://a', 'user-a', 'correction', correction, expected: Future.value(null));
+    expect((await store.load('https://a', 'user-a', 'correction')).data, correction);
+    expect((await store.load('https://a', 'user-b', 'correction')).data, isNull);
+    expect((await store.load('https://b', 'user-a', 'correction')).data, isNull);
+    await expectLater(store.save('https://a', 'user-a', 'correction', {...correction, 'postNumber': 0},
+      expected: Future.value(null)), throwsFormatException);
+  });
   test('new instances recover separate account, service and draft slots', () async {
     final dir = await Directory.systemTemp.createTemp('account-draft-test-');
     addTearDown(() => cleanup(dir));
