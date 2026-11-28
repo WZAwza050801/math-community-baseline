@@ -61,8 +61,7 @@ def install(app: FastAPI) -> None:
     @app.post("/api/v1/auth/login")
     async def login(request: Request):
         payload = await _body(request)
-        with _db(request) as conn:
-            result = _run(conn, lambda: _login(conn, payload))
+        result = await run_in_threadpool(_authenticate, request, payload)
         response = JSONResponse(result)
         response.set_cookie("session", result["token"], httponly=True, samesite="lax", path="/")
         return response
@@ -718,8 +717,7 @@ def install(app: FastAPI) -> None:
     async def login_form(request: Request):
         payload = await _body(request)
         try:
-            with _db(request) as conn:
-                result = _run(conn, lambda: _login(conn, payload))
+            result = await run_in_threadpool(_authenticate, request, payload)
         except ApiError as exc:
             return _html(request, "login.html", {"message": exc.message, "next": _safe_next(str(payload.get("next", "")))}, status=exc.status)
         response = RedirectResponse(_safe_next(str(payload.get("next", ""))), status_code=303)
@@ -1515,6 +1513,11 @@ def _verify(conn: sqlite3.Connection, payload: dict) -> dict:
     return {"ok": True, "emailVerified": True}
 
 
+def _authenticate(request: Request, payload: dict) -> dict:
+    with _db(request) as conn:
+        return _login(conn, payload)
+
+
 def _login(conn: sqlite3.Connection, payload: dict) -> dict:
     email = str(payload.get("email", "")).strip().lower()
     password = str(payload.get("password", ""))
@@ -1526,11 +1529,17 @@ def _login(conn: sqlite3.Connection, payload: dict) -> dict:
     token = secrets.token_urlsafe(32)
     csrf = secrets.token_urlsafe(16)
     expires = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn.execute(
-        "INSERT INTO sessions (token, forum_user_id, generation, csrf, expires_at) VALUES (?, ?, 1, ?, ?)",
-        (token, user["forum_user_id"], csrf, expires),
+    # Password verification runs before any write lock. Recheck its input at session creation.
+    inserted = conn.execute(
+        """INSERT INTO sessions (token, forum_user_id, generation, csrf, expires_at)
+           SELECT ?, forum_user_id, 1, ?, ? FROM users
+           WHERE forum_user_id=? AND password_hash=? AND closed=0""",
+        (token, csrf, expires, user["forum_user_id"], user["password_hash"]),
     )
-    return {"token": token, "csrf": csrf, "user": _public_self(user)}
+    if inserted.rowcount != 1:
+        raise ApiError(401, "unauthenticated", "账号状态已变化，请重新登录。")
+    current = conn.execute("SELECT * FROM users WHERE forum_user_id=?", (user["forum_user_id"],)).fetchone()
+    return {"token": token, "csrf": csrf, "user": _public_self(current)}
 
 
 def _update_profile(conn, user, payload: dict) -> dict:

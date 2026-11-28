@@ -185,9 +185,14 @@ def discussion_detail(
         raise ApiError(404, "not_found", "这个讨论已经撤下或不存在。")
     posts = conn.execute(
         """
-        SELECT * FROM posts
-        WHERE topic_id = ? AND state = 'published'
-        ORDER BY post_number
+        SELECT p.*, u.handle AS author_handle, u.nickname AS author_nickname,
+               (SELECT COUNT(*) FROM likes l WHERE l.topic_id=p.topic_id
+                                                        AND l.post_number=p.post_number) AS like_count,
+               (SELECT COUNT(*) FROM post_corrections c WHERE c.post_id=p.id
+                                                        AND c.state='published') AS correction_count
+        FROM posts p JOIN users u ON u.forum_user_id=p.author_id
+        WHERE p.topic_id=? AND p.state='published'
+        ORDER BY p.post_number
         """,
         (topic_id,),
     ).fetchall()
@@ -203,9 +208,10 @@ def discussion_detail(
             target_state = "withdrawn"
         else:
             target_state = "visible"
+    attachments = _topic_attachments(conn, topic_id)
     return {
         "topic": _topic_summary(topic, origin),
-        "posts": [_post_payload(conn, row, origin) for row in posts],
+        "posts": [_post_payload(conn, row, origin, attachments.get(row["post_number"], [])) for row in posts],
         "targetPostNumber": post_number,
         "targetState": target_state,
         "problemUids": _topic_problems(conn, topic_id),
@@ -756,37 +762,35 @@ def _topic_problems(conn: sqlite3.Connection, topic_id: int) -> list[str]:
     ]
 
 
-def _post_payload(conn: sqlite3.Connection, row: sqlite3.Row, origin: str) -> dict:
-    author = conn.execute(
-        "SELECT handle, nickname FROM users WHERE forum_user_id = ?",
-        (row["author_id"],),
-    ).fetchone()
-    like_count = conn.execute(
-        "SELECT COUNT(*) FROM likes WHERE topic_id = ? AND post_number = ?",
-        (row["topic_id"], row["post_number"]),
-    ).fetchone()[0]
-    attachments = []
+def _topic_attachments(conn: sqlite3.Connection, topic_id: int) -> dict[int, list[dict]]:
+    attachments: dict[int, list[dict]] = {}
     for item in conn.execute(
-        "SELECT id, name, media_type, length(content) AS size FROM attachments "
-        "WHERE topic_id = ? AND post_number = ? AND state = 'published' ORDER BY id",
-        (row["topic_id"], row["post_number"]),
+        "SELECT id, post_number, name, media_type, length(content) AS size FROM attachments "
+        "WHERE topic_id=? AND state='published' ORDER BY id",
+        (topic_id,),
     ):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", item["id"]):
             continue
-        attachments.append({"id": item["id"], "name": item["name"], "mediaType": item["media_type"],
-                            "size": item["size"], "contentPath": f"/api/v1/attachments/{item['id']}/content"})
+        attachments.setdefault(item["post_number"], []).append({
+            "id": item["id"], "name": item["name"], "mediaType": item["media_type"],
+            "size": item["size"], "contentPath": f"/api/v1/attachments/{item['id']}/content",
+        })
+    return attachments
+
+
+def _post_payload(conn: sqlite3.Connection, row: sqlite3.Row, origin: str, attachments: list[dict]) -> dict:
     return {
         "postId": row["id"],
         "topicId": row["topic_id"],
         "postNumber": row["post_number"],
         "version": row["version"],
-        "correctionCount": conn.execute("SELECT COUNT(*) FROM post_corrections WHERE post_id = ? AND state = 'published'", (row["id"],)).fetchone()[0],
-        "author": {"handle": author["handle"], "nickname": author["nickname"]},
+        "correctionCount": row["correction_count"],
+        "author": {"handle": row["author_handle"], "nickname": row["author_nickname"]},
         "createdAt": row["created_at"],
         "sourceMarkdown": row["source_markdown"],
         "blocks": parse_blocks(row["source_markdown"]),
         "attachments": attachments,
-        "likeCount": like_count,
+        "likeCount": row["like_count"],
         "quoteRef": _quote_ref(conn, row, origin),
         "publicUrl": _floor_url(origin, row["topic_id"], row["post_number"]),
     }
