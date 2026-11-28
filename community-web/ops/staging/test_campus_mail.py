@@ -1,4 +1,5 @@
 from contextlib import closing
+from datetime import datetime
 
 from fastapi.testclient import TestClient
 
@@ -48,3 +49,19 @@ def test_campus_registration_deactivates_without_https(tmp_path, monkeypatch):
     settings = Settings("staging", tmp_path / "campus.sqlite", False, "test-secret" * 4, "http://127.0.0.1:18640")
     with TestClient(create_app(settings)) as client:
         assert client.post("/register", data={"email": "test@campus.test"}).status_code == 503
+
+
+def test_campus_login_limit_survives_restart(tmp_path, monkeypatch):
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 28, tzinfo=tz)
+
+    monkeypatch.setattr("site_app.pilot_mail.datetime", FixedDatetime)
+    settings = Settings("staging", tmp_path / "campus.sqlite", False, "test-secret" * 4, "https://pilot.example.test")
+    payload = {"email": "someone@campus.test", "password": "invalid"}
+    with TestClient(create_app(settings)) as client:
+        for _ in range(10):
+            assert client.post("/api/v1/auth/login", json=payload).status_code == 401
+    with TestClient(create_app(settings)) as client:
+        assert client.post("/api/v1/auth/login", json=payload).status_code == 429

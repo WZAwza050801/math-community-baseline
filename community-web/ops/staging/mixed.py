@@ -44,7 +44,7 @@ def seed(path, accounts, campus_auth):
         reindex(db)
 
 
-async def exercise(origin, accounts, seconds):
+async def exercise(origin, accounts, seconds, login_ramp):
     measurements = {name: [] for name in ("read", "login", "reply", "retry", "mine", "public")}
     issue = []
     print("Mixed rehearsal started", flush=True)
@@ -73,7 +73,7 @@ async def exercise(origin, accounts, seconds):
                 await asyncio.sleep(rand.uniform(1, 2.5))
 
         async def writer(i, uid, password):
-            await asyncio.sleep(i / len(accounts) * min(6, seconds / 4))
+            await asyncio.sleep(i / len(accounts) * login_ramp)
             login = await send("login", "POST", "/api/v1/auth/login",
                                json={"email": uid + "@outside.example", "password": password})
             if not login or login["user"]["forumUserId"] != uid:
@@ -112,8 +112,13 @@ def main():
     parser.add_argument("work_dir", type=Path, help="New directory for synthetic results")
     parser.add_argument("--users", type=int, default=100, choices=range(1, 151), metavar="1..150")
     parser.add_argument("--seconds", type=int, default=90, choices=range(10, 601), metavar="10..600")
+    parser.add_argument("--login-ramp", type=float, metavar="SECONDS")
     parser.add_argument("--campus-auth", action="store_true", help="Use the staging login policy with scrypt accounts")
     args = parser.parse_args()
+    if args.login_ramp is None:
+        args.login_ramp = min(6, args.seconds / 4)
+    if not 0 <= args.login_ramp < args.seconds - 5:
+        parser.error("--login-ramp must leave at least five seconds of overlap with the readers")
     os.umask(0o077)
     args.work_dir.mkdir(mode=0o700)
     database = args.work_dir.resolve() / "synthetic.sqlite"
@@ -149,7 +154,7 @@ def main():
                     time.sleep(0.25)
                 else:
                     raise RuntimeError("Synthetic test process did not become ready")
-            report, issues = asyncio.run(exercise(origin, accounts, args.seconds))
+            report, issues = asyncio.run(exercise(origin, accounts, args.seconds, args.login_ramp))
         finally:
             child.terminate()
             try:
@@ -164,6 +169,7 @@ def main():
     result = {
         "users": args.users, "seconds": args.seconds, "synthetic_problem_rows": 1230,
         "campus_auth": args.campus_auth,
+        "login_ramp_seconds": args.login_ramp,
         "stored_reply_count": sum(count for _, count in rows), "stored_replies_exact": rows == expected,
         "issues": issues, "measurements": report,
     }

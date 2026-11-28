@@ -14,6 +14,13 @@
 
 测试服只有在 PUBLIC_ORIGIN 为 HTTPS，且配置了本人授权的 SMTPS 发件人及校园邮箱域后才开放注册。将 PILOT_SMTP_HOST、PILOT_SMTP_PORT、PILOT_SMTP_FROM、PILOT_SMTP_AUTHORIZATION 和 PILOT_EMAIL_DOMAINS 写入权限为 0600 的 staging.env。QQ 邮箱可选 smtp.qq.com 的 465 端口，授权码由发件人自行生成和保管。备用邮箱验证发送只能用团队授权的发件账号。
 
+使用 QQ 发件人时可在 Termius 运行以下命令。最后一项是隐藏输入，配置脚本只保存配置，服务接入批准的校园 HTTPS 入口后再重启。
+
+```sh
+cd ~/Wholeworks/wanganan/math-research-platform/deploy/current/community-web
+.venv/bin/python -m ops.staging.configure_qq_mail
+```
+
 验证码保存为带密钥的摘要，30 分钟内只可使用一次。同一邮箱重发间隔至少 60 秒。校园登录有账号和服务总量限频。新账号密码使用带随机盐的 scrypt。注册、邮箱验证和成功登录按用户 ID 与时间留痕。密码找回、收件成功率及学校入口的限流仍需上线验收。
 
 ## 发布与恢复
@@ -28,5 +35,5 @@
 
 - 用授权的试用数据核对网页和小程序。新闻来源、题目编号、楼层、审核状态及撤下后的可见性在两端一致。
 - 真实邮箱完成注册、收信、验证、登录和退出。验证后才赋予写权限，发信失败和重发可恢复。试用账号只对授权参与者发放。
-- 用 .venv/bin/python -m ops.staging.mixed NEW_DIRECTORY --users 100 --seconds 90 在 Linux 上做混合验收。每人登录、提交一条回复、重复提交并读回私有和公开记录，同时覆盖新闻首页、目录、题目和搜索。再从授权的外部入口验证 HTTPS 路径并观察共享主机负载。
+- 用 .venv/bin/python -m ops.staging.mixed NEW_DIRECTORY --users 100 --seconds 90 --campus-auth 在 Linux 上做混合验收。每人登录、提交一条回复、重复提交并读回私有和公开记录，同时覆盖新闻首页、目录、题目和搜索。用 --login-ramp 45 复跑分批进入的情形。再从授权的外部入口验证 HTTPS 路径并观察共享主机负载。
 - 暂定混合负载 p95 目标为读取 1 秒、写入 2 秒，测试中无 5xx、无错号或丢写。逐步邀请试用同学，在开放更多席位前看错误率、读写耗时、SQLite 锁错误、备份最近成功时间和磁盘余量。
