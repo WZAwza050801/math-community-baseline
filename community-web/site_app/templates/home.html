@@ -37,7 +37,7 @@
 
     <aside class="side-col">
       <section class="side-card">
-        <h2>正在讨论</h2>
+        <h2>十大热帖</h2>
         {% if home.topicsState != "ok" %}
         <p class="state error">讨论列表暂时不能核对。</p>
         <p><a href="/">重试</a></p>
@@ -45,7 +45,7 @@
         <p class="empty">还没有讨论。第一个问题可以由你来提。</p>
         {% else %}
         <ul class="talk-list">
-          {% for topic in home.topTopics[:5] %}
+          {% for topic in home.topTopics %}
           <li>
             <a class="board" href="/communities/{{ topic.communitySlug }}">{{ topic.communityName }}</a>
             <a class="hot-title" href="/discussions/{{ topic.id }}">{{ topic.title }}</a>

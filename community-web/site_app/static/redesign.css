@@ -277,7 +277,8 @@ th{background:var(--fill);color:var(--muted)}
   background:var(--paper);
   background:color-mix(in srgb,var(--paper) 92%,transparent);
 }
-.finder button{color:var(--paper)}
+/* 顶栏搜索按设计稿只有输入框：提交按钮不渲染，Enter 隐式提交仍走 /search */
+.finder button[type=submit]{display:none}
 .account a.primary{color:var(--paper)}
 
 /* ---------- 首页页头带：整块饱和渐变不在允许清单内，改为纸面 + 墨色字 ---------- */
@@ -699,7 +700,7 @@ a.tbl-num:hover{text-decoration:underline;text-underline-offset:2px}
 .cm-card h3{margin:0 0 6px;font-size:15px;font-weight:500;line-height:1.4}
 .cm-card p{margin:0;font-size:13px;line-height:1.7;color:var(--muted)}
 .cm-count{display:block;margin-top:10px;font-size:13px;color:var(--muted)}
-.cm-count b{font-family:var(--serif);font-size:20px;font-weight:400;color:var(--ink);margin-right:4px}
+.cm-count b{font-family:var(--sans);font-size:20px;font-weight:400;color:var(--ink);margin-right:4px}
 
 @media (max-width:639.98px){
   .tbl-head{display:none}
@@ -1000,7 +1001,6 @@ a.stf-row:hover{background:var(--fill)}
 .stf-events{list-style:none;margin:12px 0 0;padding:0}
 .stf-events li{padding:12px 0;border-bottom:1px solid var(--line);font-size:15px;line-height:1.6}
 .stf-events li:last-child{border-bottom:0}
-.stf-events .num{font-family:var(--serif);font-size:15px;color:var(--ink)}
 .stf-events .sub{display:block;margin-top:2px;font-size:13px;color:var(--muted)}
 .stf-events a{color:var(--ink-2)}
 .stf-links{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px;font-size:15px}
@@ -1118,7 +1118,7 @@ body[data-nav="auth"] .shell{grid-template-columns:minmax(0,1fr)}
 /* ============================================================
    批次六·B · 首页 home.html（重设计方案 §3.3 A）
    360px 页头带（极淡渐变，鲜艳渐变只留给登录注册整屏）+ 双栏
-   主列 = 今日新闻；侧栏 300px = 正在讨论 / 开放问题近况 / 站务公告
+   主列 = 今日新闻；侧栏 300px = 十大热帖 / 开放问题近况 / 站务公告
    不标排行名次；后端仍按累计互动排序，页面如实写出
    ============================================================ */
 
