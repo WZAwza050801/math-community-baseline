@@ -1,42 +1,66 @@
 {% extends "base.html" %}
+{% block nav %}staff{% endblock %}
 {% from "topic_kind.html" import topic_kind %}
-{% block title %}审核 · 数学社区{% endblock %}
+{% from "staff_nav.html" import staff_nav with context %}
+{% block title %}主题审核 · Mathesis{% endblock %}
 {% block head %}{% include "math_assets.html" %}{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>主题审核</h1>
-  {% if correctionSupported | default(false) %}<p><a href="/staff/corrections">审核楼层更正</a></p>{% endif %}
-  {% if viewer.moderationUI | default(false) %}<p><a href="/staff/moderation">处理举报与申诉</a></p>{% endif %}
-  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
-  {% if not reviewDetailsSupported | default(false) or not reviewIntegritySupported | default(false) %}
-  <p class="state error">当前服务尚未加载完整审核功能，请保存其他页面内容后重启本机演示，再查看待审正文和附件。</p>
-  {% else %}
-  {% for topic in items %}
-  <section>
-    <h2>{{ topic.title }}</h2>
-    <p>待审，版本 {{ topic.version }}{% if topic.nickname %} · 作者 {{ topic.nickname }}{% endif %}{% if topic.topic_kind %} · {{ topic_kind(topic.topic_kind) }}{% endif %}</p>
-    {% if topic.body_html is not none %}
-    <div class="floor-body">{{ topic.body_html | safe }}</div>
-    {% else %}
-    <p class="state error">待审正文不可用，请先核对数据。</p>
-    {% endif %}
-    {% if topic.body_html is not none %}
-    {% for attachment in topic.attachments %}
-    <p><a href="/staff/topics/{{ topic.id }}/attachments/{{ attachment.id }}">查看待审附件：{{ attachment.name }}</a></p>
-    {% endfor %}
-    <form class="stack" method="post" action="/staff/topics/{{ topic.id }}/decision">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="expectedVersion" value="{{ topic.version }}">
-      <input type="hidden" name="intentId" value="{{ intent }}-{{ topic.id }}">
-      <label>理由 <textarea name="reason" required></textarea></label>
-      <button type="submit" name="action" value="approve">通过</button>
-      <button type="submit" name="action" value="return">退回修改</button>
-    </form>
-    {% endif %}
+<div class="pg">
+  <p class="crumb pg-crumb stf-crumb">站务<span class="sep">/</span>主题审核</p>
+  {{ staff_nav("topics") }}
+
+  <section class="pg-head stf-head">
+    <div class="page-head">
+      <h1>主题审核</h1>
+      <p class="lede">待审主题通过后才会公开。退回时写清要改什么，作者会在「我的发表」里看到。</p>
+    </div>
+    <span class="spacer"></span>
+    <span class="badge solid">待审 {{ items | length }}</span>
   </section>
+
+  {% if message %}<div class="notice danger stf-flash" role="alert">{{ message }}</div>{% endif %}
+
+  {% if not reviewDetailsSupported | default(false) or not reviewIntegritySupported | default(false) %}
+  <div class="notice warn stf-flash">当前服务尚未加载完整审核功能，请保存其他页面内容后重启本机演示，再查看待审正文和附件。</div>
   {% else %}
-  {% if not message %}<p class="empty">没有待审主题。</p>{% endif %}
-  {% endfor %}
+  <div class="stf-list">
+    {% for topic in items %}
+    <section>
+      <h2>{{ topic.title }}</h2>
+      <div class="stf-meta">
+        <span class="badge solid">待审</span>
+        <span>版本 {{ topic.version }}</span>
+        {% if topic.nickname %}<span>作者 {{ topic.nickname }}</span>{% endif %}
+        {% if topic.topic_kind %}<span class="badge">{{ topic_kind(topic.topic_kind) }}</span>{% endif %}
+      </div>
+
+      {% if topic.body_html is not none %}
+      <div class="stf-body">{{ topic.body_html | safe }}</div>
+      {% for attachment in topic.attachments %}
+      <p class="stf-attach"><a href="/staff/topics/{{ topic.id }}/attachments/{{ attachment.id }}">查看待审附件：{{ attachment.name }}</a></p>
+      {% endfor %}
+
+      <form class="stack stf-decision" method="post" action="/staff/topics/{{ topic.id }}/decision">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="expectedVersion" value="{{ topic.version }}">
+        <input type="hidden" name="intentId" value="{{ intent }}-{{ topic.id }}">
+        <label>理由
+          <textarea name="reason" required rows="3" placeholder="退回时写清要改什么；通过时也留一句依据。"></textarea>
+        </label>
+        <div class="form-actions">
+          <button class="btn-secondary" type="submit" name="action" value="approve">通过</button>
+          <button class="btn-danger" type="submit" name="action" value="return">退回修改</button>
+        </div>
+      </form>
+      {% else %}
+      <div class="notice danger stf-flash">待审正文不可用，请先核对数据。</div>
+      {% endif %}
+    </section>
+    {% else %}
+    {% if not message %}<p class="empty">没有待审主题。</p>{% endif %}
+    {% endfor %}
+  </div>
+  <p class="stf-todo">状态筛选（待审 / 已通过 / 已退回）、按专题筛选、分页与审核日志尚未实现 · 需后端。</p>
   {% endif %}
-</article>
+</div>
 {% endblock %}

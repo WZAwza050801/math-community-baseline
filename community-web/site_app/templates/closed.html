@@ -1,10 +1,13 @@
 {% extends "base.html" %}
-{% block title %}注销回执 · 数学社区{% endblock %}
+{% block nav %}auth{% endblock %}
+{% block title %}注销回执 · Mathesis{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>注销已受理</h1>
-  <p>回执 {{ receipt.closureId }}。</p>
-  <p>{{ receipt.effect }}</p>
-  <p>支持联系 {{ receipt.supportEmail }}。</p>
-</article>
+<section class="auth auth-plain">
+  <div class="auth-card wide">
+    <h1>注销已受理</h1>
+    <p class="lede">回执 {{ receipt.closureId }}。</p>
+    <p class="notice">{{ receipt.effect }}</p>
+    <p class="notice">支持联系 {{ receipt.supportEmail }}。</p>
+  </div>
+</section>
 {% endblock %}

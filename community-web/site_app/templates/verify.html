@@ -1,22 +1,38 @@
 {% extends "base.html" %}
-{% block title %}邮箱验证 · 数学社区{% endblock %}
+{% block nav %}auth{% endblock %}
+{% block title %}邮箱验证 · Mathesis{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>邮箱验证</h1>
-  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
-  {% if notice %}<p class="state">{{ notice }}</p>{% endif %}
-  {% if ok %}<p>验证完成。现在可以登录并发表主题。</p><p><a href="/login">去登录</a></p>{% endif %}
-  {% if campusTrial and not ok %}
-  <form class="stack" method="post" action="/verify">
-    <label>校园邮箱 <input name="email" type="email" autocomplete="email" required></label>
-    <label>邮箱验证码 <input name="token" autocomplete="one-time-code" maxlength="10" required></label>
-    <button type="submit">验证邮箱</button>
-  </form>
-  <form class="stack" method="post" action="/verify">
-    <input type="hidden" name="action" value="resend">
-    <label>重新发送到 <input name="email" type="email" autocomplete="email" required></label>
-    <button type="submit">重发验证码</button>
-  </form>
-  {% endif %}
-</article>
+<section class="auth">
+  <div class="auth-card">
+    <a class="auth-brand" href="/"><img src="/static/acniang.svg?v=4" alt="" width="28" height="28"><span>Mathesis</span></a>
+    <h1>验证邮箱</h1>
+    {% if ok %}
+    <p class="lede">验证完成。现在可以登录并发表主题。</p>
+    <div class="form-actions"><a class="btn" href="/login">去登录</a></div>
+    {% elif campusTrial %}
+    <p class="lede">输入邮件里收到的验证码。</p>
+    {% if message %}<div class="notice danger">{{ message }}</div>{% endif %}
+    {% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
+    <form class="stack" method="post" action="/verify">
+      <label>校园邮箱 <input name="email" type="email" autocomplete="email" required></label>
+      <label>邮箱验证码
+        <input class="auth-code" name="token" autocomplete="one-time-code" maxlength="10" required>
+        <span class="auth-hint">10 位字母数字，30 分钟内有效。</span>
+      </label>
+      <button type="submit">验证邮箱</button>
+    </form>
+    <form class="stack auth-resend" method="post" action="/verify">
+      <input type="hidden" name="action" value="resend">
+      <label>重新发送到 <input name="email" type="email" autocomplete="email" required></label>
+      <button type="submit" class="btn-secondary">重发验证码</button>
+    </form>
+    <p class="notice">收不到？先看垃圾箱。</p>
+    {% else %}
+    <p class="lede">这个环境用验证链接确认邮箱，不需要验证码。</p>
+    {% if message %}<div class="notice danger">{{ message }}</div>{% endif %}
+    <p class="notice">打开注册后收到的验证链接即可完成验证。{% if demoMailbox %}演示环境的验证链接在<a href="/demo/mailbox">站内信箱</a>。{% endif %}</p>
+    <p class="auth-alt"><a href="/login">去登录</a> · <a href="/register">重新注册</a></p>
+    {% endif %}
+  </div>
+</section>
 {% endblock %}

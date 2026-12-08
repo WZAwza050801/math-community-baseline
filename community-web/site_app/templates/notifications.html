@@ -1,24 +1,39 @@
 {% extends "base.html" %}
-{% block title %}通知 · 数学社区{% endblock %}
+{% block nav %}account{% endblock %}
+{% block title %}通知 · Mathesis{% endblock %}
+{% from "account_nav.html" import account_nav %}
 {% block body %}
-<article class="reading">
-  <p class="crumb"><a href="/account">我的</a></p>
-  <h1>站内通知</h1>
-  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
-  {% for item in items %}
-  <section>
-    <p>{{ item.body }}{% if item.read %} · 已读{% else %} · 未读{% endif %}</p>
-    {% if item.topicId and item.postNumber %}
-    <p><a href="/discussions/{{ item.topicId }}#post-{{ item.postNumber }}">打开第 {{ item.postNumber }} 楼</a></p>
-    {% endif %}
-    {% if not item.read %}
-    <form method="post" action="/account/notifications/{{ item.id }}/read">
-      <button type="submit">{{ '标为已读并打开' if item.topicId and item.postNumber else '标为已读' }}</button>
-    </form>
-    {% endif %}
+<div class="pg">
+  <p class="crumb pg-crumb acct-crumb">我的<span class="sep">/</span>通知</p>
+  {{ account_nav("notifications") }}
+
+  <section class="pg-head acct-head">
+    <div class="page-head">
+      <h1>站内通知</h1>
+      <p class="lede">每条通知都对应一次站务或讨论动作；标为已读后不再计入未读数。</p>
+    </div>
+    <span class="spacer"></span>
+    <span class="badge solid">共 {{ items | length }} 条</span>
   </section>
+
+  {% if message %}<p class="notice danger acct-flash">{{ message }}</p>{% endif %}
+
+  {% if items %}
+  <div class="acct-rows">
+    {% for item in items %}
+    <div class="acct-row g-2">
+      <span class="title">{{ item.body }}<span class="sub">{{ '已读' if item.read else '未读' }}{% if item.topicId and item.postNumber %} · 讨论 {{ item.topicId }} 第 {{ item.postNumber }} 楼{% endif %}</span></span>
+      <span class="ctl">
+        {% if item.topicId and item.postNumber %}<a class="btn btn-secondary btn-sm" href="/discussions/{{ item.topicId }}#post-{{ item.postNumber }}">打开第 {{ item.postNumber }} 楼</a>{% endif %}
+        {% if not item.read %}
+        <form method="post" action="/account/notifications/{{ item.id }}/read"><button type="submit" class="btn-secondary btn-sm">{{ '标为已读并打开' if item.topicId and item.postNumber else '标为已读' }}</button></form>
+        {% endif %}
+      </span>
+    </div>
+    {% endfor %}
+  </div>
   {% else %}
   <p class="empty">还没有通知。</p>
-  {% endfor %}
-</article>
+  {% endif %}
+</div>
 {% endblock %}

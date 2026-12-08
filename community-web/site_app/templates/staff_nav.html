@@ -1,0 +1,12 @@
+{% macro staff_nav(active) %}
+<nav class="tabs nav-tabs" aria-label="站务">
+  <a class="tab" href="/staff/topics" {% if active == 'topics' %}aria-current="page"{% endif %}>主题审核</a>
+  <a class="tab" href="/staff/corrections" {% if active == 'corrections' %}aria-current="page"{% endif %}>楼层更正</a>
+  {% if viewer is defined and viewer and viewer.moderationUI | default(false) %}
+  <a class="tab" href="/staff/moderation" {% if active == 'moderation' %}aria-current="page"{% endif %}>举报与申诉</a>
+  {% endif %}
+  <a class="tab" href="/staff/news" {% if active == 'news' %}aria-current="page"{% endif %}>新闻编辑</a>
+  <a class="tab" href="/staff/problems" {% if active == 'problems' %}aria-current="page"{% endif %}>档案编辑</a>
+  <a class="tab back" href="/">返回前台</a>
+</nav>
+{% endmacro %}

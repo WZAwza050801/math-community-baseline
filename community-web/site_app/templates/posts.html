@@ -1,16 +1,39 @@
 {% extends "base.html" %}
+{% block nav %}account{% endblock %}
 {% from "topic_kind.html" import topic_kind %}
-{% block title %}我的发表 · 数学社区{% endblock %}
+{% block title %}我的发表 · Mathesis{% endblock %}
 {% block head %}{% include "math_assets.html" %}{% endblock %}
+{% from "account_nav.html" import account_nav %}
 {% block body %}
-<article class="reading">
-  <p class="crumb"><a href="/account">我的</a></p>
-  <h1>我的发表</h1>
-  {% if message %}<p>{{ message }}</p>{% endif %}
-  <ul>
+<div class="pg">
+  <p class="crumb pg-crumb acct-crumb">我的<span class="sep">/</span>我的帖子</p>
+  {{ account_nav("posts") }}
+
+  <section class="pg-head acct-head">
+    <div class="page-head">
+      <h1>我的发表</h1>
+      <p class="lede">主题与投稿都在这里。被退回的稿件可以改完重新提交。</p>
+    </div>
+    <span class="spacer"></span>
+    <span class="badge solid">共 {{ topics | length }} 条</span>
+  </section>
+
+  {% if message %}<p class="notice acct-flash">{{ message }}</p>{% endif %}
+
+  {% if topics %}
+  <div class="acct-rows">
+    <div class="acct-head-row g-3"><span>标题</span><span>类型</span><span></span></div>
     {% for topic in topics %}
-    <li>{{ topic.title }}{% if topic.topicKind %} · {{ topic_kind(topic.topicKind) }}{% endif %}，{{ topic.label }}{% if topic.reviewReason %}。退回理由：{{ topic.reviewReason }}{% endif %}
-      {% if topic.state == "needs_revision" %}
+    <div class="acct-row g-3">
+      <span class="title">{{ topic.title }}，{{ topic.label }}{% if topic.reviewReason %}。退回理由：{{ topic.reviewReason }}{% endif %}</span>
+      <span class="meta">{% if topic.topicKind %}{{ topic_kind(topic.topicKind) }}{% endif %}</span>
+      <span class="ctl">
+        {% if topic.state == "needs_revision" %}<span class="meta">在下方重新提交</span>
+        {% elif topic.publiclyListed %}<a class="btn btn-secondary btn-sm" href="/discussions/{{ topic.topicId }}">查看</a>{% endif %}
+      </span>
+    </div>
+    {% if topic.state == "needs_revision" %}
+    <div class="acct-detail">
       {% if revisionCsrfSupported | default(false) and writeCsrf | default('') %}
       <form class="stack" method="post" action="/discussions/{{ topic.topicId }}/revisions">
         <input type="hidden" name="writeCsrf" value="{{ writeCsrf }}">
@@ -18,19 +41,18 @@
         <input type="hidden" name="intentId" value="{{ intent }}-{{ topic.topicId }}">
         <label>修订正文 <textarea name="sourceMarkdown" required>{{ topic.sourceMarkdown or '' }}</textarea></label>
         {% include "content_preview.html" %}
-        <button type="submit">重新提交</button>
+        <div class="form-actions"><button type="submit" class="btn-secondary">重新提交</button></div>
       </form>
       {% else %}
-      <p class="state error">当前服务尚未加载修订保护，请先复制保存正文，再重启本机演示。</p>
-      <label>原稿 <textarea rows="8" readonly style="display:block; width:100%; box-sizing:border-box; font:inherit">{{ topic.sourceMarkdown or '' }}</textarea></label>
+      <p class="notice danger">当前服务尚未加载修订保护，请先复制保存正文，再重启本机演示。</p>
+      <label class="stack">原稿 <textarea rows="8" readonly>{{ topic.sourceMarkdown or '' }}</textarea></label>
       {% endif %}
-      {% elif topic.publiclyListed %}
-      <a href="/discussions/{{ topic.topicId }}">查看</a>
-      {% endif %}
-    </li>
-    {% else %}
-    <li class="empty">还没有主题。</li>
+    </div>
+    {% endif %}
     {% endfor %}
-  </ul>
-</article>
+  </div>
+  {% else %}
+  <p class="empty">还没有主题。</p>
+  {% endif %}
+</div>
 {% endblock %}

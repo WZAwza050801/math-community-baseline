@@ -1,30 +1,56 @@
 {% extends "base.html" %}
-{% block title %}{{ item.title }} · 数学社区{% endblock %}
+{% block title %}{{ item.title }} · Mathesis{% endblock %}
+{% block nav %}problems{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>{{ item.title }}</h1>
-  <p>{{ item.locator }}</p>
-  <p>{{ item.note }}</p>
-  {% if item.href %}
-  <p>来源地址：{{ item.href }}</p>
-  {% if item.safeHref and item.safeHref != '/sources/' + item.id %}
-  <p><a href="{{ item.safeHref }}" rel="noopener noreferrer">打开来源地址</a></p>
-  {% endif %}
-  {% endif %}
-  {% if problem %}
-  <p><a href="/problems/{{ problem.problemUid }}{% if originFloor %}?topicId={{ originFloor.topicId }}&amp;postNumber={{ originFloor.postNumber }}{% endif %}">{{ '返回问题' if returnToProblem else '查看关联问题' }} {{ problem.problemUid }}</a></p>
-  {% if item.problemUid and item.problemUid != problem.problemUid %}
-  <p>来源关联问题：<a href="/problems/{{ item.problemUid }}">{{ item.problemUid }}</a></p>
-  {% endif %}
-  {% elif problem is not defined and item.problemUid %}
-  <p><a href="/problems/{{ item.problemUid }}">返回问题 {{ item.problemUid }}</a></p>
-  {% endif %}
-  {% if originFloor %}
-  <p><a href="/discussions/{{ originFloor.topicId }}?postNumber={{ originFloor.postNumber }}#post-{{ originFloor.postNumber }}">返回讨论第 {{ originFloor.postNumber }} 楼</a></p>
-  {% else %}
-  {% for link in relatedDiscussions %}
-  <p><a href="/discussions/{{ link.topicId }}?postNumber={{ link.postNumber }}#post-{{ link.postNumber }}">查看相关讨论第 {{ link.postNumber }} 楼</a></p>
-  {% endfor %}
-  {% endif %}
-</article>
+<div class="pg">
+  <p class="crumb pg-crumb">
+    <a href="/">首页</a><span class="sep">/</span>
+    <a href="/problems">开放问题档案</a><span class="sep">/</span>来源
+  </p>
+
+  <section class="pg-head">
+    <header class="page-head">
+      <h1>{{ item.title }}</h1>
+      <div class="meta-row">
+        {% if item.locator %}<span>{{ item.locator }}</span>{% endif %}
+        {% if item.href %}<span class="src-href">{{ item.href }}</span>{% endif %}
+      </div>
+    </header>
+  </section>
+
+  <div class="split split-flat">
+    <section class="thread">
+      {% if item.note %}<p class="src-note">{{ item.note }}</p>{% endif %}
+
+      <h2 class="section-title">关联</h2>
+      <ul class="link-list">
+        {% if item.href and item.safeHref and item.safeHref != '/sources/' + item.id %}
+        <li><a href="{{ item.safeHref }}" rel="noopener noreferrer">打开来源地址</a></li>
+        {% endif %}
+        {% if problem %}
+        <li><a href="/problems/{{ problem.problemUid }}{% if originFloor %}?topicId={{ originFloor.topicId }}&amp;postNumber={{ originFloor.postNumber }}{% endif %}">{{ '返回问题' if returnToProblem else '查看关联问题' }} {{ problem.problemUid }}</a></li>
+        {% if item.problemUid and item.problemUid != problem.problemUid %}
+        <li>来源关联问题：<a href="/problems/{{ item.problemUid }}">{{ item.problemUid }}</a></li>
+        {% endif %}
+        {% elif problem is not defined and item.problemUid %}
+        <li><a href="/problems/{{ item.problemUid }}">返回问题 {{ item.problemUid }}</a></li>
+        {% endif %}
+        {% if originFloor %}
+        <li><a href="/discussions/{{ originFloor.topicId }}?postNumber={{ originFloor.postNumber }}#post-{{ originFloor.postNumber }}">返回讨论第 {{ originFloor.postNumber }} 楼</a></li>
+        {% else %}
+        {% for link in relatedDiscussions %}
+        <li><a href="/discussions/{{ link.topicId }}?postNumber={{ link.postNumber }}#post-{{ link.postNumber }}">查看相关讨论第 {{ link.postNumber }} 楼</a></li>
+        {% endfor %}
+        {% endif %}
+      </ul>
+    </section>
+
+    <aside class="side-col">
+      <section class="side-card">
+        <h2>关于来源</h2>
+        <p>来源被开放问题和讨论引用。外链指向原始材料。</p>
+      </section>
+    </aside>
+  </div>
+</div>
 {% endblock %}

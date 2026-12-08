@@ -1,18 +1,28 @@
 {% extends "base.html" %}
-{% block title %}注销 · 数学社区{% endblock %}
+{% block nav %}auth{% endblock %}
+{% block title %}注销 · Mathesis{% endblock %}
 {% block body %}
-<article class="reading">
-  <p class="crumb"><a href="/account">我的</a></p>
-  <h1>注销社区账号</h1>
-  <p>{{ effect }}</p>
-  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
-  <form class="stack" method="post" action="/account/closure">
-    <input type="hidden" name="intentId" value="{{ intent }}">
-    <label>邮箱 <input name="email" type="email" value="{{ email }}" required></label>
-    <label>密码 <input name="password" type="password" required></label>
-    <label>确认语 <input name="confirmation" required placeholder="{{ confirmation }}"></label>
-    <button type="submit">注销社区账号</button>
-  </form>
-  <p><a href="/account">返回我的，只退出这一台设备</a></p>
-</article>
+<section class="auth auth-plain">
+  <div class="auth-card wide">
+    <a class="auth-brand" href="/"><img src="/static/acniang.svg?v=4" alt="" width="28" height="28"><span>Mathesis</span></a>
+    <h1>注销社区账号</h1>
+    <p class="lede">这一步不能撤销。请先确认下面这几件事。</p>
+    <p class="notice danger">{{ effect }}</p>
+    {% if message %}<div class="notice danger">{{ message }}</div>{% endif %}
+    <form class="stack" method="post" action="/account/closure">
+      <input type="hidden" name="intentId" value="{{ intent }}">
+      <label>邮箱 <input name="email" type="email" value="{{ email }}" required></label>
+      <label>密码 <input name="password" type="password" autocomplete="current-password" required></label>
+      <label>确认语
+        <input name="confirmation" required placeholder="{{ confirmation }}">
+        <span class="auth-hint">请一字不差地输入「{{ confirmation }}」。</span>
+      </label>
+      <div class="form-actions">
+        <button class="btn-danger" type="submit">注销社区账号</button>
+        <a class="btn btn-secondary" href="/account">取消</a>
+      </div>
+    </form>
+    <p class="auth-alt"><a href="/account">返回我的，只退出这一台设备</a></p>
+  </div>
+</section>
 {% endblock %}

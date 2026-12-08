@@ -1,17 +1,41 @@
 {% extends "base.html" %}
-{% block title %}我的楼层更正 · 数学社区{% endblock %}
+{% block nav %}account{% endblock %}
+{% block title %}我的楼层更正 · Mathesis{% endblock %}
+{% from "account_nav.html" import account_nav %}
 {% block body %}
-<article class="reading">
-  <h1>我的楼层更正</h1>
-  {% for item in items %}
-  <section>
-    <h2>讨论 {{ item.topicId }} · 第 {{ item.postNumber }} 楼</h2>
-    <p>{% if item.state == 'pending' %}待审核，原楼保持不变{% elif item.state == 'published' %}已发布{% elif item.state == 'returned' %}已退回{% else %}状态待核对{% endif %}</p>
-    <p>更正理由：{{ item.reason }}</p>
-    {% if item.reviewReason %}<p>审核说明：{{ item.reviewReason }}</p>{% endif %}
-    {% if item.sourceMarkdown %}<label>已提交的正文 <textarea readonly>{{ item.sourceMarkdown }}</textarea></label>{% endif %}
-    <p><a href="/discussions/{{ item.topicId }}?postNumber={{ item.postNumber }}#post-{{ item.postNumber }}">查看原楼</a></p>
+<div class="pg">
+  <p class="crumb pg-crumb acct-crumb">我的<span class="sep">/</span>我的更正</p>
+  {{ account_nav("corrections") }}
+
+  <section class="pg-head acct-head">
+    <div class="page-head">
+      <h1>我的楼层更正</h1>
+      <p class="lede">对自家楼层的更正申请。站务通过后楼层内容更新。</p>
+    </div>
+    <span class="spacer"></span>
+    <span class="badge solid">待处理 {{ items | selectattr('state', 'equalto', 'pending') | list | length }}</span>
   </section>
-  {% else %}<p class="empty">还没有楼层更正。</p>{% endfor %}
-</article>
+
+  {% if items %}
+  <div class="acct-rows">
+    <div class="acct-head-row g-3"><span>讨论与楼层</span><span>状态</span><span></span></div>
+    {% for item in items %}
+    <div class="acct-row g-3">
+      <span class="title">讨论 {{ item.topicId }} · 第 {{ item.postNumber }} 楼</span>
+      <span class="meta">{% if item.state == 'pending' %}待审核，原楼保持不变{% elif item.state == 'published' %}已发布{% elif item.state == 'returned' %}已退回{% else %}状态待核对{% endif %}</span>
+      <span class="ctl"><a class="btn btn-secondary btn-sm" href="/discussions/{{ item.topicId }}?postNumber={{ item.postNumber }}#post-{{ item.postNumber }}">查看原楼</a></span>
+    </div>
+    {% if item.reason or item.reviewReason or item.sourceMarkdown %}
+    <div class="acct-detail">
+      {% if item.reason %}<p>更正理由：{{ item.reason }}</p>{% endif %}
+      {% if item.reviewReason %}<p>审核说明：{{ item.reviewReason }}</p>{% endif %}
+      {% if item.sourceMarkdown %}<label class="stack">已提交的正文 <textarea rows="8" readonly>{{ item.sourceMarkdown }}</textarea></label>{% endif %}
+    </div>
+    {% endif %}
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">还没有楼层更正。</p>
+  {% endif %}
+</div>
 {% endblock %}

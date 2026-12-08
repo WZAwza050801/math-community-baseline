@@ -1,21 +1,51 @@
 {% extends "base.html" %}
-{% block title %}资料设置 · 数学社区{% endblock %}
+{% block nav %}account{% endblock %}
+{% block title %}资料设置 · Mathesis{% endblock %}
+{% from "account_nav.html" import account_nav %}
 {% block body %}
-<article class="reading">
-  <p class="crumb"><a href="/account">我的</a></p>
-  <h1>资料设置</h1>
-  <p>公开资料只显示昵称、简介、方向和可选的校内标识。待审主题不会出现在公开页。</p>
-  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
-  <form class="stack" method="post" action="/account/profile">
-    <label>昵称 <input name="nickname" value="{{ profile.nickname }}" required></label>
-    <label>简介 <textarea name="bio">{{ profile.bio }}</textarea></label>
-    <label>研究方向（用逗号分隔） <input name="researchAreas" value="{{ profile.researchAreas }}"></label>
-    {% if profile.campusEligible %}
-    <label><input type="checkbox" name="campusBadgeVisible" value="on" {% if profile.campusBadgeVisible %}checked{% endif %}> 在公开资料显示校内标识</label>
-    {% else %}
-    <p>当前邮箱不是校内域名，不能显示校内标识。</p>
-    {% endif %}
-    <button type="submit">保存</button>
-  </form>
-</article>
+<div class="pg">
+  <p class="crumb pg-crumb acct-crumb">我的<span class="sep">/</span>资料</p>
+  {{ account_nav("profile") }}
+
+  <section class="pg-head acct-head">
+    <div class="page-head">
+      <h1>资料设置</h1>
+      <p class="lede">公开资料只显示昵称、简介、方向和可选的校内标识。待审主题不会出现在公开页。</p>
+    </div>
+    <span class="spacer"></span>
+    <a class="btn btn-secondary" href="/users/{{ viewer.handle }}">查看公开主页</a>
+  </section>
+
+  <h2 class="acct-section">公开资料</h2>
+  <div class="acct-panel">
+    {% if message %}<div class="notice danger">{{ message }}</div>{% endif %}
+    <form class="stack acct-form" method="post" action="/account/profile">
+      <label>昵称 <input name="nickname" value="{{ profile.nickname }}" required></label>
+      <label>简介 <textarea name="bio" rows="5">{{ profile.bio }}</textarea></label>
+      <label>研究方向（用逗号分隔） <input name="researchAreas" value="{{ profile.researchAreas }}"></label>
+      {% if profile.campusEligible %}
+      <label class="check"><input type="checkbox" name="campusBadgeVisible" value="on" {% if profile.campusBadgeVisible %}checked{% endif %}> 在公开资料显示校内标识</label>
+      {% else %}
+      <p class="acct-note">当前邮箱不是校内域名，不能显示校内标识。</p>
+      {% endif %}
+      <div class="form-actions"><button type="submit">保存</button></div>
+    </form>
+  </div>
+
+  <h2 class="acct-section">账号</h2>
+  <div class="acct-set">
+    <div class="set-row">
+      <div class="txt"><b>邮箱</b><span>{% if profile.email %}当前：{{ profile.email }}（{% if profile.emailVerified %}已验证{% else %}未验证{% endif %}）。{% endif %}换邮箱要重新走验证流程，尚未实现。</span></div>
+      <div class="ctl"><span class="acct-todo">需后端</span></div>
+    </div>
+    <div class="set-row">
+      <div class="txt"><b>头像</b><span>公开主页与楼层署名处显示。上传与裁剪尚未实现。</span></div>
+      <div class="ctl"><span class="acct-todo">需后端</span></div>
+    </div>
+    <div class="set-row">
+      <div class="txt"><b>个人链接</b><span>个人主页、ORCID、GitHub 三项暂无字段。</span></div>
+      <div class="ctl"><span class="acct-todo">需后端</span></div>
+    </div>
+  </div>
+</div>
 {% endblock %}

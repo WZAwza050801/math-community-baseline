@@ -1,23 +1,43 @@
 {% extends "base.html" %}
-{% block title %}专题 · 数学社区{% endblock %}
+{% block title %}专题 · Mathesis{% endblock %}
+{% block nav %}communities{% endblock %}
 {% block body %}
-<div class="wrap reading">
-  <p class="crumb"><a href="/">首页</a> / 专题</p>
-  <h1>专题</h1>
-  {% for group in index.groups %}
-  <section class="group">
-    <details open>
-      <summary class="group-bar">{{ group.name }}</summary>
-      <div class="board-grid">
-        {% for community in group.communities %}
-        <div>
-          <a href="/communities/{{ community.slug }}">{{ community.name }}</a>
-          <p>{{ community.description }}</p>
-        </div>
-        {% endfor %}
-      </div>
-    </details>
+<div class="pg">
+  <p class="crumb pg-crumb"><a href="/">首页</a><span class="sep">/</span>专题</p>
+
+  <section class="pg-head">
+    <header class="page-head">
+      <h1>专题</h1>
+      <p class="lede">按学科归档的讨论区。挑一个专题开始，或者直接提出你的问题。</p>
+    </header>
   </section>
-  {% endfor %}
+
+  <div class="split split-flat">
+    <section class="thread">
+      {% for group in index.groups %}
+      <div class="cm-group">
+        <h2>{{ group.name }}</h2>
+        <div class="cm-cards">
+          {% for community in group.communities %}
+          <a class="cm-card" href="/communities/{{ community.slug }}">
+            <h3>{{ community.name }}</h3>
+            <p>{{ community.description }}</p>
+            <span class="cm-count"><b>{{ community.topicCount }}</b>个主题</span>
+          </a>
+          {% endfor %}
+        </div>
+      </div>
+      {% else %}
+      <p class="empty">还没有专题。</p>
+      {% endfor %}
+    </section>
+
+    <aside class="side-col">
+      <section class="side-card">
+        <h2>关于专题</h2>
+        <p>专题由站务创建，目前没有前台申请入口。</p>
+      </section>
+    </aside>
+  </div>
 </div>
 {% endblock %}

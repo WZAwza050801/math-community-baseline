@@ -1,0 +1,187 @@
+/* Mathesis · 双栏编辑器（片 4）
+   结构与数值来自 mockups/mock.css 的「片 B / 片 B2」，token 换成本站 redesign.css 的同一套，
+   断点统一到全站的 1023 / 639。 */
+
+.ed{margin:14px 0 4px;padding:16px;border:1px solid var(--line-strong);border-radius:var(--r-box);
+  background:var(--paper-2)}
+.ed[hidden]{display:none}
+.ed-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px;margin-bottom:10px}
+.ed-head b{font-size:14px;font-weight:500}
+.ed-head .spacer{margin-left:auto}
+.ed-quote{margin:0 0 12px;padding-left:14px;border-left:2px solid var(--line-strong);font-size:13px;
+  color:var(--muted)}
+.ed-label{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
+.ed textarea{display:block;width:100%;font:inherit;font-size:15px;line-height:1.7;color:var(--ink);
+  background:var(--paper-2);border:1px solid var(--line-strong);border-radius:var(--r-ctl);
+  padding:10px 12px;resize:vertical}
+.ed textarea[hidden]{display:none}
+.ed-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px}
+.ed-actions .spacer{margin-left:auto}
+.ed-note{font-size:12px;color:var(--muted-2)}
+.ed-error{margin:10px 0 0;font-size:13px;color:var(--coral)}
+
+/* ---------- 工具条 ---------- */
+.ed-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:2px;margin:0 0 8px;padding:4px;
+  border:1px solid var(--line-strong);border-radius:var(--r-ctl);background:var(--paper-2)}
+.ed-toolbar[hidden]{display:none}
+.ed-tb{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:30px;height:30px;
+  padding:0 6px;border:0;border-radius:var(--r-ctl);background:transparent;color:var(--ink-2);
+  font:inherit;font-size:13px;line-height:1;cursor:pointer}
+.ed-tb:hover:not(:disabled){background:var(--fill);color:var(--ink)}
+.ed-tb:focus-visible{outline:2px solid var(--azure);outline-offset:1px}
+.ed-tb[aria-pressed="true"]{background:var(--fill);color:var(--ink)}
+.ed-tb:disabled{color:var(--muted-2);cursor:default}
+.ed-tb svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;
+  stroke-linecap:round;stroke-linejoin:round}
+.ed-tb-text{padding:0 10px}
+.ed-tb-sep{width:1px;height:18px;margin:0 4px;background:var(--line)}
+.ed-toolbar .spacer{margin-left:auto}
+.ed-menu{position:relative}
+.ed-menu>summary{list-style:none}
+.ed-menu>summary::-webkit-details-marker{display:none}
+.ed-menu[open]>summary{background:var(--fill);color:var(--ink)}
+.ed-menu-list{position:absolute;left:0;top:calc(100% + 4px);z-index:30;min-width:132px;padding:6px;
+  border:1px solid var(--line-strong);border-radius:var(--r-box);background:var(--paper-2)}
+.ed-menu-list button{display:flex;align-items:center;width:100%;height:34px;padding:0 10px;border:0;
+  border-radius:var(--r-ctl);background:transparent;color:var(--ink);font:inherit;font-size:13px;
+  text-align:left;cursor:pointer}
+.ed-menu-list button:hover{background:var(--fill)}
+.ed-menu-list button[aria-pressed="true"]{background:var(--fill);font-weight:500}
+
+/* ---------- 模式切换 ---------- */
+.ed-modes{display:inline-flex;border:1px solid var(--line-strong);border-radius:var(--r-ctl);overflow:hidden}
+.ed-modes[hidden]{display:none}
+.ed-mode{height:28px;padding:0 10px;border:0;background:transparent;color:var(--ink-2);font:inherit;font-size:13px;cursor:pointer}
+.ed-mode+.ed-mode{border-left:1px solid var(--line-strong)}
+.ed-mode:hover{background:var(--fill);color:var(--ink)}
+.ed-mode:focus-visible{outline:2px solid var(--azure);outline-offset:-2px}
+.ed-mode[aria-pressed="true"]{background:var(--fill);color:var(--ink);font-weight:500}
+
+/* ---------- 公式 / 链接面板 ---------- */
+.ed-panel{margin:0 0 8px;padding:12px;border:1px solid var(--line-strong);border-radius:var(--r-box);
+  background:var(--paper)}
+.ed-panel[hidden]{display:none}
+.ed-panel-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px;margin-bottom:8px}
+.ed-panel-head b{font-size:14px;font-weight:500}
+.ed-panel-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px}
+.ed-panel-actions .spacer{margin-left:auto}
+.ed-input{display:block;width:100%;height:34px;padding:0 10px;border:1px solid var(--line-strong);
+  border-radius:var(--r-ctl);background:var(--paper-2);color:var(--ink);font:inherit;font-size:15px}
+.ed-input[aria-invalid="true"]{border-color:var(--coral)}
+math-field.ed-mathfield{display:block;width:100%;min-height:52px;padding:8px 10px;
+  border:1px solid var(--line-strong);border-radius:var(--r-ctl);background:var(--paper-2);
+  font-size:20px}
+
+/* ---------- 所见即所得（TipTap） ---------- */
+.ed-surface{border:1px solid var(--line-strong);border-radius:var(--r-ctl);background:var(--paper-2)}
+.ed-surface[hidden]{display:none}
+.ed-prose{min-height:168px;padding:12px 14px;font-size:15px;line-height:1.75;color:var(--ink);outline:none}
+.ed-prose p{margin:0 0 12px}
+.ed-prose p:last-child{margin-bottom:0}
+.ed-prose h3,.ed-prose h4,.ed-prose h5{margin:16px 0 8px;font-weight:500;line-height:1.4}
+.ed-prose h3{font-size:20px}
+.ed-prose h4{font-size:15px}
+.ed-prose h5{font-size:13px;color:var(--ink-2)}
+.ed-prose ul,.ed-prose ol{margin:0 0 12px;padding-left:22px}
+.ed-prose li{margin:0 0 4px}
+.ed-prose blockquote{margin:0 0 12px;padding-left:14px;border-left:2px solid var(--line-strong);color:var(--muted)}
+.ed-prose blockquote p{margin:0 0 8px}
+.ed-prose blockquote p:last-child{margin-bottom:0}
+.ed-prose code{font-family:var(--mono);font-size:13px;background:var(--fill);border-radius:4px;padding:1px 5px}
+.ed-prose pre{margin:0 0 12px}
+.ed-prose pre code{display:block;background:none;padding:0}
+.ed-prose a{color:var(--azure);text-decoration:underline;text-underline-offset:2px;text-decoration-thickness:1px}
+.ed-prose table{width:100%;border-collapse:collapse;font-size:13px;margin:0 0 12px}
+.ed-prose th,.ed-prose td{padding:8px 10px;border:1px solid var(--line);text-align:left;vertical-align:top}
+.ed-prose th{background:var(--fill);font-weight:500;color:var(--ink-2)}
+.ed-prose .ProseMirror-selectednode{outline:2px solid var(--azure);outline-offset:2px;border-radius:4px}
+.ed-prose p.is-editor-empty:first-child::before{content:attr(data-placeholder);float:left;
+  color:var(--muted-2);pointer-events:none;height:0}
+.ed-math{cursor:pointer}
+.ed-math-inline{display:inline-block;vertical-align:middle;padding:0 2px;border-radius:4px}
+.ed-math-inline:hover{background:var(--fill)}
+.ed-math-block{display:block;margin:0 0 12px;padding:8px 0;overflow-x:auto}
+.ed-math-block:hover{background:var(--fill)}
+.ed-math.is-broken{font-family:var(--mono);font-size:13px;color:var(--coral)}
+
+/* ---------- 双栏：源码（CodeMirror 6）+ 预览 ---------- */
+.ed-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}
+.ed-split[hidden]{display:none}
+.ed-pane{min-width:0}
+.ed-pane-head{display:flex;align-items:baseline;gap:8px;margin:0 0 6px;font-size:13px;color:var(--ink-2)}
+.ed-pane-head .ed-note{margin-left:auto}
+
+.ed-code{border:1px solid var(--line-strong);border-radius:var(--r-ctl);overflow:hidden;
+  --cm-bg:#FFFFFF;--cm-fg:#111420;--cm-gut:#6E7484;--cm-gut-bg:#F5F5F5;--cm-line:rgba(17,20,32,.05);
+  --cm-hash:#6B6BD6;--cm-strong:#D95C2E;--cm-em:#D65C8C;--cm-code:#3FA98C;--cm-link:#3D7FD9;
+  --cm-mark:#6E7484;--cm-tex:#6B6BD6;--cm-delim:#3D7FD9;--cm-quote:#5B6172;--cm-table:#E8885E;
+  --cm-fence:#3FA98C}
+.ed-code .cm-editor{background:var(--cm-bg);color:var(--cm-fg);font-family:var(--mono);font-size:13px;line-height:1.7}
+.ed-code .cm-editor.cm-focused{outline:none}
+.ed-code .cm-scroller{font-family:var(--mono);line-height:1.7;padding:8px 0}
+.ed-code .cm-gutters{background:var(--cm-gut-bg);color:var(--cm-gut);border-right:1px solid var(--line);min-width:40px}
+.ed-code .cm-lineNumbers .cm-gutterElement{padding:0 8px 0 6px}
+.ed-code .cm-activeLine{background:var(--cm-line)}
+.ed-code .cm-activeLineGutter{background:var(--cm-line);color:var(--cm-fg)}
+.ed-code .cm-placeholder{color:var(--muted-2)}
+.ed-code .cm-selectionBackground{background:rgba(61,127,217,.18)}
+.ed-code .cm-md-heading,.ed-code .cm-md-h1,.ed-code .cm-md-h2,.ed-code .cm-md-h3{color:var(--cm-hash);font-weight:500}
+.ed-code .cm-md-strong{color:var(--cm-strong)}
+.ed-code .cm-md-em{color:var(--cm-em);font-style:italic}
+.ed-code .cm-md-code{color:var(--cm-code)}
+.ed-code .cm-md-link,.ed-code .cm-md-url{color:var(--cm-link)}
+.ed-code .cm-md-url{text-decoration:underline}
+.ed-code .cm-md-quote{color:var(--cm-quote)}
+.ed-code .cm-md-list,.ed-code .cm-md-mark,.ed-code .cm-md-meta{color:var(--cm-mark)}
+.ed-code .cm-tex-cmd{color:var(--cm-tex)}
+.ed-code .cm-tex-delim{color:var(--cm-delim);font-weight:500}
+.ed-code .cm-tex-escape{color:var(--cm-mark)}
+.ed-code .cm-line-heading{background:rgba(107,107,214,.07)}
+.ed-code .cm-line-quote{color:var(--cm-quote)}
+.ed-code .cm-line-table{color:var(--cm-table)}
+.ed-code .cm-line-fence{color:var(--cm-fence)}
+
+:root[data-theme="dark"] .ed-code{
+  --cm-bg:#171A22;--cm-fg:#EDEFF5;--cm-gut:#7B8296;--cm-gut-bg:#12151C;
+  --cm-line:rgba(237,239,245,.06);--cm-hash:#9A9AE8;--cm-strong:#F0A27C;--cm-em:#E88FB2;
+  --cm-code:#63C7AC;--cm-link:#7FB0EE;--cm-mark:#8D94A6;--cm-tex:#9A9AE8;--cm-delim:#7FB0EE;
+  --cm-quote:#A8AEBE;--cm-table:#F0A27C;--cm-fence:#63C7AC}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .ed-code{
+    --cm-bg:#171A22;--cm-fg:#EDEFF5;--cm-gut:#7B8296;--cm-gut-bg:#12151C;
+    --cm-line:rgba(237,239,245,.06);--cm-hash:#9A9AE8;--cm-strong:#F0A27C;--cm-em:#E88FB2;
+    --cm-code:#63C7AC;--cm-link:#7FB0EE;--cm-mark:#8D94A6;--cm-tex:#9A9AE8;--cm-delim:#7FB0EE;
+    --cm-quote:#A8AEBE;--cm-table:#F0A27C;--cm-fence:#63C7AC}
+}
+
+.ed-preview{border:1px solid var(--line-strong);border-radius:var(--r-ctl);background:var(--paper);
+  padding:12px 14px;min-height:168px;max-height:420px;overflow:auto;font-size:15px;line-height:1.75;color:var(--ink)}
+.ed-preview[hidden]{display:none}
+.ed-preview p{margin:0 0 12px}
+.ed-preview p:last-child{margin-bottom:0}
+.ed-preview h3,.ed-preview h4,.ed-preview h5{margin:16px 0 8px;font-weight:500;line-height:1.4}
+.ed-preview h3{font-size:20px}
+.ed-preview h4{font-size:15px}
+.ed-preview h5{font-size:13px;color:var(--ink-2)}
+.ed-preview .md-list{margin:0 0 12px;padding-left:22px}
+.ed-preview .md-list li{margin:0 0 4px}
+.ed-preview .md-quote{margin:0 0 12px;padding-left:14px;border-left:2px solid var(--line-strong);color:var(--muted)}
+.ed-preview .md-quote p{margin:0 0 8px}
+.ed-preview .md-quote p:last-child{margin-bottom:0}
+.ed-preview .md-table{margin:0 0 12px;overflow-x:auto}
+.ed-preview .md-table table{width:100%;border-collapse:collapse;font-size:13px}
+.ed-preview .md-table th,.ed-preview .md-table td{padding:8px 10px;border:1px solid var(--line);
+  text-align:left;vertical-align:top}
+.ed-preview .md-table th{background:var(--fill);font-weight:500;color:var(--ink-2)}
+.ed-preview code{font-family:var(--mono);font-size:13px;background:var(--fill);border-radius:4px;padding:1px 5px}
+.ed-preview pre{margin:0 0 12px}
+.ed-preview pre code{display:block;background:none;padding:0}
+.ed-preview a{color:var(--azure);text-decoration:underline;text-underline-offset:2px;text-decoration-thickness:1px}
+.ed-preview .formula-scroll{overflow-x:auto}
+.ed-preview .formula-inline{overflow-x:visible}
+
+@media (max-width:639px){
+  .ed{padding:12px}
+  .ed-split{grid-template-columns:minmax(0,1fr)}
+  .ed-preview{max-height:none}
+}

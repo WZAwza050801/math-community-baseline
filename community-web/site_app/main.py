@@ -357,16 +357,18 @@ def _forum_ok(request: Request) -> bool:
 
 
 def _page(request: Request, name: str, context: dict):
-    from site_app.writes import CLOSURE_EFFECT, SUPPORT_EMAIL, _optional_user, viewer_context
+    from site_app.writes import CLOSURE_EFFECT, SUPPORT_EMAIL, _optional_user, _viewer_dict, side_counts
 
     context.setdefault("query", "")
     context.setdefault("scope", "all")
     context.setdefault("supportEmail", SUPPORT_EMAIL)
     context.setdefault("closureEffect", CLOSURE_EFFECT)
+    context.setdefault("demoMailbox", bool(request.app.state.settings.demo_fixtures))
     with _conn(request) as conn:
-        context["viewer"] = viewer_context(conn, request)
+        user = _optional_user(conn, request)
+        context["viewer"] = _viewer_dict(user)
+        context.setdefault("sideCounts", side_counts(conn, user))
         if name == 'discussion.html':
-            user = _optional_user(conn, request)
             context['likeCsrf'] = user['csrf'] if user is not None else ''
             context['reportCsrf'] = user['csrf'] if user is not None else ''
             context['blockCsrf'] = user['csrf'] if user is not None else ''

@@ -1,16 +1,26 @@
 {% extends "base.html" %}
-{% block title %}验证信 · 数学社区{% endblock %}
+{% block nav %}account{% endblock %}
+{% block title %}验证信 · Mathesis{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>演示信箱</h1>
-  <p>这里代替真实邮件。点开链接才算完成验证。</p>
-  {% for item in items %}
-  <p>
-    {{ item.email }}
-    {% if item.consumed %}已使用{% else %}<a href="/verify?token={{ item.token }}">打开验证链接</a>{% endif %}
-  </p>
-  {% else %}
-  <p class="empty">信箱是空的。</p>
-  {% endfor %}
-</article>
+<div class="pg">
+  <p class="crumb pg-crumb"><a href="/">首页</a><span class="sep">/</span>演示信箱</p>
+
+  <section class="pg-head">
+    <header class="page-head">
+      <h1>演示信箱</h1>
+      <p class="lede">这里代替真实邮件。点开链接才算完成验证。</p>
+    </header>
+  </section>
+
+  <div class="acct-rows">
+    {% for item in items %}
+    <div class="acct-row">
+      <span class="title">{{ item.email }}</span>
+      <span class="meta">{% if item.consumed %}已使用{% else %}<a href="/verify?token={{ item.token }}">打开验证链接</a>{% endif %}</span>
+    </div>
+    {% else %}
+    <p class="empty">信箱是空的。</p>
+    {% endfor %}
+  </div>
+</div>
 {% endblock %}

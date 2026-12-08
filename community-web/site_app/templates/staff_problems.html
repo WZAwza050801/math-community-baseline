@@ -1,13 +1,33 @@
 {% extends "base.html" %}
-{% block title %}档案编辑 · 数学社区{% endblock %}
+{% block nav %}staff{% endblock %}
+{% from "staff_nav.html" import staff_nav with context %}
+{% block title %}档案编辑 · Mathesis{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>档案编辑</h1>
-  <p>特例核验不会把原题标成已解决。总体结论要单独记录，撤回后回到待核验。</p>
-  <ul>
+<div class="pg">
+  <p class="crumb pg-crumb stf-crumb">站务<span class="sep">/</span>档案编辑</p>
+  {{ staff_nav("problems") }}
+
+  <section class="pg-head stf-head">
+    <div class="page-head">
+      <h1>档案编辑</h1>
+      <p class="lede">维护开放问题的关联楼层与时间线。特例核验不会把原题标成已解决；总体结论要单独记录，撤回后回到待核验。</p>
+    </div>
+    <span class="spacer"></span>
+    <span class="badge solid">共 {{ listing["items"] | length }} 个</span>
+  </section>
+
+  <div class="stf-rows">
+    <div class="stf-row stf-head-row g-uid"><span>编号</span><span>问题</span><span>状态</span></div>
     {% for problem in listing["items"] %}
-    <li><a href="/staff/problems/{{ problem.problemUid }}">{{ problem.problemUid }} {{ problem.title }}</a></li>
+    <a class="stf-row g-uid" href="/staff/problems/{{ problem.problemUid }}">
+      <span class="num">{{ problem.problemUid }}</span>
+      <span class="title">{{ problem.title }}</span>
+      <span class="meta">{{ problem.overallStatusLabel }}</span>
+    </a>
+    {% else %}
+    <p class="empty">还没有公开问题。</p>
     {% endfor %}
-  </ul>
-</article>
+  </div>
+  <p class="stf-todo">关联楼层数与更新时间尚未实现 · 需后端。</p>
+</div>
 {% endblock %}

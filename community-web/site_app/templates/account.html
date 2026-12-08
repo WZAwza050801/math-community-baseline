@@ -1,29 +1,81 @@
 {% extends "base.html" %}
-{% block title %}我的 · 数学社区{% endblock %}
+{% block nav %}account{% endblock %}
+{% block title %}我的账号 · Mathesis{% endblock %}
+{% from "account_nav.html" import account_nav %}
 {% block body %}
-<article class="reading">
-  <h1>{{ viewer.nickname }}</h1>
-  <p>用户名 {{ viewer.handle }}。{% if viewer.emailVerified %}邮箱已验证。{% else %}邮箱还没验证，不能发帖。{% endif %}</p>
-  <p><a href="/account/profile">资料设置</a></p>
-  <p><a href="/account/posts">我的发表</a></p>
-  {% if correctionSupported | default(false) %}<p><a href="/account/corrections">我的楼层更正</a></p>{% endif %}
-  <p><a href="/account/reports">我的举报</a></p>
-  <p><a href="/account/notifications">站内通知{% if unread %}（{{ unread }}）{% endif %}</a></p>
-  <p><a href="/account/reputation">风评与申诉</a></p>
-  <p><a href="/account/blocks">屏蔽管理</a></p>
-  <p><a href="/users/{{ viewer.handle }}">公开资料</a></p>
-  <p><a href="/communities/number-theory/compose">发表主题</a></p>
-  {% if viewer.emailVerified %}
-  <p><a href="/account/news">投稿新闻</a></p>
-  {% endif %}
-  {% if "news_editor" in viewer.roles %}
-  <p><a href="/staff/news">新闻编辑</a></p>
-  {% endif %}
-  {% if "archive_editor" in viewer.roles %}
-  <p><a href="/staff/problems">档案编辑</a></p>
-  {% endif %}
-  <p>支持联系 {{ supportEmail }}。演示环境不会向外发送邮件。</p>
-  <form method="post" action="/logout"><button type="submit">退出这一台设备</button></form>
-  <p><a href="/account/closure">注销社区账号</a></p>
-</article>
+<div class="pg">
+  <p class="crumb pg-crumb acct-crumb">我的<span class="sep">/</span>总览</p>
+  {{ account_nav("account") }}
+
+  <section class="pg-head acct-head">
+    <div class="page-head">
+      <h1>{{ viewer.nickname }}</h1>
+      <p class="lede">
+        <span class="badge solid">风评 {{ reputation.publicTrustLevel }}</span>
+        {% if viewer.emailVerified %}<span class="badge">邮箱已验证</span>{% else %}<span class="badge">邮箱未验证</span>{% endif %}
+        {% if campusEligible %}<span class="badge">校内邮箱</span>{% endif %}
+        <span>{{ email }}</span>
+        <span>用户名 {{ viewer.handle }}</span>
+      </p>
+      {% if not viewer.emailVerified %}
+      <p class="notice warn">邮箱还没验证，暂时不能发帖。{% if demoMailbox %}演示环境的验证链接在<a href="/demo/mailbox">站内信箱</a>。{% endif %}</p>
+      {% endif %}
+    </div>
+    <span class="spacer"></span>
+    <a class="btn" href="/communities/number-theory/compose">发表主题</a>
+  </section>
+
+  <h2 class="acct-section">我的概览</h2>
+  <div class="acct-cards">
+    <section class="acct-card">
+      <h3>未读通知</h3>
+      <p class="num">{{ unread }}</p>
+      <p class="foot"><a href="/account/notifications">查看站内通知</a></p>
+    </section>
+    <section class="acct-card">
+      <h3>我的发表</h3>
+      <p class="num">{{ postCount }}</p>
+      <p class="foot"><a href="/account/posts">查看全部</a></p>
+    </section>
+    <section class="acct-card">
+      <h3>待处理更正</h3>
+      <p class="num">{{ pendingCorrections }}</p>
+      <p class="foot">{% if correctionSupported %}<a href="/account/corrections">查看更正</a>{% else %}本环境未启用楼层更正{% endif %}</p>
+    </section>
+    <section class="acct-card">
+      <h3>风评净分</h3>
+      <p class="num">{{ reputation.netPoints }}</p>
+      <p class="foot"><a href="/account/reputation">查看记录</a></p>
+    </section>
+  </div>
+
+  <h2 class="acct-section">快捷入口</h2>
+  <div class="acct-rows">
+    <a class="acct-row" href="/account/posts"><span class="title">我的发表</span><span class="meta">{{ postCount }} 个主题</span></a>
+    {% if correctionSupported %}<a class="acct-row" href="/account/corrections"><span class="title">我的楼层更正</span><span class="meta">{{ pendingCorrections }} 条待处理 · 共 {{ correctionCount }} 条</span></a>{% endif %}
+    <a class="acct-row" href="/account/reports"><span class="title">我的举报</span><span class="meta">{{ reportCount }} 条</span></a>
+    <a class="acct-row" href="/account/reputation"><span class="title">风评与申诉</span><span class="meta">净分 {{ reputation.netPoints }} · {{ reputation.publicTrustLevel }}</span></a>
+    <a class="acct-row" href="/account/blocks"><span class="title">屏蔽管理</span><span class="meta">管理已屏蔽的账号</span></a>
+    <a class="acct-row" href="/account/profile"><span class="title">资料设置</span><span class="meta">昵称、简介、研究方向</span></a>
+    <a class="acct-row" href="/users/{{ viewer.handle }}"><span class="title">公开资料</span><span class="meta">/users/{{ viewer.handle }}</span></a>
+    {% if viewer.emailVerified %}<a class="acct-row" href="/account/news"><span class="title">投稿新闻</span><span class="meta">提交后由新闻编辑审核</span></a>{% endif %}
+    {% if "news_editor" in viewer.roles %}<a class="acct-row" href="/staff/news"><span class="title">新闻编辑</span><span class="meta">站务</span></a>{% endif %}
+    {% if "archive_editor" in viewer.roles %}<a class="acct-row" href="/staff/problems"><span class="title">档案编辑</span><span class="meta">站务</span></a>{% endif %}
+    <div class="acct-row is-static"><span class="title">收藏与关注</span><span class="meta">尚未实现 · 需后端</span></div>
+    <div class="acct-row is-static"><span class="title">草稿</span><span class="meta">尚未实现 · 需后端</span></div>
+  </div>
+
+  <h2 class="acct-section">账号与安全</h2>
+  <div class="acct-set">
+    <div class="set-row">
+      <div class="txt"><b>当前登录设备</b><span>本次会话有效期至 {{ sessionExpiresAt | replace('T', ' ') | replace('Z', '') }}（UTC）。退出后这台设备需要重新登录，其他设备不受影响。</span></div>
+      <div class="ctl"><form method="post" action="/logout"><button type="submit" class="btn-secondary">退出这一台设备</button></form></div>
+    </div>
+    <div class="set-row">
+      <div class="txt"><b>注销社区账号</b><span>注销后已公开的帖子和楼层仍保留在原作者名下，账号无法恢复。</span></div>
+      <div class="ctl"><a class="btn btn-danger" href="/account/closure">注销社区账号</a></div>
+    </div>
+  </div>
+  <p class="acct-note">支持联系 {{ supportEmail }}。演示环境不会向外发送邮件。</p>
+</div>
 {% endblock %}

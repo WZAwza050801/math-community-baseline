@@ -1,23 +1,52 @@
 {% extends "base.html" %}
-{% block title %}审核楼层更正 · 数学社区{% endblock %}
+{% block nav %}staff{% endblock %}
+{% from "staff_nav.html" import staff_nav with context %}
+{% block title %}审核楼层更正 · Mathesis{% endblock %}
 {% block head %}{% include "math_assets.html" %}{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>审核楼层更正</h1>
-  {% for item in items %}
-  <section>
-    <h2>讨论 {{ item.topicId }} · 第 {{ item.postNumber }} 楼</h2>
-    <p>更正基于原楼版本 {{ item.expectedVersion }}；提交人说明：{{ item.reason }}</p>
-    <p><a href="/discussions/{{ item.topicId }}?postNumber={{ item.postNumber }}#post-{{ item.postNumber }}">查看当前原楼</a></p>
-    <div class="floor-body">{{ item.bodyHtml | safe }}</div>
-    <form class="stack" method="post" action="/staff/corrections/{{ item.correctionId }}/decision">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="intentId" value="{{ item.intentId }}">
-      <label>审核说明（退回时必填） <textarea name="reason" maxlength="500"></textarea></label>
-      <button type="submit" name="action" value="approve">通过更正</button>
-      <button type="submit" name="action" value="return">退回修改</button>
-    </form>
+<div class="pg">
+  <p class="crumb pg-crumb stf-crumb">站务<span class="sep">/</span>楼层更正</p>
+  {{ staff_nav("corrections") }}
+
+  <section class="pg-head stf-head">
+    <div class="page-head">
+      <h1>楼层更正</h1>
+      <p class="lede">作者对自己楼层提交的更正。通过后才会替换原文；退回时必须写明理由，作者会在「我的楼层更正」里看到。</p>
+    </div>
+    <span class="spacer"></span>
+    <span class="badge solid">待审 {{ items | length }}</span>
   </section>
-  {% else %}<p class="empty">没有待审核的楼层更正。</p>{% endfor %}
-</article>
+
+  <div class="stf-list">
+    {% for item in items %}
+    <article class="stf-card">
+      <h2>讨论 {{ item.topicId }} · 第 {{ item.postNumber }} 楼</h2>
+      <div class="stf-meta">
+        <span class="badge solid">待审核</span>
+        <span>基于原楼版本 {{ item.expectedVersion }}</span>
+        <a href="/discussions/{{ item.topicId }}?postNumber={{ item.postNumber }}#post-{{ item.postNumber }}">查看当前原楼</a>
+      </div>
+
+      <p class="stf-note">提交人说明：{{ item.reason }}</p>
+      <h3 class="stf-sub">更正后的正文</h3>
+      <div class="stf-body">{{ item.bodyHtml | safe }}</div>
+
+      <form class="stack stf-decision" method="post" action="/staff/corrections/{{ item.correctionId }}/decision">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="intentId" value="{{ item.intentId }}">
+        <label>审核说明（退回时必填）
+          <textarea name="reason" maxlength="500" rows="3"></textarea>
+        </label>
+        <div class="form-actions">
+          <button class="btn-secondary" type="submit" name="action" value="approve">通过更正</button>
+          <button class="btn-danger" type="submit" name="action" value="return">退回修改</button>
+        </div>
+      </form>
+    </article>
+    {% else %}
+    <p class="empty">没有待审核的楼层更正。</p>
+    {% endfor %}
+  </div>
+  <p class="stf-todo">原楼与更正后的左右对照、状态筛选与分页尚未实现 · 需后端。</p>
+</div>
 {% endblock %}

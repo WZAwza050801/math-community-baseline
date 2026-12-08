@@ -1,11 +1,27 @@
 {% extends "base.html" %}
-{% block title %}更正未提交 · 数学社区{% endblock %}
+{% block nav %}error{% endblock %}
+{% block title %}更正未提交 · Mathesis{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>更正未提交</h1>
-  <p class="state error">{{ message }}</p>
-  <p>请复制以下内容，确认账号和原楼最新版本后重新提交。</p>
-  <label>已输入的正文 <textarea readonly>{{ body }}</textarea></label>
-  <label>已输入的理由 <textarea readonly>{{ reason }}</textarea></label>
-</article>
+<section class="auth">
+  <div class="auth-card err-card">
+    <a class="auth-brand" href="/"><img src="/static/acniang.svg?v=4" alt="" width="28" height="28"><span>Mathesis</span></a>
+    <h1>更正未提交</h1>
+    <p class="lede">请复制以下内容，确认账号和原楼最新版本后重新提交。</p>
+    <div class="notice danger" role="alert">{{ message }}</div>
+
+    <section class="preserved">
+      <h2>已输入的正文</h2>
+      <textarea class="corr-keep" rows="10" readonly>{{ body }}</textarea>
+      <h2>已输入的理由</h2>
+      <textarea class="corr-keep" rows="5" readonly>{{ reason }}</textarea>
+    </section>
+
+    <div class="form-actions">
+      {% if topicId and postNumber %}
+      <a class="btn" href="/discussions/{{ topicId }}/posts/{{ postNumber }}/correct">回到更正页重新核对</a>
+      {% endif %}
+      <a class="btn btn-secondary" href="/account/corrections">返回我的更正</a>
+    </div>
+  </div>
+</section>
 {% endblock %}

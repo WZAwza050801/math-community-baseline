@@ -1,21 +1,35 @@
 {% extends "base.html" %}
-{% block title %}注册 · 数学社区{% endblock %}
+{% block title %}注册 · Mathesis{% endblock %}
+{% block nav %}auth{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>注册</h1>
-  {% if campusTrial %}
-  <p>使用本次试用允许的校园邮箱注册。收到验证码后即可确认邮箱。</p>
-  {% else %}
-  <p>邮箱只接受 campus.example 或 outside.example。验证之后才能发表主题。</p>
-  {% endif %}
-  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
-  <form class="stack" method="post" action="/register">
-    <label>邮箱 <input name="email" type="email" required></label>
-    <label>用户名 <input name="handle" required></label>
-    <label>昵称 <input name="nickname" required></label>
-    <label>密码 <input name="password" type="password" autocomplete="new-password" {% if campusTrial %}minlength="12" maxlength="256"{% endif %} required></label>
-    <button type="submit">注册</button>
-  </form>
-  {% if campusTrial %}<p><a href="/verify">已有账号，前往验证或重发验证码</a></p>{% endif %}
-</article>
+<section class="auth">
+  <div class="auth-card">
+    <a class="auth-brand" href="/"><img src="/static/acniang.svg?v=4" alt="" width="28" height="28"><span>Mathesis</span></a>
+    <h1>注册</h1>
+    {% if campusTrial %}
+    <p class="lede">使用本次试用允许的校园邮箱注册。收到验证码后即可确认邮箱。</p>
+    {% else %}
+    <p class="lede">邮箱只接受 campus.example 或 outside.example。验证之后才能发表主题。</p>
+    {% endif %}
+    {% if message %}<div class="notice danger">{{ message }}</div>{% endif %}
+    <form class="stack" method="post" action="/register">
+      <label>邮箱 <input name="email" type="email" autocomplete="email" required></label>
+      <label>用户名
+        <input name="handle" autocomplete="username" minlength="3" maxlength="32" pattern="[a-z0-9-]{3,32}" required>
+        <span class="auth-hint">3–32 位小写字母、数字或连字符；公开主页地址是 /users/用户名。</span>
+      </label>
+      <label>昵称
+        <input name="nickname" maxlength="60" required>
+        <span class="auth-hint">显示在公开主页和楼层署名处。</span>
+      </label>
+      <label>密码
+        <input name="password" type="password" autocomplete="new-password" minlength="{% if campusTrial %}12{% else %}8{% endif %}" maxlength="256" required>
+        <span class="auth-hint">至少 {% if campusTrial %}12{% else %}8{% endif %} 位。</span>
+      </label>
+      <div class="form-actions"><button type="submit">注册</button></div>
+    </form>
+    <p class="auth-alt"><a href="/login">已经有账号，去登录</a>{% if campusTrial %} · <a href="/verify">已有账号，前往验证或重发验证码</a>{% endif %}</p>
+    <p class="notice">注册后会收到验证邮件，验证通过才能发帖。{% if demoMailbox %}演示环境不外发邮件：注册成功后会跳到<a href="/demo/mailbox">站内信箱</a>，在那里打开验证链接。{% endif %}</p>
+  </div>
+</section>
 {% endblock %}

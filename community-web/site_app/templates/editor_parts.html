@@ -1,0 +1,76 @@
+{# 双栏编辑器控件：工具条 / 公式面板 / 链接面板 / 源码+预览 / 所见即所得容器。
+   回复页（reply.html）与讨论页行内编辑器（discussion.html）共用，字段钩子与 mockups 保持一致。 #}
+{% macro editor_controls() %}
+<div class="ed-toolbar" role="toolbar" aria-label="正文格式" data-ed-toolbar hidden>
+  <button class="ed-tb" type="button" data-cmd="bold" aria-label="加粗" title="加粗"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.5h4.2a2.6 2.6 0 0 1 0 5.2H4.5zM4.5 7.7h4.9a2.9 2.9 0 0 1 0 5.8H4.5z"/></svg></button>
+  <button class="ed-tb" type="button" data-cmd="italic" aria-label="斜体" title="斜体"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 2.5h5M4.5 13.5h5M9.2 2.5 6.8 13.5"/></svg></button>
+  <span class="ed-tb-sep" aria-hidden="true"></span>
+  <details class="ed-menu">
+    <summary class="ed-tb ed-tb-text">标题</summary>
+    <div class="ed-menu-list">
+      <button class="ed-tb" type="button" data-cmd="h3">标题一</button>
+      <button class="ed-tb" type="button" data-cmd="h4">标题二</button>
+      <button class="ed-tb" type="button" data-cmd="h5">标题三</button>
+    </div>
+  </details>
+  <span class="ed-tb-sep" aria-hidden="true"></span>
+  <button class="ed-tb" type="button" data-cmd="bulletList" aria-label="无序列表" title="无序列表"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h.01M3 8h.01M3 12h.01M6 4h7M6 8h7M6 12h7"/></svg></button>
+  <button class="ed-tb" type="button" data-cmd="orderedList" aria-label="有序列表" title="有序列表"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 3.2h1.2v3M2.3 10.2h1.6l-1.6 2.4h1.6M6 4h7M6 8h7M6 12h7"/></svg></button>
+  <button class="ed-tb" type="button" data-cmd="blockquote" aria-label="引用" title="引用"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5v11M6.5 5h7M6.5 8h7M6.5 11h4.5"/></svg></button>
+  <span class="ed-tb-sep" aria-hidden="true"></span>
+  <button class="ed-tb" type="button" data-cmd="code" aria-label="行内代码" title="行内代码"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5 2.5 8l3 3M10.5 5l3 3-3 3"/></svg></button>
+  <button class="ed-tb" type="button" data-cmd="codeBlock" aria-label="代码块" title="代码块"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM5.5 6.5 4 8l1.5 1.5M10.5 6.5 12 8l-1.5 1.5"/></svg></button>
+  <button class="ed-tb" type="button" data-cmd="link" aria-label="链接" title="链接"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-2 2"/></svg></button>
+  <button class="ed-tb" type="button" data-cmd="table" aria-label="表格" title="表格"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M2.5 9.5h11M6.5 3.5v9M10 3.5v9"/></svg></button>
+  <span class="ed-tb-sep" aria-hidden="true"></span>
+  <button class="ed-tb" type="button" data-cmd="mathInline" aria-label="插入行内公式" title="插入行内公式"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4 3 8l2 4M11 4l2 4-2 4M6.6 5.6l2.8 4.8M9.4 5.6l-2.8 4.8"/></svg></button>
+  <button class="ed-tb" type="button" data-cmd="mathBlock" aria-label="插入块级公式" title="插入块级公式"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 3.5H4.5l3.5 4.5-3.5 4.5h7"/></svg></button>
+  <span class="spacer"></span>
+  <button class="ed-tb" type="button" data-cmd="undo" aria-label="撤销" title="撤销"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 3 6.5l3 3M3 6.5h6.5a3.5 3.5 0 0 1 0 7H7"/></svg></button>
+  <button class="ed-tb" type="button" data-cmd="redo" aria-label="重做" title="重做"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5l3 3-3 3M13 6.5H6.5a3.5 3.5 0 0 0 0 7H9"/></svg></button>
+</div>
+<div class="ed-panel" data-ed-math hidden>
+  <div class="ed-panel-head">
+    <b>公式</b>
+    <span class="ed-note">在下面直接敲，虚拟键盘会跟着出符号</span>
+  </div>
+  <math-field class="ed-mathfield" data-ed-mathfield></math-field>
+  <div class="ed-panel-actions">
+    <button class="btn" type="button" data-ed-math-ok>确定</button>
+    <button class="btn btn-secondary" type="button" data-ed-math-cancel>取消</button>
+    <span class="spacer"></span>
+    <button class="btn btn-secondary" type="button" data-ed-math-remove>删除这个公式</button>
+  </div>
+</div>
+<div class="ed-panel" data-ed-link hidden>
+  <div class="ed-panel-head">
+    <b>链接</b>
+    <span class="ed-note">只接受站内路径（/ 开头）或 https:// 地址</span>
+  </div>
+  <input class="ed-input" type="url" data-ed-link-input placeholder="https://example.org 或 /problems/Q-A">
+  <div class="ed-panel-actions">
+    <button class="btn" type="button" data-ed-link-ok>确定</button>
+    <button class="btn btn-secondary" type="button" data-ed-link-cancel>取消</button>
+    <span class="spacer"></span>
+    <span class="ed-note">留空再确定就是去掉链接</span>
+  </div>
+</div>
+<div class="ed-split" data-ed-split hidden>
+  <div class="ed-pane">
+    <div class="ed-pane-head"><span>源码</span><span class="ed-note">Markdown + LaTeX</span></div>
+    <div class="ed-code" data-ed-code></div>
+  </div>
+  <div class="ed-pane">
+    <div class="ed-pane-head"><span>预览</span><span class="ed-note" data-ed-preview-status>实时预览</span></div>
+    <div class="ed-preview" data-ed-preview></div>
+  </div>
+</div>
+<div class="ed-surface" data-ed-surface hidden></div>
+{% endmacro %}
+
+{% macro editor_modes() %}
+<div class="ed-modes" role="group" aria-label="编辑模式" hidden>
+  <button class="ed-mode" type="button" data-ed-mode-set="split" aria-pressed="true">源码 + 预览</button>
+  <button class="ed-mode" type="button" data-ed-mode-set="rich" aria-pressed="false">所见即所得</button>
+</div>
+{% endmacro %}

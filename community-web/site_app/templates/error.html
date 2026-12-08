@@ -1,9 +1,18 @@
 {% extends "base.html" %}
-{% block title %}暂时不能查看 · 数学社区{% endblock %}
+{% block nav %}error{% endblock %}
+{% block title %}暂时不能查看 · Mathesis{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>这篇内容现在不能看</h1>
-  <p class="state error">{{ message }}</p>
-  <p><a href="/">返回首页</a></p>
-</article>
+<section class="auth">
+  <div class="auth-card err-card">
+    <a class="auth-brand" href="/"><img src="/static/acniang.svg?v=4" alt="" width="28" height="28"><span>Mathesis</span></a>
+    <h1>这篇内容现在不能看</h1>
+    <p class="lede">可能是链接过期、内容已经撤下，或者当前账号没有查看权限。</p>
+    <div class="notice danger" role="alert">{{ message }}</div>
+
+    <div class="form-actions">
+      <a class="btn btn-secondary" href="/">返回首页</a>
+      <a class="btn btn-text" href="/search">换一种方式找找</a>
+    </div>
+  </div>
+</section>
 {% endblock %}

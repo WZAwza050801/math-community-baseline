@@ -1,0 +1,128 @@
+{# 全站左侧栏：内容 / 我的 / 设置 / 站务四组。
+   由 base.html 引入，依赖 sidePath（当前路径）与 sideCounts（后端注入的计数）。
+   后端没有对应页面的入口一律不渲染成链接，改成一行「需后端」说明。 #}
+{% macro side_ico(name) %}
+{%- if name == 'news' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M6 8h8M6 11h8M6 14h5"/></svg>
+{%- elif name == 'communities' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5l6.5 3.2-6.5 3.3-6.5-3.3L10 3.5z"/><path d="M3.5 10.2l6.5 3.3 6.5-3.3"/><path d="M3.5 13.2l6.5 3.3 6.5-3.3"/></svg>
+{%- elif name == 'problems' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M8 8.2a2 2 0 1 1 2.6 1.9c-.4.2-.6.6-.6 1v.4"/><path d="M10 14.2v.3"/></svg>
+{%- elif name == 'discussions' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z"/></svg>
+{%- elif name == 'me' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 9.5L10 4l6.5 5.5"/><path d="M5.5 8.5V16h9V8.5"/></svg>
+{%- elif name == 'posts' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h6l3 3V16.5H6z"/><path d="M12 3.5v3h3"/><path d="M8.5 10.5h4M8.5 13.5h4"/></svg>
+{%- elif name == 'corrections' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16h3l8-8-3-3-8 8v3z"/><path d="M11.5 5.5l3 3"/></svg>
+{%- elif name == 'reports' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 17V4"/><path d="M5.5 5h8.5l-1.6 3 1.6 3H5.5"/></svg>
+{%- elif name == 'reputation' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4v12M6.5 16h7"/><path d="M4 8h12"/><path d="M4 8l-2 4h4L4 8zM16 8l-2 4h4l-2-4z"/></svg>
+{%- elif name == 'profile' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="7" r="3"/><path d="M4 16.5c1.2-2.6 3.4-4 6-4s4.8 1.4 6 4"/></svg>
+{%- elif name == 'bell' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 13V9a4 4 0 0 1 8 0v4l1.5 2h-11L6 13z"/><path d="M8.5 17a1.5 1.5 0 0 0 3 0"/></svg>
+{%- elif name == 'mailbox' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="14" height="10" rx="1.5"/><path d="M3.5 6l6.5 5 6.5-5"/></svg>
+{%- elif name == 'blocks' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M5 5l10 10"/></svg>
+{%- elif name == 'staff-topics' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="12" height="12" rx="2"/><path d="M7.5 10.2l1.8 1.8 3.2-3.4"/></svg>
+{%- elif name == 'staff-corrections' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.5 1.5"/></svg>
+{%- elif name == 'staff-moderation' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3l6 2.5V10c0 3.5-2.5 6-6 7-3.5-1-6-3.5-6-7V5.5L10 3z"/></svg>
+{%- elif name == 'staff-news' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H5v12h12v-6"/><path d="M15.5 3.5l1.5 1.5-5.5 5.5H9.5V8.5l6-5z"/></svg>
+{%- elif name == 'staff-problems' -%}
+<svg class="nav-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="13" height="3.5" rx="1"/><path d="M5 8v7.5h10V8"/><path d="M8.5 11.5h3"/></svg>
+{%- endif -%}
+{% endmacro %}
+
+{% macro side_link(href, label, icon, count, exact) %}
+{%- set path = sidePath | default('') -%}
+{%- set current = (path == href) if exact else (path == href or path.startswith(href + '/')) -%}
+<a href="{{ href }}"{% if current %} aria-current="page"{% endif %}>{{ side_ico(icon) }}<span class="lbl">{{ label }}</span>{% if count %}<span class="cnt">{{ count }}</span>{% endif %}</a>
+{%- endmacro %}
+
+{% set counts = sideCounts | default({}) %}
+{% set roles = (viewer.roles | default([])) if viewer else [] %}
+{% set isStaff = 'staff' in roles %}
+{% set isNewsEditor = 'news_editor' in roles %}
+{% set isArchiveEditor = 'archive_editor' in roles %}
+{% set moderationUI = viewer is defined and viewer and viewer.moderationUI | default(false) %}
+
+<aside class="side" aria-label="全站导航">
+  <div class="side-top"><span class="side-cap">导航</span></div>
+
+  <div class="side-scroll">
+    <div class="side-group">
+      <h2>内容</h2>
+      <nav>
+        {{ side_link('/news', '数学新闻', 'news', 0, false) }}
+        {{ side_link('/communities', '专题', 'communities', 0, false) }}
+        {{ side_link('/problems', '开放问题', 'problems', 0, false) }}
+        {{ side_link('/discussions', '最新讨论', 'discussions', 0, false) }}
+      </nav>
+    </div>
+
+    {% if viewer %}
+    <div class="side-group">
+      <h2>我的</h2>
+      <nav>
+        {{ side_link('/account', '总览', 'me', 0, true) }}
+        {{ side_link('/account/posts', '我的发表', 'posts', 0, false) }}
+        {{ side_link('/account/corrections', '我的楼层更正', 'corrections', 0, false) }}
+        {{ side_link('/account/reports', '我的举报', 'reports', 0, false) }}
+        {{ side_link('/account/reputation', '风评与申诉', 'reputation', 0, false) }}
+      </nav>
+    </div>
+
+    <div class="side-group">
+      <h2>设置</h2>
+      <nav>
+        {{ side_link('/account/profile', '资料', 'profile', 0, false) }}
+        {{ side_link('/account/notifications', '通知', 'bell', counts.unread | default(0), false) }}
+        {% if demoMailbox | default(false) %}{{ side_link('/demo/mailbox', '站内信箱', 'mailbox', 0, false) }}{% endif %}
+        {{ side_link('/account/blocks', '屏蔽管理', 'blocks', 0, false) }}
+      </nav>
+      <p class="side-todo">隐私与安全、外观、文档入口尚未实现 · 需后端</p>
+    </div>
+    {% endif %}
+
+    {% if isStaff or isNewsEditor or isArchiveEditor %}
+    <div class="side-group">
+      <h2>站务</h2>
+      <nav>
+        {% if isStaff %}
+        {{ side_link('/staff/topics', '主题审核', 'staff-topics', counts.pendingTopics | default(0), false) }}
+        {{ side_link('/staff/corrections', '楼层更正', 'staff-corrections', counts.pendingCorrections | default(0), false) }}
+        {% if moderationUI %}
+        {{ side_link('/staff/moderation', '举报与申诉', 'staff-moderation', (counts.openReports | default(0)) + (counts.openAppeals | default(0)), false) }}
+        {% endif %}
+        {% endif %}
+        {% if isNewsEditor %}{{ side_link('/staff/news', '新闻编辑', 'staff-news', 0, false) }}{% endif %}
+        {% if isArchiveEditor %}{{ side_link('/staff/problems', '档案编辑', 'staff-problems', 0, false) }}{% endif %}
+      </nav>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="side-foot">
+    {% if viewer %}
+    <span class="mini">身份：{% if isStaff %}站务{% elif isArchiveEditor %}档案编辑{% elif isNewsEditor %}新闻编辑{% else %}普通成员{% endif %}</span>
+    <a class="acct-btn" href="/account">
+      <span class="avatar" aria-hidden="true"></span>
+      <span class="acct-text"><b>{{ viewer.nickname }}</b><i>@{{ viewer.handle }}</i></span>
+    </a>
+    {% else %}
+    <span class="mini">身份：访客</span>
+    <a class="acct-btn" href="/login">
+      <span class="avatar" aria-hidden="true"></span>
+      <span class="acct-text"><b>登录</b><i>或注册一个账号</i></span>
+    </a>
+    {% endif %}
+  </div>
+</aside>

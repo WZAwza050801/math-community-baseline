@@ -1,11 +1,26 @@
 {% extends "base.html" %}
-{% block title %}举报回执 · 数学社区{% endblock %}
+{% block nav %}account{% endblock %}
+{% block title %}举报回执 · Mathesis{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>举报已受理</h1>
-  <p>回执编号：{{ receipt.id }}</p>
-  <p>已提交给站务处理。受理不代表举报成立，举报本身不会自动改变风评。</p>
-  <p><a href="/discussions/{{ receipt.topic_id }}?postNumber={{ receipt.post_number }}#post-{{ receipt.post_number }}">返回讨论第 {{ receipt.post_number }} 楼</a></p>
-  <p><a href="/account">返回我的页面</a></p>
-</article>
+<div class="pg">
+  <p class="crumb pg-crumb acct-crumb"><a href="/account/reports">我的举报</a><span class="sep">/</span>回执</p>
+
+  <section class="pg-head acct-head">
+    <div class="page-head">
+      <h1>举报已受理</h1>
+      <p class="lede">回执编号：{{ receipt.id }}。已提交给站务处理。受理不代表举报成立，举报本身不会自动改变风评。</p>
+    </div>
+  </section>
+
+  <div class="acct-set">
+    <div class="set-row">
+      <div class="txt"><b>被举报楼层</b><span>讨论 {{ receipt.topic_id }} 第 {{ receipt.post_number }} 楼</span></div>
+      <div class="ctl"><a class="btn btn-secondary btn-sm" href="/discussions/{{ receipt.topic_id }}?postNumber={{ receipt.post_number }}#post-{{ receipt.post_number }}">返回讨论第 {{ receipt.post_number }} 楼</a></div>
+    </div>
+    <div class="set-row">
+      <div class="txt"><b>处理结果</b><span>站务处理完会在这里更新状态；举报人看不到被举报人的风评。</span></div>
+      <div class="ctl"><a class="btn btn-secondary btn-sm" href="/account/reports">返回我的举报</a></div>
+    </div>
+  </div>
+</div>
 {% endblock %}

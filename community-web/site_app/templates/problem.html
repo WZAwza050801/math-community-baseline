@@ -1,56 +1,106 @@
 {% extends "base.html" %}
-{% block title %}{{ item.problemUid }} · 数学社区{% endblock %}
+{% block title %}{{ item.problemUid }} {{ item.title }} · Mathesis{% endblock %}
+{% block nav %}problems{% endblock %}
 {% block body %}
-<article class="reading">
-  <p class="crumb"><a href="/problems">开放问题</a> / {{ item.problemUid }}</p>
-  <h1>{{ item.title }}</h1>
-  <p>永久编号 {{ item.problemUid }}</p>
-  <p class="state">{{ item.overallStatusLabel }}</p>
-  {% if item.scopeKind == "special_case" %}
-  <p>这是特例，不改变原题总体状态。</p>
-  {% endif %}
-  <h2>陈述</h2>
-  <p>{{ item.statement }}</p>
-  {% if item.assumptions %}
-  <h2>假设</h2>
-  <p>{{ item.assumptions }}</p>
-  {% endif %}
-  <h2>来源</h2>
-  <ul>
-    {% for source in item.sources %}
-    {% set sourceLink = source.pageHref | default(source.safeHref) %}
-    <li>{% if sourceLink %}<a href="{{ sourceLink }}">{{ source.title }}</a>{% else %}{{ source.title }}{% endif %}，{{ source.locator }}{% if source.href and not source.safeHref %}；地址（不可直接打开）：{{ source.href }}{% endif %}</li>
-    {% endfor %}
-  </ul>
-  <h2>时间线</h2>
-  <p class="meta">事件记录的接纳状态不等于原题总体已核验；请同时查看范围和后续更正。</p>
-  <ol>
-    {% for event in item.events %}
-    <li id="event-{{ event.id }}">
-      <p>{{ event.id }} · {{ event.occurredOn }}（精度：{{ event.datePrecisionLabel }}）· {{ event.typeLabel }}</p>
-      <p>范围：{{ event.scopeLabel }}；适用陈述：{{ event.statementRef }}；核验状态：{{ event.verificationStatusLabel }}</p>
-      {% if event.sourceVersionState == 'changed' %}<p>来源楼层版本已变化，原核验需要重新确认。</p>
-      {% elif event.sourceVersionState == 'unverified' %}<p>来源楼层版本未记录，原核验需要重新确认。</p>
-      {% elif event.sourceVersionState == 'unavailable' %}<p>来源楼层目前无法核对，原核验需要重新确认。</p>{% endif %}
-      {% if event.basisState == 'valid' %}<p>总体核验依据：{% for basis in event.basisEventIds %}<a href="#event-{{ basis }}">{{ basis }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</p>
-      {% elif event.basisState == 'unavailable' %}<p>总体核验依据目前不可用或已失效。</p>
-      {% elif event.basisState == 'not_recorded' %}<p>此总体核验记录未关联可追溯的依据。</p>{% endif %}
-      {% set eventLink = event.pageSourceHref | default(event.safeSourceHref) %}
-      <p>来源：{% if eventLink %}<a href="{{ eventLink }}">{{ event.sourceTitle }}</a>{% else %}{{ event.sourceTitle or "未提供来源" }}{% endif %}</p>
-      {% if event.sourceHref and not event.safeSourceHref %}<p>来源地址（不可直接打开）：{{ event.sourceHref }}</p>{% endif %}
-      {% if event.supersedesId %}<p>更正或撤回事件：{{ event.supersedesId }}</p>{% endif %}
-      {% if event.supersededByIds %}<p>后续更正或撤回：{{ event.supersededByIds | join("、") }}</p>{% endif %}
-    </li>
-    {% endfor %}
-  </ol>
-  {% if item.discussions %}
-  <h2>讨论</h2>
-  {% if originFloor %}
-  <p><a href="/discussions/{{ originFloor.topicId }}?postNumber={{ originFloor.postNumber }}#post-{{ originFloor.postNumber }}">返回讨论第 {{ originFloor.postNumber }} 楼</a></p>
-  {% endif %}
-  {% for link in item.discussions %}
-  <p><a href="/discussions/{{ link.topicId }}?postNumber={{ link.postNumber }}#post-{{ link.postNumber }}">查看相关讨论第 {{ link.postNumber }} 楼</a></p>
-  {% endfor %}
-  {% endif %}
-</article>
+<div class="pg">
+  <p class="crumb pg-crumb">
+    <a href="/">首页</a><span class="sep">/</span>
+    <a href="/problems">开放问题档案</a><span class="sep">/</span>{{ item.problemUid }}
+  </p>
+
+  <section class="pg-head">
+    <header class="page-head">
+      <p class="uid-display">{{ item.problemUid }}</p>
+      <h1>{{ item.title }}</h1>
+      <div class="meta-row">
+        <span class="tag">{{ item.overallStatusLabel }}</span>
+        {% if item.scopeKind == "special_case" %}<span class="tag">特例，不改变原题总体状态</span>{% endif %}
+      </div>
+    </header>
+  </section>
+
+  <div class="split split-flat">
+    <section class="thread">
+      <h2 class="section-title">陈述</h2>
+      <div class="prose">
+        <p>{{ item.statement }}</p>
+        {% if item.assumptions %}
+        <h2>假设</h2>
+        <p>{{ item.assumptions }}</p>
+        {% endif %}
+      </div>
+
+      <h2 class="section-title">来源</h2>
+      <ul class="source-list">
+        {% for source in item.sources %}
+        {% set sourceLink = source.pageHref | default(source.safeHref) %}
+        <li>
+          {% if sourceLink %}<a class="source-title" href="{{ sourceLink }}">{{ source.title }}</a>{% else %}<span class="source-title">{{ source.title }}</span>{% endif %}
+          <span class="meta">{{ source.locator }}</span>
+          {% if source.href and not source.safeHref %}<span class="meta">地址（不可直接打开）：{{ source.href }}</span>{% endif %}
+        </li>
+        {% else %}
+        <li class="meta">还没有登记来源。</li>
+        {% endfor %}
+      </ul>
+
+      <h2 class="section-title">时间线</h2>
+      <p class="meta">事件记录的接纳状态不等于原题总体已核验；请同时查看范围和后续更正。</p>
+      <ol class="timeline">
+        {% for event in item.events %}
+        <li id="event-{{ event.id }}">
+          <p class="timeline-head">
+            <span class="num">{{ event.occurredOn }}</span>
+            <span class="tag">{{ event.typeLabel }}</span>
+            <span class="meta">{{ event.id }} · 精度 {{ event.datePrecisionLabel }}</span>
+          </p>
+          <p>范围：{{ event.scopeLabel }}；适用陈述：{{ event.statementRef }}；核验状态：{{ event.verificationStatusLabel }}</p>
+          {% if event.sourceVersionState == 'changed' %}<p class="state error">来源楼层版本已变化，原核验需要重新确认。</p>
+          {% elif event.sourceVersionState == 'unverified' %}<p class="state error">来源楼层版本未记录，原核验需要重新确认。</p>
+          {% elif event.sourceVersionState == 'unavailable' %}<p class="state error">来源楼层目前无法核对，原核验需要重新确认。</p>{% endif %}
+          {% if event.basisState == 'valid' %}<p>总体核验依据：{% for basis in event.basisEventIds %}<a href="#event-{{ basis }}">{{ basis }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</p>
+          {% elif event.basisState == 'unavailable' %}<p>总体核验依据目前不可用或已失效。</p>
+          {% elif event.basisState == 'not_recorded' %}<p>此总体核验记录未关联可追溯的依据。</p>{% endif %}
+          {% set eventLink = event.pageSourceHref | default(event.safeSourceHref) %}
+          <p>来源：{% if eventLink %}<a href="{{ eventLink }}">{{ event.sourceTitle }}</a>{% else %}{{ event.sourceTitle or "未提供来源" }}{% endif %}</p>
+          {% if event.sourceHref and not event.safeSourceHref %}<p>来源地址（不可直接打开）：{{ event.sourceHref }}</p>{% endif %}
+          {% if event.supersedesId %}<p>更正或撤回事件：{{ event.supersedesId }}</p>{% endif %}
+          {% if event.supersededByIds %}<p>后续更正或撤回：{{ event.supersededByIds | join("、") }}</p>{% endif %}
+        </li>
+        {% else %}
+        <li class="meta">还没有登记事件。</li>
+        {% endfor %}
+      </ol>
+
+      {% if item.discussions %}
+      <h2 class="section-title">讨论</h2>
+      <ul class="link-list">
+        {% if originFloor %}
+        <li><a href="/discussions/{{ originFloor.topicId }}?postNumber={{ originFloor.postNumber }}#post-{{ originFloor.postNumber }}">返回讨论第 {{ originFloor.postNumber }} 楼</a></li>
+        {% endif %}
+        {% for link in item.discussions %}
+        <li><a href="/discussions/{{ link.topicId }}?postNumber={{ link.postNumber }}#post-{{ link.postNumber }}">查看相关讨论第 {{ link.postNumber }} 楼</a></li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+
+    <aside class="side-col">
+      <section class="side-card">
+        <h2>档案信息</h2>
+        <dl class="info-list">
+          <dt>编号</dt><dd class="num">{{ item.problemUid }}</dd>
+          <dt>总体状态</dt><dd>{{ item.overallStatusLabel }}</dd>
+          <dt>来源</dt><dd>{{ item.sources | length }} 条</dd>
+          <dt>事件</dt><dd>{{ item.events | length }} 条</dd>
+        </dl>
+      </section>
+      <section class="side-card">
+        <h2>以这个问题发起讨论</h2>
+        <p>先挑一个专题，在写作页把问题编号填成 {{ item.problemUid }}。</p>
+        <p><a href="/communities">去挑专题 →</a></p>
+      </section>
+    </aside>
+  </div>
+</div>
 {% endblock %}

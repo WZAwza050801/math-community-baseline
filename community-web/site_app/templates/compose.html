@@ -1,28 +1,82 @@
 {% extends "base.html" %}
-{% block title %}发表主题 · 数学社区{% endblock %}
+{% block nav %}discussions{% endblock %}
+{% block title %}发表主题 · Mathesis{% endblock %}
 {% block head %}{% include "math_assets.html" %}{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>在{{ community.name }}发表主题</h1>
-  <p>提出新问题、分享证明，或展开讨论。新问题可以先发表主题，之后再由编辑编目关联。专题开启主题审核时，稿件会先进入待审，别人暂时看不到。</p>
-  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
-  <form class="stack" method="post" action="/communities/{{ community.slug }}/compose">
-    <input type="hidden" name="writeCsrf" value="{{ writeCsrf | default('') }}">
-    <input type="hidden" name="intentId" value="{{ intent }}">
-    <label>标题 <input name="title" required value="{{ title }}"></label>
-    {% if topicKindSupported %}<label>主题类型
-      <select name="topicKind">
-        <option value="" {% if not topicKind %}selected{% endif %}>暂不标注</option>
-        <option value="discussion" {% if topicKind == 'discussion' %}selected{% endif %}>普通讨论</option>
-        <option value="proof_attempt" {% if topicKind == 'proof_attempt' %}selected{% endif %}>证明尝试</option>
-        <option value="new_question" {% if topicKind == 'new_question' %}selected{% endif %}>新问题</option>
-      </select>
-    </label>{% else %}<p class="meta">当前服务尚未加载主题类型功能，请在保存内容后重新启动本机演示；提交前请检查已有问题编号是否符合本次内容。</p>{% endif %}
-    <label>关联已有问题编号（可留空） <input name="problemUid" value="{{ problemUid }}"></label>
-    <label>正文 <textarea name="sourceMarkdown" required>{{ body }}</textarea></label>
-    {% include "image_upload.html" %}
-    {% include "content_preview.html" %}
-    <button type="submit">提交主题</button>
-  </form>
-</article>
+<div class="pg">
+  <p class="crumb pg-crumb">
+    <a href="/">首页</a><span class="sep">/</span>
+    <a href="/communities/{{ community.slug }}">{{ community.name }}</a><span class="sep">/</span>
+    发表主题
+  </p>
+
+  <section class="pg-head">
+    <header class="page-head">
+      <h1>在{{ community.name }}发表主题</h1>
+      <p class="lede">提出新问题、分享证明，或展开讨论。新问题可以先发表主题，之后再由编辑编目关联。</p>
+    </header>
+    <div class="notice">专题开启主题审核时，稿件会先进入待审，别人暂时看不到。</div>
+    {% if message %}<div class="notice danger">{{ message }}</div>{% endif %}
+  </section>
+
+  <div class="split split-flat">
+    <section class="thread write-panel">
+      <form class="stack" method="post" action="/communities/{{ community.slug }}/compose">
+        <input type="hidden" name="writeCsrf" value="{{ writeCsrf | default('') }}">
+        <input type="hidden" name="intentId" value="{{ intent }}">
+
+        <label>标题
+          <input name="title" required value="{{ title }}" placeholder="一句话说清你要讨论什么">
+        </label>
+
+        {% if topicKindSupported %}
+        <label>主题类型
+          <select name="topicKind">
+            <option value="" {% if not topicKind %}selected{% endif %}>暂不标注</option>
+            <option value="discussion" {% if topicKind == 'discussion' %}selected{% endif %}>普通讨论</option>
+            <option value="proof_attempt" {% if topicKind == 'proof_attempt' %}selected{% endif %}>证明尝试</option>
+            <option value="new_question" {% if topicKind == 'new_question' %}selected{% endif %}>新问题</option>
+          </select>
+          <span class="field-hint">暂不标注也可以发表，之后由编辑编目。</span>
+        </label>
+        {% else %}
+        <div class="notice warn">当前服务尚未加载主题类型功能，请在保存内容后重新启动本机演示；提交前请检查已有问题编号是否符合本次内容。</div>
+        {% endif %}
+
+        <label>关联已有问题编号（可留空）
+          <input name="problemUid" value="{{ problemUid }}" placeholder="例如 Q-A">
+        </label>
+
+        <label>正文
+          <textarea name="sourceMarkdown" required rows="16" placeholder="先说清楚你已经想到哪一步，卡在哪里。">{{ body }}</textarea>
+        </label>
+
+        {% include "image_upload.html" %}
+        {% include "content_preview.html" %}
+
+        <div class="form-actions">
+          <button type="submit">提交主题</button>
+          <a class="btn btn-secondary" href="/communities/{{ community.slug }}">取消</a>
+        </div>
+      </form>
+    </section>
+
+    <aside class="side-col">
+      <section class="side-card">
+        <h2>公式和代码怎么写</h2>
+        <ul class="talk-list">
+          <li>块级公式用 <code>$$...$$</code> 包起来。</li>
+          <li>行内公式用反斜杠加圆括号，不要用单个美元符号。</li>
+          <li>代码块用三个反引号。</li>
+          <li>写完点「预览正文」确认排版，预览不会发表。</li>
+        </ul>
+      </section>
+      <section class="side-card">
+        <h2>新问题怎么进档案</h2>
+        <p>先发表主题，再由编辑编目关联到开放问题档案，拿到编号、来源和时间线。</p>
+        <p><a href="/problems">去看开放问题档案 →</a></p>
+      </section>
+    </aside>
+  </div>
+</div>
 {% endblock %}

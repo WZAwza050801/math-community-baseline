@@ -1,22 +1,43 @@
 {% extends "base.html" %}
-{% block title %}屏蔽 · 数学社区{% endblock %}
+{% block nav %}account{% endblock %}
+{% block title %}屏蔽 · Mathesis{% endblock %}
+{% from "account_nav.html" import account_nav %}
 {% block body %}
-<article class="reading">
-  <p class="crumb"><a href="/account">我的</a></p>
-  <h1>屏蔽管理</h1>
-  <p>屏蔽只影响你自己的个人流。公开讨论页仍可阅读，也不会改变对方的风评。</p>
-  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
-  {% if not blockCsrfSupported | default(false) %}<p class="state error">当前服务尚未加载屏蔽保护，请保存当前内容后重启本机演示。</p>{% endif %}
-  {% for item in items %}
-  {% if blockCsrfSupported | default(false) and blockCsrf | default('') %}
-  <form method="post" action="/account/blocks/remove">
-    <input type="hidden" name="blockCsrf" value="{{ blockCsrf }}">
-    <input type="hidden" name="handle" value="{{ item.handle }}">
-    <button type="submit">解除屏蔽 {{ item.nickname }}</button>
-  </form>
-  {% else %}<p>{{ item.nickname }}</p>{% endif %}
+<div class="pg">
+  <p class="crumb pg-crumb acct-crumb">我的<span class="sep">/</span>屏蔽管理</p>
+  {{ account_nav("blocks") }}
+
+  <section class="pg-head acct-head">
+    <div class="page-head">
+      <h1>屏蔽管理</h1>
+      <p class="lede">屏蔽只影响你自己的个人流。公开讨论页仍可阅读，也不会改变对方的风评。</p>
+    </div>
+    <span class="spacer"></span>
+    <span class="badge solid">已屏蔽 {{ items | length }} 人</span>
+  </section>
+
+  {% if message %}<p class="notice danger acct-flash">{{ message }}</p>{% endif %}
+  {% if not blockCsrfSupported | default(false) %}<p class="notice danger acct-flash">当前服务尚未加载屏蔽保护，请保存当前内容后重启本机演示。</p>{% endif %}
+
+  {% if items %}
+  <div class="acct-rows">
+    {% for item in items %}
+    <div class="acct-row g-2">
+      <span class="title">{{ item.nickname }}<span class="sub">@{{ item.handle }}</span></span>
+      <span class="ctl">
+        {% if blockCsrfSupported | default(false) and blockCsrf | default('') %}
+        <form method="post" action="/account/blocks/remove">
+          <input type="hidden" name="blockCsrf" value="{{ blockCsrf }}">
+          <input type="hidden" name="handle" value="{{ item.handle }}">
+          <button class="btn-danger btn-sm" type="submit">解除屏蔽 {{ item.nickname }}</button>
+        </form>
+        {% else %}<span class="meta">重启本机演示后才能解除屏蔽</span>{% endif %}
+      </span>
+    </div>
+    {% endfor %}
+  </div>
   {% else %}
   {% if not message %}<p class="empty">还没有屏蔽任何人。</p>{% endif %}
-  {% endfor %}
-</article>
+  {% endif %}
+</div>
 {% endblock %}

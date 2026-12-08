@@ -1,25 +1,51 @@
 {% extends "base.html" %}
-{% block title %}{{ item.title }} · 数学社区{% endblock %}
+{% block title %}{{ item.title }} · Mathesis{% endblock %}
+{% block nav %}news{% endblock %}
 {% block body %}
-<article class="wrap reading news-article">
-  <p class="crumb"><a href="/">首页</a> / <a href="/news">新闻</a></p>
-  <h1>{{ item.title }}</h1>
-  <p class="meta">{{ item.byline }} · 来源 {{ item.sourceName }}{% if item.sourcePublishedOn %} · 原文 {{ item.sourcePublishedOn }}{% endif %}</p>
-  <p class="meta">
-    {% if item.archiveDate %}归档 <a href="/news?date={{ item.archiveDate }}"><time datetime="{{ item.archiveDate }}">{{ item.archiveDate }}</time></a>{% endif %}
-    {% if item.publishedDate %}{% if item.archiveDate %} · {% endif %}本站发布 <time datetime="{{ item.publishedAt }}">{{ item.publishedDate }}</time>{% endif %}
-    {% if item.updatedDate %} · 更新 <time datetime="{{ item.updatedAt }}">{{ item.updatedDate }}</time>{% endif %}
+<div class="pg">
+  <p class="crumb pg-crumb">
+    <a href="/">首页</a><span class="sep">/</span>
+    <a href="/news">数学新闻</a><span class="sep">/</span>{{ item.title }}
   </p>
-  {% if item.imageUrl %}<img src="{{ item.imageUrl }}" alt="">{% endif %}
-  <p>{{ item.summary }}</p>
-  <div class="news-body">{{ item.body }}</div>
-  <p><a href="{{ item.sourceUrl }}">查看原始来源</a></p>
-  {% for uid in item.problemUids %}
-  <p><a href="/problems/{{ uid }}">查看相关问题 {{ uid }}</a></p>
-  {% endfor %}
-  {% if item.discussion %}
-  <p><a href="/discussions/{{ item.discussion.topicId }}#post-{{ item.discussion.postNumber }}">进入讨论第 {{ item.discussion.postNumber }} 楼</a></p>
-  {% endif %}
-  <p><a href="/news">返回新闻</a></p>
-</article>
+
+  <section class="pg-head">
+    <header class="page-head">
+      <h1>{{ item.title }}</h1>
+      <div class="meta-row">
+        <span>{{ item.byline }}</span>
+        <span>来源 {{ item.sourceName }}</span>
+        {% if item.sourcePublishedOn %}<span>原文 {{ item.sourcePublishedOn }}</span>{% endif %}
+        {% if item.archiveDate %}<span>归档 <a href="/news?date={{ item.archiveDate }}"><time datetime="{{ item.archiveDate }}">{{ item.archiveDate }}</time></a></span>{% endif %}
+        {% if item.publishedDate %}<span>本站发布 <time datetime="{{ item.publishedAt }}">{{ item.publishedDate }}</time></span>{% endif %}
+        {% if item.updatedDate %}<span>更新 <time datetime="{{ item.updatedAt }}">{{ item.updatedDate }}</time></span>{% endif %}
+      </div>
+    </header>
+  </section>
+
+  <div class="split split-flat">
+    <section class="thread">
+      {% if item.imageUrl %}<img class="lead-img" src="{{ item.imageUrl }}" alt="">{% endif %}
+      <p class="summary">{{ item.summary }}</p>
+      <div class="news-body">{{ item.body }}</div>
+
+      <div class="news-actions">
+        <a class="btn btn-secondary" href="{{ item.sourceUrl }}">查看原始来源</a>
+        {% for uid in item.problemUids %}
+        <a class="btn btn-secondary" href="/problems/{{ uid }}">相关问题 {{ uid }}</a>
+        {% endfor %}
+        {% if item.discussion %}
+        <a class="btn btn-secondary" href="/discussions/{{ item.discussion.topicId }}#post-{{ item.discussion.postNumber }}">进入讨论第 {{ item.discussion.postNumber }} 楼</a>
+        {% endif %}
+        <a class="btn btn-text" href="/news">返回新闻</a>
+      </div>
+    </section>
+
+    <aside class="side-col">
+      <section class="side-card">
+        <h2>怎么读这条新闻</h2>
+        <p>新闻只做转述，不下结论。原文链接在下方，读者自行核对。</p>
+      </section>
+    </aside>
+  </div>
+</div>
 {% endblock %}

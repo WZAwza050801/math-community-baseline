@@ -931,7 +931,23 @@ def install(app: FastAPI) -> None:
                 "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL",
                 (user["forum_user_id"],),
             ).fetchone()[0]
-        return _html(request, "account.html", {"unread": unread, "correctionSupported": True})
+            corrections = _my_corrections(conn, user)
+            session = conn.execute(
+                "SELECT expires_at FROM sessions WHERE token = ?", (user["token"],)
+            ).fetchone()
+            overview = {
+                "unread": unread,
+                "correctionSupported": True,
+                "email": user["email"],
+                "campusEligible": bool(user["campus_eligible"]),
+                "postCount": len(_my_posts(conn, user)["topics"]),
+                "correctionCount": len(corrections),
+                "pendingCorrections": sum(1 for item in corrections if item["state"] == "pending"),
+                "reportCount": len(_my_report_receipts(conn, user)),
+                "reputation": _reputation(conn, user, include_private=False),
+                "sessionExpiresAt": session["expires_at"] if session else "",
+            }
+        return _html(request, "account.html", overview)
 
     @app.get("/account/profile")
     def profile_page(request: Request):
@@ -945,6 +961,8 @@ def install(app: FastAPI) -> None:
                 "researchAreas": ", ".join(json.loads(user["research_areas"])),
                 "campusEligible": bool(user["campus_eligible"]),
                 "campusBadgeVisible": bool(user["campus_badge_visible"]),
+                "email": user["email"],
+                "emailVerified": bool(user["email_verified"]),
             }
         return _html(request, "profile.html", {"profile": profile})
 
@@ -976,6 +994,8 @@ def install(app: FastAPI) -> None:
                         "researchAreas": ", ".join(areas),
                         "campusEligible": locals().get("eligible", False),
                         "campusBadgeVisible": body["campusBadgeVisible"],
+                        "email": "",
+                        "emailVerified": False,
                     },
                 },
                 status=exc.status,
@@ -1265,7 +1285,8 @@ def install(app: FastAPI) -> None:
                 _run(conn, lambda: _correct_post(conn, user, topic_id, post_number, payload))
         except ApiError as exc:
             response = _html(request, 'correction_error.html', {'message': exc.message,
-                'body': str(form.get('sourceMarkdown', '')), 'reason': str(form.get('reason', ''))}, status=exc.status)
+                'body': str(form.get('sourceMarkdown', '')), 'reason': str(form.get('reason', '')),
+                'topicId': topic_id, 'postNumber': post_number}, status=exc.status)
             response.headers['Cache-Control'] = 'private, no-store'
             return response
         return RedirectResponse('/account/corrections', status_code=303)
@@ -3236,8 +3257,7 @@ def _user_by_handle(conn, handle: str):
     return row
 
 
-def viewer_context(conn, request: Request):
-    user = _optional_user(conn, request)
+def _viewer_dict(user):
     if user is None:
         return None
     roles = json.loads(user["roles"])
@@ -3250,6 +3270,34 @@ def viewer_context(conn, request: Request):
     }
 
 
+def viewer_context(conn, request: Request):
+    return _viewer_dict(_optional_user(conn, request))
+
+
+def side_counts(conn, user) -> dict:
+    """左侧栏计数徽章：未读通知 + 站务待办。只做 COUNT；任何异常都退回空字典，不影响页面。"""
+    if user is None:
+        return {}
+    try:
+        roles = set(json.loads(user["roles"]))
+        counts = {"unread": conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL",
+            (user["forum_user_id"],),
+        ).fetchone()[0]}
+        if "staff" in roles:
+            counts["pendingTopics"] = conn.execute(
+                "SELECT COUNT(*) FROM topics WHERE state = 'pending'").fetchone()[0]
+            counts["pendingCorrections"] = conn.execute(
+                "SELECT COUNT(*) FROM post_corrections WHERE state = 'pending'").fetchone()[0]
+            counts["openReports"] = conn.execute(
+                "SELECT COUNT(*) FROM reports WHERE state = 'open'").fetchone()[0]
+            counts["openAppeals"] = conn.execute(
+                "SELECT COUNT(*) FROM appeals WHERE state = 'open'").fetchone()[0]
+    except (sqlite3.Error, KeyError, ValueError):
+        return {}
+    return counts
+
+
 def _html(request: Request, name: str, context: dict, status: int = 200):
     context.setdefault("query", "")
     context.setdefault("scope", "all")
@@ -3257,12 +3305,18 @@ def _html(request: Request, name: str, context: dict, status: int = 200):
     context.setdefault("supportEmail", SUPPORT_EMAIL)
     context.setdefault("closureEffect", CLOSURE_EFFECT)
     context.setdefault("campusTrial", request.app.state.settings.env == "staging")
+    context.setdefault("demoMailbox", bool(request.app.state.settings.demo_fixtures))
     with _db(request) as conn:
-        context["viewer"] = viewer_context(conn, request)
+        user = _optional_user(conn, request)
+        context["viewer"] = _viewer_dict(user)
+        context.setdefault("sideCounts", side_counts(conn, user))
         if name in {"compose.html", "reply.html"}:
-            user = _optional_user(conn, request)
             if user is not None:
                 context["writeCsrf"] = user["csrf"]
+                if name == "reply.html":
+                    # 回复页右栏的举报折叠区也是决策表单，需要与讨论页同一套会话 CSRF
+                    context["reportCsrf"] = user["csrf"]
+                    context["reportCsrfSupported"] = True
                 if request.app.state.settings.env in {"dev", "test"} and user["email_verified"]:
                     context["imageCsrf"] = user["csrf"]
     response = _pages.TemplateResponse(request, name, context, status_code=status)

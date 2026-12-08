@@ -1,23 +1,61 @@
 {% extends "base.html" %}
-{% block title %}搜索 · 数学社区{% endblock %}
+{% block title %}搜索 · Mathesis{% endblock %}
 {% block body %}
-<div class="reading">
-  <h1>搜索</h1>
-  {% if message %}
-  <p class="state error" id="search-error">{{ message }}</p>
-  {% endif %}
-  {% if result %}
-    {% if not result["items"] %}
-    <p class="state empty">没有找到与「{{ result.query }}」对应的公开内容。</p>
-    {% else %}
-    <ul>
+{% set kindLabels = {'discussion': '主题', 'problem': '问题', 'news': '新闻'} %}
+<div class="pg">
+  <p class="crumb pg-crumb"><a href="/">首页</a><span class="sep">/</span>搜索</p>
+
+  <section class="pg-head">
+    <header class="page-head">
+      <h1>搜索</h1>
+      <p class="lede">可以搜问题编号、新闻或讨论标题。</p>
+    </header>
+    <form class="search-form" action="/search" method="get" role="search">
+      <label class="visually-hidden" for="q-big">搜索</label>
+      <input id="q-big" name="q" value="{{ result.query if result else query }}" placeholder="例如 Q-A、数论、紧性假设" autofocus>
+      <input type="hidden" name="scope" value="{{ scope }}">
+      <button type="submit">搜索</button>
+    </form>
+  </section>
+
+  <div class="split split-flat">
+    <section class="thread">
+      {% if message %}<div class="notice danger" id="search-error">{{ message }}</div>{% endif %}
+
+      {% if result %}
+      <div class="toolbar">
+        <nav class="tabs" aria-label="搜索范围">
+          {% for value, label in [('all', '全部'), ('discussion', '主题'), ('problem', '问题'), ('news', '新闻')] %}
+          <a class="tab" href="/search?q={{ result.query | urlencode }}&amp;scope={{ value }}" {% if value == scope %}aria-current="page"{% endif %}>{{ label }}</a>
+          {% endfor %}
+        </nav>
+      </div>
+
+      {% if not result["items"] %}
+      <p class="empty">没有找到与「{{ result.query }}」相关的公开内容。可以换个说法，或者去<a href="/problems">开放问题档案</a>看看。</p>
+      {% else %}
       {% for item in result["items"] %}
-      <li><a href="{{ item.publicUrl }}">{{ item.title }}</a></li>
+      <article class="result-item">
+        <div class="rt">
+          <span class="badge">{{ kindLabels.get(item.kind, item.kind) }}</span>
+          <a class="title" href="{{ item.publicUrl }}">{{ item.title }}</a>
+        </div>
+        {% if item.snippet and item.snippet != item.title %}<p class="ex">{{ item.snippet }}</p>{% endif %}
+      </article>
       {% endfor %}
-    </ul>
-    {% endif %}
-  {% elif not message %}
-  <p>可以搜问题编号、新闻或讨论标题。</p>
-  {% endif %}
+      <p class="pf-note">这里显示前 {{ result["items"] | length }} 条；排序、时间范围与翻页需后端。</p>
+      {% endif %}
+      {% else %}
+      <p class="empty">输入关键词开始搜索。</p>
+      {% endif %}
+    </section>
+
+    <aside class="side-col">
+      <section class="side-card">
+        <h2>搜索范围</h2>
+        <p>顶栏搜索框可以切换范围；本页的标签只切换当前关键词的范围。</p>
+      </section>
+    </aside>
+  </div>
 </div>
 {% endblock %}

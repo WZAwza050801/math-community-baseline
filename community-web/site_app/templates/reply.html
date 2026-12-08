@@ -1,33 +1,110 @@
 {% extends "base.html" %}
-{% block title %}引用回复 · 数学社区{% endblock %}
-{% block head %}{% include "math_assets.html" %}{% endblock %}
+{% from "editor_parts.html" import editor_controls, editor_modes %}
+{% block nav %}discussions{% endblock %}
+{% block title %}引用第 {{ postNumber }} 楼 · Mathesis{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="/static/vendor/mathlive/mathlive-fonts.css">
+<link rel="stylesheet" href="/static/editor.css?v=1">
+<script defer src="/static/vendor/katex/katex.min.js"></script>
+<script defer src="/static/math-render.js"></script>
+<script defer src="/static/content-preview.js"></script>
+<script defer src="/static/vendor/mathlive/mathlive.min.js"></script>
+<script defer src="/static/vendor/mathesis-editor.js"></script>
+<script defer src="/static/editor-mount.js?v=1"></script>
+{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>引用第 {{ postNumber }} 楼</h1>
-  <p>质疑会回到 <a href="/discussions/{{ topicId }}#post-{{ postNumber }}">原楼</a>。</p>
-  {% if message %}<p class="state error">{{ message }}</p>{% endif %}
-  <form class="stack" method="post" action="/discussions/{{ topicId }}/reply">
-    <input type="hidden" name="writeCsrf" value="{{ writeCsrf | default('') }}">
-    <input type="hidden" name="intentId" value="{{ intent }}">
-    <input type="hidden" name="postNumber" value="{{ postNumber }}">
-    <label>引用片段 <textarea name="excerpt">{{ excerpt }}</textarea></label>
-    <label>你的回复 <textarea name="sourceMarkdown" required>{{ body | default('') }}</textarea></label>
-    {% include "image_upload.html" %}
-    {% include "content_preview.html" %}
-    <button type="submit">发表引用</button>
-  </form>
-  <form class="stack" method="post" action="/discussions/{{ topicId }}/report">
-    <input type="hidden" name="intentId" value="report-{{ intent }}">
-    <input type="hidden" name="postNumber" value="{{ postNumber }}">
-    <label>举报理由
-      <select name="ruleCode">
-        <option value="abuse">辱骂或人身攻击</option>
-        <option value="spam">刷屏</option>
-        <option value="unverified-batch">成批未经核查的内容</option>
-      </select>
-    </label>
-    <label>说明 <textarea name="note" required></textarea></label>
-    <button type="submit">提交举报</button>
-  </form>
-</article>
+<div class="pg">
+  <p class="crumb pg-crumb">
+    <a href="/">首页</a><span class="sep">/</span>
+    <a href="/discussions/{{ topicId }}">讨论</a><span class="sep">/</span>
+    引用第 {{ postNumber }} 楼
+  </p>
+
+  <section class="pg-head">
+    <header class="page-head">
+      <h1>引用第 {{ postNumber }} 楼</h1>
+      <p class="lede">回复会挂在原楼下面，质疑会回到 <a href="/discussions/{{ topicId }}#post-{{ postNumber }}">原楼</a>。</p>
+    </header>
+    {% if message %}<div class="notice danger">{{ message }}</div>{% endif %}
+  </section>
+
+  <div class="split split-flat">
+    <section class="thread">
+      <form class="ed" method="post" action="/discussions/{{ topicId }}/reply" data-ed-mount
+            data-ed-placeholder="针对上面这段，你想说什么？" data-ed-empty="请先写下你的回复。">
+        <input type="hidden" name="writeCsrf" value="{{ writeCsrf | default('') }}">
+        <input type="hidden" name="intentId" value="{{ intent }}">
+        <input type="hidden" name="postNumber" value="{{ postNumber }}">
+
+        <div class="ed-head">
+          <b>引用回复</b>
+          <span class="ed-note">引用第 {{ postNumber }} 楼</span>
+          <span class="spacer"></span>
+          {{ editor_modes() }}
+        </div>
+
+        <label class="ed-label" for="reply-excerpt">引用片段（可以留空）</label>
+        <textarea id="reply-excerpt" name="excerpt" rows="3"
+                  placeholder="可以只摘录你要回应的那一段，留空则引用整楼。">{{ excerpt }}</textarea>
+
+        <label class="ed-label" for="reply-body">你的回复</label>
+        {{ editor_controls() }}
+        <textarea id="reply-body" name="sourceMarkdown" rows="12"
+                  placeholder="针对上面这段，你想说什么？">{{ body | default('') }}</textarea>
+
+        {% include "image_upload.html" %}
+        {% include "content_preview.html" %}
+
+        <p class="ed-error" data-ed-error hidden></p>
+
+        <div class="ed-actions">
+          <button type="submit">发表引用</button>
+          <a class="btn btn-secondary" href="/discussions/{{ topicId }}#post-{{ postNumber }}">取消</a>
+          <span class="spacer"></span>
+          <span class="ed-note">源码是唯一真相，提交的是 sourceMarkdown</span>
+        </div>
+      </form>
+    </section>
+
+    <aside class="side-col">
+      <section class="side-card">
+        <h2>公式和代码怎么写</h2>
+        <ul class="talk-list">
+          <li>块级公式用 <code>$$...$$</code> 包起来。</li>
+          <li>行内公式用反斜杠加圆括号，不要用单个美元符号。</li>
+          <li>右侧预览与楼层渲染一致，预览不会发表。</li>
+        </ul>
+      </section>
+
+      <section class="side-card">
+        <h2>这一楼有问题？</h2>
+        <details class="fold">
+          <summary>举报第 {{ postNumber }} 楼</summary>
+          {% if not viewer %}
+          <p class="field-hint">登录后可以举报这一楼。</p>
+          {% elif reportCsrfSupported | default(false) and reportCsrf %}
+          <form class="stack" method="post" action="/discussions/{{ topicId }}/report">
+            <input type="hidden" name="reportCsrf" value="{{ reportCsrf }}">
+            <input type="hidden" name="intentId" value="report-{{ intent }}">
+            <input type="hidden" name="postNumber" value="{{ postNumber }}">
+            <p class="field-hint">提交后会由站务看一遍，结果会出现在「我的举报」里。</p>
+            <label>原因
+              <select name="ruleCode">
+                <option value="abuse">辱骂或人身攻击</option>
+                <option value="spam">刷屏</option>
+                <option value="unverified-batch">成批未经核查的内容</option>
+              </select>
+            </label>
+            <label>说明 <textarea name="note" required rows="4"></textarea></label>
+            <div class="form-actions"><button type="submit" class="btn-danger">提交举报</button></div>
+          </form>
+          {% else %}
+          <p class="field-hint">当前服务尚未加载举报保护，暂时不能提交举报。</p>
+          {% endif %}
+        </details>
+      </section>
+    </aside>
+  </div>
+</div>
 {% endblock %}

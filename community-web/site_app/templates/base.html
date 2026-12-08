@@ -3,30 +3,41 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}数学社区{% endblock %}</title>
-  <link rel="stylesheet" href="/static/site.css">
+  <title>{% block title %}Mathesis{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=4">
+  <link rel="stylesheet" href="/static/site.css?v=4">
+  <link rel="stylesheet" href="/static/redesign.css?v=18">
   {% block head %}{% endblock %}
+  <script defer src="/static/site.js?v=5"></script>
 </head>
-<body>
+<body data-nav="{% block nav %}news{% endblock %}">
   <a class="skip" href="#content">跳到内容</a>
+  {% set sidePath = request.url.path if request is defined else '' %}
+
   <header class="mast">
-    <a class="brand" href="/">数学社区</a>
+    <a class="brand" href="/">
+      <span class="mark" aria-hidden="true"></span>
+      <span>Mathesis</span>
+    </a>
+
     <nav class="sections" aria-label="栏目">
       <a href="/news">数学新闻</a>
       <a href="/communities">专题</a>
-      <a href="/discussions?sort=new">最新讨论</a>
       <a href="/problems">开放问题</a>
+      <a href="/discussions?sort=new">最新讨论</a>
     </nav>
+
     <form class="finder" action="/search" method="get" role="search">
       <label for="q">搜索</label>
       <select name="scope" aria-label="搜索范围">
-        {% for value, label in [("discussion", "主题"), ("all", "全部"), ("problem", "问题"), ("news", "新闻")] %}
+        {% for value, label in [("all", "全部"), ("discussion", "主题"), ("problem", "问题"), ("news", "新闻")] %}
         <option value="{{ value }}" {% if scope == value %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
-      <input id="q" name="q" value="{{ query }}" {% if message %}autofocus{% endif %}>
+      <input id="q" name="q" value="{{ query }}" placeholder="搜索新闻、讨论、问题" {% if message %}autofocus{% endif %}>
       <button type="submit">搜索</button>
     </form>
+
     <p class="account">
       {% if viewer %}
       <a href="/account">{{ viewer.nickname }}</a>
@@ -35,12 +46,60 @@
       {% if viewer.moderationUI | default(false) %}<a href="/staff/moderation">举报与申诉</a>{% endif %}
       {% else %}
       <a href="/login">登录</a>
-      <a href="/register">注册</a>
+      <a class="primary" href="/register">注册</a>
       {% endif %}
     </p>
   </header>
-  <main id="content">
-    {% block body %}{% endblock %}
-  </main>
+
+  <div class="shell">
+    {% include "side_nav.html" %}
+    <main id="content">
+      {% block body %}{% endblock %}
+    </main>
+  </div>
+
+  <footer class="site-foot">
+    <div class="inner">
+      <p class="tagline">Mathesis</p>
+      <p class="tagline-sub">一个安静的地方，用来讨论还没想清楚的问题。由一群数学研究者发起，对每一个认真的提问保持耐心。</p>
+      <div class="cols">
+        <div>
+          <h2>入口</h2>
+          <ul>
+            <li><a href="/news">数学新闻</a></li>
+            <li><a href="/communities">专题</a></li>
+            <li><a href="/problems">开放问题档案</a></li>
+            <li><a href="/discussions?sort=new">最新讨论</a></li>
+            <li><a href="/search">搜索</a></li>
+          </ul>
+        </div>
+        <div>
+          <h2>账号</h2>
+          <ul>
+            {% if viewer %}
+            <li><a href="/account">我的账号</a></li>
+            <li><a href="/account/notifications">通知</a></li>
+            {% if demoMailbox | default(false) %}<li><a href="/demo/mailbox">站内信箱</a></li>{% endif %}
+            <li><a href="/account/blocks">屏蔽管理</a></li>
+            {% else %}
+            <li><a href="/login">登录</a></li>
+            <li><a href="/register">注册</a></li>
+            {% endif %}
+          </ul>
+        </div>
+        <div>
+          <h2>关于</h2>
+          <ul>
+            <li><a href="/problems">什么是开放问题档案</a></li>
+            <li><a href="/news">每日 arXiv 收录说明</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="legal">
+        <span>© 2026 Mathesis</span>
+        <span>本机演示使用合成数据，请勿录入真实个人或研究内容。</span>
+      </div>
+    </div>
+  </footer>
 </body>
 </html>

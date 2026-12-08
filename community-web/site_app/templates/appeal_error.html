@@ -1,12 +1,24 @@
 {% extends "base.html" %}
-{% block title %}申诉未提交 · 数学社区{% endblock %}
+{% block nav %}error{% endblock %}
+{% block title %}申诉未提交 · Mathesis{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>申诉未提交</h1>
-  <p class="state error" role="alert">{{ message }}</p>
-  <p>请复制下面的理由，核对当前账号及已有申诉后再处理。处理决定：{{ decisionId }}</p>
-  <label for="preserved-appeal">本次填写的理由</label>
-  <textarea id="preserved-appeal" rows="10" readonly style="display:block; width:100%; box-sizing:border-box; font:inherit">{{ reason }}</textarea>
-  <p><a href="/account/reputation">返回风评与申诉</a></p>
-</article>
+<section class="auth">
+  <div class="auth-card err-card">
+    <a class="auth-brand" href="/"><img src="/static/acniang.svg?v=4" alt="" width="28" height="28"><span>Mathesis</span></a>
+    <h1>申诉未提交</h1>
+    <p class="lede">请复制下面的理由，核对当前账号及已有申诉后再处理。</p>
+    <div class="notice danger" role="alert">{{ message }}</div>
+    <dl class="info-list">
+      <dt>处理决定</dt><dd class="num">{{ decisionId }}</dd>
+    </dl>
+    <section class="preserved">
+      <h2>本次填写的理由</h2>
+      <textarea id="preserved-appeal" rows="10" readonly>{{ reason }}</textarea>
+    </section>
+
+    <div class="form-actions">
+      <a class="btn btn-secondary" href="/account/reputation">返回风评与申诉</a>
+    </div>
+  </div>
+</section>
 {% endblock %}

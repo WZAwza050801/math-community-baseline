@@ -1,53 +1,78 @@
 {% extends "base.html" %}
-{% block title %}数学新闻 · 数学社区{% endblock %}
+{% block title %}Mathesis · 数学新闻与讨论{% endblock %}
+{% block nav %}news{% endblock %}
 {% block body %}
-<div class="wrap sheet">
-  <section>
-    <h1 class="panel-title">数学新闻</h1>
-    <div class="panel">
-      {% for item in home.news[:6] %}
-      <article class="story">
-        {% if item.imageUrl %}
-        <img src="{{ item.imageUrl }}" alt="">
-        {% endif %}
-        <time class="meta" datetime="{{ item.archiveDate if item.archiveDate and item.archiveDate != item.publishedDate else item.publishedAt }}">{{ item.archiveDate or item.publishedDate }}</time>
-        <div>
-          <h2><a href="/news/{{ item.slug }}">{{ item.title }}</a></h2>
-          <p>{{ item.summary }}</p>
-          <p class="meta">{{ item.sourceName }}</p>
-        </div>
-      </article>
-      {% else %}
-      <p class="state empty">暂时没有公开新闻。</p>
-      {% endfor %}
+<div class="pg home">
+  <section class="home-band">
+    <div class="home-band-in">
+      <h1>一个安静的地方，<br>用来讨论还没想清楚的问题。</h1>
+      <p>由一群数学研究者发起，对每一个认真的提问保持耐心。</p>
+      <a class="btn btn-secondary" href="/news">看看今天有什么</a>
     </div>
-    <p><a href="/news">更多数学新闻</a></p>
   </section>
-  <aside>
-    <h2 class="panel-title">十大热帖</h2>
-    <div class="panel">
-      <p class="meta">{{ home.rankingNote }}。统计时点 {{ home.statsAsOf }}。</p>
-      {% if home.topicsState != "ok" %}
-      <p class="state error">热帖暂时不能核对。</p>
-      <p><a href="/">重试</a></p>
-      {% elif not home.topTopics %}
-      <p class="state empty">暂无热帖。</p>
-      <p><a href="/communities">去看专题</a></p>
+
+  <div class="split split-flat home-split">
+    <section class="thread">
+      <h2 class="section-title">今日新闻</h2>
+      <p class="meta">每日 08:00 收录 arXiv 预印本，去重后约 20 条。</p>
+
+      {% if home.news %}
+      <div class="home-rows">
+        {% for item in home.news[:6] %}
+        <article class="home-row">
+          {% if item.imageUrl %}<img class="home-thumb" src="{{ item.imageUrl }}" alt="">{% endif %}
+          <div class="home-row-body">
+            <h3><a href="/news/{{ item.slug }}">{{ item.title }}</a></h3>
+            <p class="home-ex">{{ item.summary }}</p>
+            <p class="meta"><time class="meta" datetime="{{ item.archiveDate if item.archiveDate and item.archiveDate != item.publishedDate else item.publishedAt }}">{{ item.archiveDate or item.publishedDate }}</time> · {{ item.sourceName }}</p>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      <p class="home-more"><a class="btn btn-secondary" href="/news">更多数学新闻</a></p>
       {% else %}
-      <ol class="hot-list">
-        {% for topic in home.topTopics %}
-        <li>
-          <span class="rank">{{ topic.rank }}</span>
-          <span>
+      <p class="empty">还没有公开新闻。收录任务每天 08:00 运行一次。</p>
+      {% endif %}
+    </section>
+
+    <aside class="side-col">
+      <section class="side-card">
+        <h2>正在讨论</h2>
+        {% if home.topicsState != "ok" %}
+        <p class="state error">讨论列表暂时不能核对。</p>
+        <p><a href="/">重试</a></p>
+        {% elif not home.topTopics %}
+        <p class="empty">还没有讨论。第一个问题可以由你来提。</p>
+        {% else %}
+        <ul class="talk-list">
+          {% for topic in home.topTopics[:5] %}
+          <li>
             <a class="board" href="/communities/{{ topic.communitySlug }}">{{ topic.communityName }}</a>
             <a class="hot-title" href="/discussions/{{ topic.id }}">{{ topic.title }}</a>
             <span class="meta">{{ topic.replyCount }} 条回复</span>
-          </span>
-        </li>
-        {% endfor %}
-      </ol>
-      {% endif %}
-    </div>
-  </aside>
+          </li>
+          {% endfor %}
+        </ul>
+        <p class="home-note">{{ home.rankingNote }}。统计时点 {{ home.statsAsOf }}。不标名次；改为按时间排序需后端。</p>
+        {% endif %}
+      </section>
+
+      <section class="side-card">
+        <h2>开放问题近况</h2>
+        <p class="home-todo">首页还没有接入开放问题近况 · 需后端</p>
+        <p><a href="/problems">去看开放问题档案 →</a></p>
+      </section>
+
+      <section class="side-card">
+        <h2>站务公告</h2>
+        <p class="home-todo">站内公告还没有接入 · 需后端</p>
+      </section>
+    </aside>
+  </div>
+
+  <p class="home-foot">
+    <a class="btn btn-secondary" href="/communities">进入专题</a>
+    <a class="btn btn-secondary" href="/problems">开放问题档案</a>
+  </p>
 </div>
 {% endblock %}

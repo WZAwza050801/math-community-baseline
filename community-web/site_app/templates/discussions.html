@@ -1,26 +1,71 @@
 {% extends "base.html" %}
-{% block title %}最新讨论 · 数学社区{% endblock %}
+{% block title %}最新讨论 · Mathesis{% endblock %}
+{% block nav %}discussions{% endblock %}
+{% block head %}
+<script defer src="/static/copy-link.js?v=1"></script>
+{% endblock %}
 {% block body %}
-<div class="wrap reading">
-  <p class="crumb"><a href="/">首页</a> / 最新讨论</p>
-  <h1>讨论</h1>
-  <p class="mode">
-    <a href="/discussions?sort=new" {% if sort == "new" %}aria-current="page"{% endif %}>最新</a>
-    <a href="/discussions?sort=activity" {% if sort == "activity" %}aria-current="page"{% endif %}>最近活动</a>
-  </p>
-  {% if listing.topicsState != "ok" %}
-  <p class="state error">讨论暂时不能核对。</p>
-  {% elif not listing["items"] %}
-  <p class="state empty">没有公开讨论。</p>
-  {% else %}
-  <div class="topic-table">
-    {% for topic in listing["items"] %}
-    <div class="topic-row">
-      <a class="title-link" href="/discussions/{{ topic.id }}">{{ topic.title }}</a>
-      <a class="side" href="/communities/{{ topic.communitySlug }}">{{ topic.communityName }}</a>
-    </div>
-    {% endfor %}
+{% set items = listing["items"] %}
+<div class="pg">
+  <p class="crumb pg-crumb"><a href="/">首页</a><span class="sep">/</span>最新讨论</p>
+
+  <section class="pg-head">
+    <header class="page-head">
+      <h1>讨论</h1>
+      <p class="lede">全站公开讨论。楼层可以引用、赞同和更正。</p>
+    </header>
+  </section>
+
+  <div class="split split-flat">
+    <section class="thread">
+      <div class="toolbar">
+        <nav class="tabs" aria-label="排序">
+          <a class="tab" href="/discussions?sort=new" {% if sort == "new" %}aria-current="page"{% endif %}>最新</a>
+          <a class="tab" href="/discussions?sort=activity" {% if sort == "activity" %}aria-current="page"{% endif %}>最近活动</a>
+        </nav>
+      </div>
+
+      {% if listing.topicsState != "ok" %}
+      <p class="state error">讨论暂时不能核对。</p>
+      {% elif not items %}
+      <p class="empty">还没有公开讨论。第一个问题可以由你来提。</p>
+      {% else %}
+      <div class="tbl">
+        <div class="tbl-head tbl-topic" aria-hidden="true"><span>主题</span><span>专题</span><span>回复</span><span>最近活动</span><span></span></div>
+        {% for topic in items %}
+        <div class="tbl-row tbl-topic">
+          <a class="tbl-title" href="/discussions/{{ topic.id }}">{{ topic.title }}</a>
+          <a class="tbl-meta" data-label="专题" href="/communities/{{ topic.communitySlug }}">{{ topic.communityName }}</a>
+          <span class="tbl-meta" data-label="回复">{{ topic.replyCount }}</span>
+          <time class="tbl-meta" data-label="最近活动" datetime="{{ topic.lastPublicActivityAt }}">{{ topic.lastPublicActivityAt[:10] }}</time>
+          <div class="tbl-actions" data-copy-link="/discussions/{{ topic.id }}" hidden><button type="button" class="copy-link">复制链接</button></div>
+        </div>
+        {% endfor %}
+      </div>
+      <p class="pf-note">这里显示最新 {{ items | length }} 条；按专题筛选与翻页需后端。</p>
+      {% endif %}
+    </section>
+
+    <aside class="side-col">
+      <section class="side-card">
+        <h2>如何提一个好问题</h2>
+        <ul class="talk-list">
+          <li>先说清楚你已经想到哪一步，卡在哪里。</li>
+          <li>给出可以核对的来源或例子。</li>
+          <li>公式用反斜杠括号写法，写作页可以先预览。</li>
+        </ul>
+      </section>
+      <section class="side-card">
+        <h2>想发表主题？</h2>
+        <p>主题挂在具体专题下面，先挑一个专题再写。</p>
+        <p><a href="/communities">去看专题 →</a></p>
+      </section>
+      <section class="side-card">
+        <h2>开放问题档案</h2>
+        <p>每一个问题都有编号、来源和时间线，讨论可以关联到具体楼层。</p>
+        <p><a href="/problems">去看看 →</a></p>
+      </section>
+    </aside>
   </div>
-  {% endif %}
 </div>
 {% endblock %}

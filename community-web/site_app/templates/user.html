@@ -1,19 +1,134 @@
 {% extends "base.html" %}
-{% block title %}{{ profile.nickname }} · 数学社区{% endblock %}
+{% block nav %}account{% endblock %}
+{% block title %}{{ profile.nickname }} · Mathesis{% endblock %}
+{% block head %}
+<script defer src="/static/profile-tabs.js?v=1"></script>
+{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>{{ profile.nickname }}</h1>
-  <p>用户名 {{ profile.handle }}。公开等级「{{ profile.publicTrustLevel }}」。</p>
-  {% if profile.campusBadge %}<p>校内成员</p>{% endif %}
-  {% if profile.bio %}<p>{{ profile.bio }}</p>{% endif %}
-  {% if profile.researchAreas %}
-  <p>方向：{{ profile.researchAreas | join("、") }}</p>
-  {% endif %}
-  <h2>公开贡献</h2>
-  {% for item in profile.contributions %}
-  <p><a href="/discussions/{{ item.topicId }}">{{ item.title }}</a></p>
-  {% else %}
-  <p class="empty">还没有公开主题。</p>
-  {% endfor %}
-</article>
+{% set isSelf = viewer and viewer.handle == profile.handle %}
+{% set topicCount = profile.contributions | length %}
+<div class="pg">
+  <p class="crumb pg-crumb">用户<span class="sep">/</span>{{ profile.nickname }}</p>
+
+  <section class="pf-head">
+    <div class="pf-cover" aria-hidden="true"></div>
+    <div class="pf-body">
+      <div class="pf-top">
+        <span class="pf-avatar" aria-hidden="true">{{ profile.nickname[:1] }}</span>
+        <div class="pf-id">
+          <div class="pf-name-row">
+            <h1 class="pf-name">{{ profile.nickname }}</h1>
+            <span class="badge solid">公开等级 · {{ profile.publicTrustLevel }}</span>
+            {% if profile.campusBadge %}<span class="badge">校内成员</span>{% endif %}
+          </div>
+          <p class="pf-handle">@{{ profile.handle }}</p>
+          {% if profile.bio %}
+          <p class="pf-bio">{{ profile.bio }}</p>
+          {% else %}
+          <p class="pf-bio is-empty">还没有写简介。</p>
+          {% endif %}
+          <p class="pf-meta">方向：{{ profile.researchAreas | join('、') if profile.researchAreas else '还没有填研究方向。' }}</p>
+
+          <div class="pf-stats">
+            <div class="pf-stat"><b>{{ topicCount }}</b><span>讨论</span></div>
+            <div class="pf-stat is-todo"><b>—</b><span>回复</span></div>
+            <div class="pf-stat is-todo"><b>—</b><span>赞同</span></div>
+          </div>
+          <p class="pf-note">回复与赞同不在公开接口里，需后端。</p>
+
+          <details class="pf-more">
+            <summary>查看详细资料</summary>
+            <dl class="pf-kv">
+              <dt>加入时间</dt><dd>— · 需后端</dd>
+              <dt>最近活跃</dt><dd>— · 需后端</dd>
+              <dt>跨站账号</dt><dd>— · 需后端</dd>
+              <dt>校内身份</dt><dd>{{ '已公开' if profile.campusBadge else '未公开' }}</dd>
+            </dl>
+          </details>
+
+          <p class="pf-note">关注与站内信需要后端支持，暂不可用。</p>
+          {% if isSelf %}
+          <p class="pf-actions"><a class="btn btn-secondary" href="/account/profile">编辑我的资料</a></p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="pf-cols">
+    <div class="pf-main">
+      <div class="pf-tabs-row" data-pf-tabs hidden>
+        <div class="pf-tabs" role="tablist" aria-label="公开内容">
+          <button class="pf-tab" type="button" role="tab" aria-current="page" data-pf-tab="topics">讨论<span class="n">{{ topicCount }}</span></button>
+          <button class="pf-tab" type="button" role="tab" data-pf-tab="replies">回复<span class="n">—</span></button>
+          <button class="pf-tab" type="button" role="tab" data-pf-tab="corrections">更正<span class="n">—</span></button>
+          <button class="pf-tab" type="button" role="tab" data-pf-tab="reputation">风评<span class="n">—</span></button>
+        </div>
+        <input class="pf-search" type="search" placeholder="在这页里搜" aria-label="在这页里搜" data-pf-search>
+      </div>
+
+      <div class="pf-panel" data-pf-panel="topics">
+        <div class="pf-list" data-pf-list>
+          {% for item in profile.contributions %}
+          <div class="pf-row">
+            <a class="title" href="/discussions/{{ item.topicId }}">{{ item.title }}</a>
+            <span class="meta">讨论 {{ item.topicId }}</span>
+          </div>
+          {% endfor %}
+        </div>
+        {% if not profile.contributions %}<p class="empty">还没有公开主题。</p>{% endif %}
+        <p class="empty" data-pf-nomatch hidden>没有匹配的内容。</p>
+      </div>
+
+      <div class="pf-panel" data-pf-panel="replies">
+        <p class="empty">公开主页目前不返回回复列表，需后端。</p>
+      </div>
+
+      <div class="pf-panel" data-pf-panel="corrections">
+        <p class="empty">公开主页不返回更正记录，需后端。</p>
+      </div>
+
+      <div class="pf-panel" data-pf-panel="reputation">
+        <div class="notice">公开主页只显示等级「{{ profile.publicTrustLevel }}」，不显示扣分理由与明细；明细只有本人和站务能看。</div>
+        <p class="empty">等级取值：普通（净分 ≥ 10）/ 观察（≥ 7）/ 受限（&lt; 7）。逐条风评记录不在公开接口里，需后端。</p>
+      </div>
+    </div>
+
+    <aside class="pf-side">
+      <section class="pf-card">
+        <h2>关注</h2>
+        <div class="pf-follow">
+          <div><b>—</b><span>关注了</span></div>
+          <div><b>—</b><span>关注者</span></div>
+        </div>
+        <p class="pf-note">公开接口没有关注关系，需后端。</p>
+      </section>
+
+      <section class="pf-card">
+        <h2>徽章</h2>
+        <div class="pf-badges">
+          <div><b>—</b><span>金</span></div>
+          <div><b>—</b><span>银</span></div>
+          <div><b>—</b><span>铜</span></div>
+        </div>
+        <p class="pf-note">徽章体系需后端。现在只有「校内成员」一个标记。</p>
+      </section>
+
+      <section class="pf-card">
+        <h2>标签统计</h2>
+        <div class="pf-tags">
+          {% for area in profile.researchAreas %}
+          <div class="pf-tag">
+            <span class="t">{{ area }}</span>
+            <span class="m">— 分</span>
+            <span class="sub">— 篇 · 占比 —</span>
+          </div>
+          {% endfor %}
+        </div>
+        {% if not profile.researchAreas %}<p class="empty">还没有填研究方向。</p>{% endif %}
+        <p class="pf-note">标签名来自自填的研究方向；分值、篇数与占比需后端。</p>
+      </section>
+    </aside>
+  </div>
+</div>
 {% endblock %}

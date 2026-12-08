@@ -1,17 +1,108 @@
 {% extends "base.html" %}
-{% block title %}更正楼层 · 数学社区{% endblock %}
+{% from "editor_parts.html" import editor_controls, editor_modes %}
+{% block nav %}discussions{% endblock %}
+{% block title %}更正第 {{ draft.postNumber }} 楼 · Mathesis{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="/static/vendor/mathlive/mathlive-fonts.css">
+<link rel="stylesheet" href="/static/editor.css?v=1">
+<script defer src="/static/vendor/katex/katex.min.js"></script>
+<script defer src="/static/math-render.js"></script>
+<script defer src="/static/content-preview.js"></script>
+<script defer src="/static/vendor/mathlive/mathlive.min.js"></script>
+<script defer src="/static/vendor/mathesis-editor.js"></script>
+<script defer src="/static/editor-mount.js?v=1"></script>
+<script defer src="/static/correction-original.js?v=1"></script>
+{% endblock %}
 {% block body %}
-<article class="reading">
-  <h1>更正第 {{ draft.postNumber }} 楼</h1>
-  <p>请说明更正理由。需要审核的更正通过后才会替换原文；引用和问题档案可能需要重新核对。</p>
-  <form class="stack" method="post" action="/discussions/{{ draft.topicId }}/posts/{{ draft.postNumber }}/correct">
-    <input type="hidden" name="writeCsrf" value="{{ draft.writeCsrf }}">
-    <input type="hidden" name="expectedVersion" value="{{ draft.expectedVersion }}">
-    <input type="hidden" name="intentId" value="{{ draft.intentId }}">
-    <label>更正正文 <textarea name="sourceMarkdown" required maxlength="50000">{{ draft.sourceMarkdown }}</textarea></label>
-    <label>更正理由 <textarea name="reason" required maxlength="500"></textarea></label>
-    <button type="submit">提交更正</button>
-  </form>
-  <p><a href="/discussions/{{ draft.topicId }}?postNumber={{ draft.postNumber }}#post-{{ draft.postNumber }}">返回原楼</a></p>
-</article>
+<div class="pg">
+  <p class="crumb pg-crumb">
+    <a href="/">首页</a><span class="sep">/</span>
+    <a href="/discussions/{{ draft.topicId }}">讨论</a><span class="sep">/</span>
+    更正第 {{ draft.postNumber }} 楼
+  </p>
+
+  <section class="pg-head">
+    <header class="page-head">
+      <h1>更正第 {{ draft.postNumber }} 楼</h1>
+      <p class="lede">请说明更正理由。需要审核的更正通过后才会替换原文；引用和问题档案可能需要重新核对。</p>
+    </header>
+    <div class="notice warn">
+      这份更正基于原楼版本 {{ draft.expectedVersion }}。提交前请先核对
+      <a href="/discussions/{{ draft.topicId }}?postNumber={{ draft.postNumber }}#post-{{ draft.postNumber }}">当前原楼</a>；
+      如果原楼已经有新版本，提交会被退回。
+    </div>
+  </section>
+
+  <div class="split split-flat">
+    <section class="thread">
+      <h2 class="corr-title">原楼层</h2>
+      <article class="floor" data-corr-original>
+        <header class="floor-head">
+          <span class="floor-no">#{{ draft.postNumber }}</span>
+          <span class="floor-time">版本 {{ draft.expectedVersion }}</span>
+          <span class="spacer"></span>
+          <a href="/discussions/{{ draft.topicId }}?postNumber={{ draft.postNumber }}#post-{{ draft.postNumber }}">查看当前原楼</a>
+        </header>
+        <p class="field-hint" data-corr-status>下面是原楼的 Markdown 源；启用 JavaScript 后会同时显示渲染后的效果。</p>
+        <div class="floor-body" data-corr-body hidden></div>
+        <details class="corr-src-fold">
+          <summary>查看原楼 Markdown 源</summary>
+          <pre class="corr-src" data-corr-source>{{ draft.sourceMarkdown }}</pre>
+        </details>
+      </article>
+
+      <h2 class="corr-title">更正内容</h2>
+      <form class="ed" method="post" action="/discussions/{{ draft.topicId }}/posts/{{ draft.postNumber }}/correct"
+            data-ed-mount data-ed-placeholder="把要改的地方改掉，其余保持原样。"
+            data-ed-empty="请先写下更正后的正文。">
+        <input type="hidden" name="writeCsrf" value="{{ draft.writeCsrf }}">
+        <input type="hidden" name="expectedVersion" value="{{ draft.expectedVersion }}">
+        <input type="hidden" name="intentId" value="{{ draft.intentId }}">
+
+        <div class="ed-head">
+          <b>更正后的正文</b>
+          <span class="ed-note">已预填原楼正文，改掉要改的地方</span>
+          <span class="spacer"></span>
+          {{ editor_modes() }}
+        </div>
+
+        {{ editor_controls() }}
+        <textarea id="corr-body" name="sourceMarkdown" required maxlength="50000" rows="16">{{ draft.sourceMarkdown }}</textarea>
+
+        <label class="ed-label" for="corr-reason">更正理由</label>
+        <textarea id="corr-reason" name="reason" required maxlength="500" rows="4" placeholder="哪里写错了，为什么改。"></textarea>
+
+        {% include "content_preview.html" %}
+
+        <p class="ed-error" data-ed-error hidden></p>
+
+        <div class="ed-actions">
+          <button type="submit">提交更正</button>
+          <a class="btn btn-secondary" href="/discussions/{{ draft.topicId }}?postNumber={{ draft.postNumber }}#post-{{ draft.postNumber }}">返回原楼</a>
+          <span class="spacer"></span>
+          <span class="ed-note">提交后到「我的楼层更正」看审核结果</span>
+        </div>
+      </form>
+    </section>
+
+    <aside class="side-col">
+      <section class="side-card">
+        <h2>更正会怎么走</h2>
+        <ul class="talk-list">
+          <li>需要审核的更正通过后才会替换原文，原文进入更正记录。</li>
+          <li>引用这一楼的回复会标记「原楼内容已变化」。</li>
+          <li>关联的开放问题档案可能需要重新核对。</li>
+        </ul>
+      </section>
+      <section class="side-card">
+        <h2>这一页暂时没有的</h2>
+        <ul class="talk-list">
+          <li>更正不能带附件（需后端）。</li>
+          <li>这一楼的历史更正列表（需后端）。</li>
+        </ul>
+      </section>
+    </aside>
+  </div>
+</div>
 {% endblock %}

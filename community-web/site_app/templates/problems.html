@@ -1,15 +1,47 @@
 {% extends "base.html" %}
-{% block title %}开放问题 · 数学社区{% endblock %}
+{% block title %}开放问题档案 · Mathesis{% endblock %}
+{% block nav %}problems{% endblock %}
+{% block head %}
+<script defer src="/static/copy-link.js?v=1"></script>
+{% endblock %}
 {% block body %}
-<div class="reading">
-  <p class="crumb"><a href="/">首页</a></p>
-  <h1>开放问题</h1>
-  <ul>
-    {% for item in listing["items"] %}
-    <li><a href="/problems/{{ item.problemUid }}">{{ item.problemUid }} {{ item.title }}</a></li>
-    {% else %}
-    <li class="state empty">没有公开问题。</li>
-    {% endfor %}
-  </ul>
+{% set items = listing["items"] %}
+<div class="pg">
+  <p class="crumb pg-crumb"><a href="/">首页</a><span class="sep">/</span>开放问题档案</p>
+
+  <section class="pg-head">
+    <header class="page-head">
+      <h1>开放问题档案</h1>
+      <p class="lede">每一个问题都有编号、来源和时间线。</p>
+    </header>
+  </section>
+
+  <div class="split split-flat">
+    <section class="thread">
+      {% if not items %}
+      <p class="empty">还没有公开问题。</p>
+      {% else %}
+      <div class="tbl">
+        <div class="tbl-head tbl-problem" aria-hidden="true"><span>编号</span><span>问题</span><span>状态</span><span></span></div>
+        {% for item in items %}
+        <div class="tbl-row tbl-problem">
+          <a class="tbl-num" href="/problems/{{ item.problemUid }}">{{ item.problemUid }}</a>
+          <a class="tbl-title" href="/problems/{{ item.problemUid }}">{{ item.title }}</a>
+          <span class="tbl-meta" data-label="状态"><span class="tag">{{ item.overallStatusLabel }}</span></span>
+          <div class="tbl-actions" data-copy-link="/problems/{{ item.problemUid }}" hidden><button type="button" class="copy-link">复制链接</button></div>
+        </div>
+        {% endfor %}
+      </div>
+      <p class="pf-note">这里显示 {{ items | length }} 个问题；按状态、领域筛选与翻页需后端。</p>
+      {% endif %}
+    </section>
+
+    <aside class="side-col">
+      <section class="side-card">
+        <h2>什么是开放问题档案</h2>
+        <p>编号是引用单位。问题陈述、来源和事件都记录在案，讨论里的具体楼层可以作为证据关联进来。</p>
+      </section>
+    </aside>
+  </div>
 </div>
 {% endblock %}
