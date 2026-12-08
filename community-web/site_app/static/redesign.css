@@ -1199,6 +1199,9 @@ body[data-nav="error"] .mast,
 body[data-nav="error"] .site-foot,
 body[data-nav="error"] .side{display:none}
 body[data-nav="error"] .shell{grid-template-columns:minmax(0,1fr)}
+/* 渐变只允许出现在排版方案 §1.2 的四处（顶栏 4px 带 / 首页·登录·注册整屏 / 空态底 / 主 CTA），
+   错误页不在其中：与注销页一致，改用纸面底 */
+body[data-nav="error"] .auth{background:var(--paper)}
 .err-card{max-width:680px}
 .err-card .preserved{margin:16px 0 0}
 .err-card .preserved h2{font-size:13px;font-weight:500;color:var(--muted);margin:0 0 8px}
